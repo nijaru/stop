@@ -111,46 +111,42 @@ fn prepare(
     (procs, adj, roots)
 }
 
-/// Depth-first walk from `root`, skipping already-visited nodes so cycles
-/// break at the first back-edge.
+/// Taking each record marks it visited, so cycles break at the first back-edge.
 fn walk(
     root: usize,
-    procs: &[ProcessInfo],
+    procs: &mut [Option<ProcessInfo>],
     adj: &HashMap<usize, Vec<usize>>,
-    visited: &mut [bool],
 ) -> TreeNode {
-    visited[root] = true;
+    let process = procs[root]
+        .take()
+        .expect("walk only visits unconsumed records");
     let mut children = Vec::new();
     if let Some(child_indices) = adj.get(&root) {
         for &c in child_indices {
-            if !visited[c] {
-                children.push(walk(c, procs, adj, visited));
+            if procs[c].is_some() {
+                children.push(walk(c, procs, adj));
             }
         }
     }
-    TreeNode {
-        process: procs[root].clone(),
-        children,
-    }
+    TreeNode { process, children }
 }
 
 /// Spanning forest over the snapshot. Invariant: every process appears
 /// exactly once.
 fn build_forest(procs: Vec<ProcessInfo>) -> Vec<TreeNode> {
     let (procs, adj, roots) = prepare(procs);
-    let n = procs.len();
-    let mut visited = vec![false; n];
+    let mut procs: Vec<_> = procs.into_iter().map(Some).collect();
     let mut forest: Vec<TreeNode> = Vec::new();
 
     for r in roots {
-        if !visited[r] {
-            forest.push(walk(r, &procs, &adj, &mut visited));
+        if procs[r].is_some() {
+            forest.push(walk(r, &mut procs, &adj));
         }
     }
     // Cycles with no reachable root: re-root them so no process is dropped.
-    for i in 0..n {
-        if !visited[i] {
-            forest.push(walk(i, &procs, &adj, &mut visited));
+    for i in 0..procs.len() {
+        if procs[i].is_some() {
+            forest.push(walk(i, &mut procs, &adj));
         }
     }
     forest
@@ -164,8 +160,8 @@ fn build_subtree(procs: Vec<ProcessInfo>, root: usize) -> Vec<TreeNode> {
         .iter()
         .position(|p| p.pid == target_pid)
         .expect("root was taken from procs");
-    let mut visited = vec![false; procs.len()];
-    vec![walk(idx, &procs, &adj, &mut visited)]
+    let mut procs: Vec<_> = procs.into_iter().map(Some).collect();
+    vec![walk(idx, &mut procs, &adj)]
 }
 
 #[cfg(test)]
