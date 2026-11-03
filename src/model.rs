@@ -56,6 +56,10 @@ pub enum SortKey {
 
 impl SortKey {
     pub fn sort_processes(self, processes: &mut [ProcessInfo]) {
+        if self == Self::Name {
+            processes.sort_by_cached_key(|p| (p.name.to_lowercase(), p.pid));
+            return;
+        }
         processes.sort_by(|a, b| {
             let rank = match self {
                 SortKey::Cpu => match (a.cpu_percent, b.cpu_percent) {
@@ -66,7 +70,7 @@ impl SortKey {
                 },
                 SortKey::Mem => b.rss_bytes.cmp(&a.rss_bytes),
                 SortKey::Pid => a.pid.cmp(&b.pid),
-                SortKey::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+                SortKey::Name => unreachable!("name sorting uses cached keys"),
             };
             rank.then_with(|| a.pid.cmp(&b.pid))
         });
@@ -240,6 +244,32 @@ mod tests {
             assert_eq!(rows.iter().map(|p| p.pid).collect::<Vec<_>>(), expected);
         }
     }
+    #[test]
+    fn name_sort_uses_whole_string_unicode_lowercase_then_pid() {
+        let rows: Vec<_> = [
+            (10, "ΟΣ"),
+            (8, "beta"),
+            (9, "İ"),
+            (7, "οσ"),
+            (6, "z"),
+            (5, "ος"),
+            (4, "i\u{307}"),
+            (3, "Z"),
+            (2, "BETA"),
+            (1, ""),
+        ]
+        .into_iter()
+        .map(|(pid, name)| process(pid, name, None, 0))
+        .collect();
+        for mut rows in [rows.clone(), rows.into_iter().rev().collect()] {
+            SortKey::Name.sort_processes(&mut rows);
+            assert_eq!(
+                rows.iter().map(|p| p.pid).collect::<Vec<_>>(),
+                [1, 2, 8, 4, 9, 3, 6, 5, 10, 7]
+            );
+        }
+    }
+
     #[test]
     fn name_search_and_owner_matching() {
         let mut p = process(1, "PostgreSQL", None, 0);

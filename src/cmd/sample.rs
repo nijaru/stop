@@ -84,12 +84,14 @@ pub fn run(
     let started_at = Utc::now().to_rfc3339();
     let mut sampler = Sampler::new(Request::query(&args.query, true));
     let mut pin = PinnedTarget::default();
-    let mut baseline = sampler.sample()?;
-    let mut failure = if args.query.pid.is_some() {
-        pin.restrict(&baseline.target, &mut baseline.processes)
-            .err()
-    } else {
-        None
+    let mut failure = {
+        let mut baseline = sampler.sample()?;
+        if args.query.pid.is_some() {
+            pin.restrict(&baseline.target, &mut baseline.processes)
+                .err()
+        } else {
+            None
+        }
     };
     let mut samples = Vec::new();
     let mut emitted = 0;
