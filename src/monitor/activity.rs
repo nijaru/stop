@@ -1,0 +1,326 @@
+//! Dashboard-only disk and network acquisition and monotonic rate baselines.
+
+use std::collections::HashMap;
+use std::time::Instant;
+
+#[cfg(target_os = "linux")]
+#[path = "activity/linux.rs"]
+mod platform;
+#[cfg(target_os = "macos")]
+#[path = "activity/macos.rs"]
+mod platform;
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+mod platform {
+    use super::Counters;
+    pub(super) fn disks() -> Option<Vec<Counters>> {
+        None
+    }
+    pub(super) fn network() -> Option<Vec<Counters>> {
+        None
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Resource {
+    Disk,
+    Network,
+}
+
+impl Resource {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Disk => "Disk",
+            Self::Network => "Network",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Rates {
+    pub incoming: Option<f64>,
+    pub outgoing: Option<f64>,
+}
+
+pub(super) struct Device {
+    pub name: String,
+    pub rates: Rates,
+}
+
+#[derive(Default)]
+pub(super) struct Activity {
+    pub disk: Option<Observation>,
+    pub network: Option<Observation>,
+}
+
+impl Activity {
+    fn reading(&self, resource: Resource) -> Option<&Observation> {
+        match resource {
+            Resource::Disk => self.disk.as_ref(),
+            Resource::Network => self.network.as_ref(),
+        }
+    }
+
+    pub fn devices(&self, resource: Resource) -> Option<&[Device]> {
+        Some(&self.reading(resource)?.devices)
+    }
+
+    pub fn rates(&self, resource: Resource) -> Rates {
+        self.reading(resource)
+            .map_or_else(Rates::default, |reading| reading.total)
+    }
+}
+
+pub(super) struct Observation {
+    pub devices: Vec<Device>,
+    pub total: Rates,
+}
+
+impl Observation {
+    pub fn new(devices: Vec<Device>, removed: bool) -> Self {
+        // Missing rates or a device removed during this interval must not make
+        // an incomplete subtotal look like a drop to idle.
+        let sum = |get: fn(Rates) -> Option<f64>| {
+            (!removed && !devices.is_empty()).then_some(())?;
+            devices.iter().map(|device| get(device.rates)).sum()
+        };
+        let total = Rates {
+            incoming: sum(|r| r.incoming),
+            outgoing: sum(|r| r.outgoing),
+        };
+        Self { devices, total }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Id(u64, Option<u64>);
+
+struct Counters {
+    name: String,
+    id: Id,
+    incoming: Option<u64>,
+    outgoing: Option<u64>,
+}
+
+impl Counters {
+    fn observed(name: String, id: Id, incoming: u64, outgoing: u64) -> Self {
+        Self {
+            name,
+            id,
+            incoming: Some(incoming),
+            outgoing: Some(outgoing),
+        }
+    }
+
+    fn unavailable(name: String, id: Id) -> Self {
+        Self {
+            name,
+            id,
+            incoming: None,
+            outgoing: None,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Baseline {
+    reading: Option<CounterSample>,
+}
+
+struct CounterSample {
+    at: Instant,
+    devices: HashMap<Id, Counters>,
+}
+
+impl Baseline {
+    fn observe(&mut self, at: Instant, current: Option<Vec<Counters>>) -> Option<Observation> {
+        let previous = self.reading.take();
+        let current = current?;
+        let count = current.len();
+        let counters: HashMap<_, _> = current.into_iter().map(|row| (row.id, row)).collect();
+        if counters.len() != count {
+            return None;
+        }
+        let removed = previous
+            .as_ref()
+            .is_some_and(|before| before.devices.keys().any(|key| !counters.contains_key(key)));
+        let mut devices = counters
+            .values()
+            .map(|row| {
+                let rates = previous
+                    .as_ref()
+                    .and_then(|previous| {
+                        let before = previous.devices.get(&row.id)?;
+                        // An interface may reuse its numeric slot with a new name.
+                        (before.name == row.name).then_some(())?;
+                        let elapsed = at.checked_duration_since(previous.at)?.as_secs_f64();
+                        (elapsed > 0.0).then_some(())?;
+                        let rate = |new: Option<u64>, old: Option<u64>| {
+                            Some(new?.checked_sub(old?)? as f64 / elapsed)
+                        };
+                        Some(Rates {
+                            incoming: rate(row.incoming, before.incoming),
+                            outgoing: rate(row.outgoing, before.outgoing),
+                        })
+                    })
+                    .unwrap_or_default();
+                Device {
+                    name: row.name.clone(),
+                    rates,
+                }
+            })
+            .collect::<Vec<_>>();
+        // Make the devices actually doing work visible without scrolling past
+        // idle interfaces (there can be dozens on a laptop).
+        let traffic = |device: &Device| {
+            device.rates.incoming.unwrap_or_default() + device.rates.outgoing.unwrap_or_default()
+        };
+        devices.sort_unstable_by(|a, b| {
+            traffic(b)
+                .total_cmp(&traffic(a))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        self.reading = Some(CounterSample {
+            at,
+            devices: counters,
+        });
+        Some(Observation::new(devices, removed))
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Sampler {
+    disk: Baseline,
+    network: Baseline,
+}
+
+impl Sampler {
+    pub fn sample(&mut self) -> Activity {
+        let at = Instant::now();
+        let disk = self.disk.observe(at, platform::disks());
+        let at = Instant::now();
+        let network = self.network.observe(at, platform::network());
+        Activity { disk, network }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn record(name: &str, id: u64, input: u64, output: u64) -> Counters {
+        Counters::observed(name.into(), Id(id, None), input, output)
+    }
+
+    #[test]
+    fn known_device_removal_makes_only_that_interval_incomplete() {
+        let mut sampler = Baseline::default();
+        let at = Instant::now();
+        assert!(
+            sampler
+                .observe(
+                    at,
+                    Some(vec![record("en0", 1, 0, 0), record("en1", 2, 0, 0)])
+                )
+                .is_some()
+        );
+        let removed = sampler
+            .observe(
+                at + Duration::from_secs(1),
+                Some(vec![record("en0", 1, 10, 20)]),
+            )
+            .unwrap();
+        assert_eq!(removed.total.incoming, None);
+        assert_eq!(removed.devices[0].rates.incoming, Some(10.0));
+        let settled = sampler
+            .observe(
+                at + Duration::from_secs(2),
+                Some(vec![record("en0", 1, 20, 40)]),
+            )
+            .unwrap();
+        assert_eq!(settled.total.incoming, Some(10.0));
+    }
+
+    #[test]
+    fn rates_use_monotonic_elapsed_time_and_dont_turn_resets_into_spikes() {
+        let mut sampler = Baseline::default();
+        let at = Instant::now();
+        let sample = |receive, send| Some(vec![record("eth0", 3, receive, send)]);
+        let first = sampler.observe(at, sample(100, 1000)).unwrap().devices;
+        assert_eq!(first[0].rates.incoming, None);
+        let next = sampler
+            .observe(at + Duration::from_millis(500), sample(110, 0))
+            .unwrap()
+            .devices;
+        assert_eq!(next[0].rates.incoming, Some(20.0));
+        assert_eq!(next[0].rates.outgoing, None);
+        let next = sampler
+            .observe(at + Duration::from_secs(2), sample(110, 3))
+            .unwrap()
+            .devices;
+        assert_eq!(next[0].rates.incoming, Some(0.0));
+        assert_eq!(next[0].rates.outgoing, Some(2.0));
+    }
+
+    #[test]
+    fn new_replaced_and_unreadable_devices_cant_reuse_a_baseline() {
+        let mut sampler = Baseline::default();
+        let at = Instant::now();
+        for (t, sample) in [
+            Some(vec![record("eth0", 3, 100, 100)]),
+            Some(vec![record("eth0", 4, 200, 200)]),
+            Some(vec![Counters::unavailable("eth0".into(), Id(4, None))]),
+            Some(vec![record("eth0", 4, 400, 400)]),
+            None,
+            Some(vec![record("eth0", 4, 500, 500)]),
+            Some(vec![record("eth1", 4, 600, 600)]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let rows = sampler.observe(at + Duration::from_secs(t as u64), sample);
+            assert!(rows.is_none_or(|rows| rows.devices[0].rates.incoming.is_none()));
+        }
+    }
+
+    #[test]
+    fn device_rows_put_active_devices_first() {
+        let mut sampler = Baseline::default();
+        let at = Instant::now();
+        let sample = |receive| Some(vec![record("en1", 4, receive, 0), record("en0", 3, 0, 0)]);
+        sampler.observe(at, sample(0));
+        let rows = sampler
+            .observe(at + Duration::from_secs(1), sample(1000))
+            .unwrap();
+        assert_eq!(rows.devices[0].name, "en1");
+    }
+
+    #[test]
+    fn aggregate_does_not_treat_unknown_devices_as_idle() {
+        let report = Activity {
+            disk: Some(Observation::new(
+                vec![
+                    Device {
+                        name: "a".into(),
+                        rates: Rates {
+                            incoming: Some(1.0),
+                            outgoing: None,
+                        },
+                    },
+                    Device {
+                        name: "b".into(),
+                        rates: Rates {
+                            incoming: Some(2.0),
+                            outgoing: Some(2.0),
+                        },
+                    },
+                ],
+                false,
+            )),
+            network: Some(Observation::new(Vec::new(), false)),
+        };
+        assert_eq!(report.rates(Resource::Disk).incoming, Some(3.0));
+        assert_eq!(report.rates(Resource::Disk).outgoing, None);
+        assert_eq!(report.rates(Resource::Network).incoming, None);
+    }
+}

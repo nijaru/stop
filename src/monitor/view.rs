@@ -10,6 +10,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::state::{App, Detail};
 
+mod activity;
 mod graph;
 use graph::charts;
 
@@ -41,7 +42,10 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) {
         body,
         body.height - footer_height(area, app, detail.is_some()),
     );
-    let mode = if app.graphs() {
+    let resource = app.active_resource();
+    let mode = if let Some(resource) = resource {
+        resource.name()
+    } else if app.graphs() {
         "graphs"
     } else if detail.is_some() {
         "process"
@@ -62,7 +66,9 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) {
     };
     title(frame, header, &caption, status, BOLD);
 
-    if app.graphs() {
+    if let Some(resource) = resource {
+        activity::focused(frame, body, app, resource, color);
+    } else if app.graphs() {
         charts(frame, body, app, color);
     } else if let Some(detail) = detail.filter(|_| body.width < 90) {
         process_detail(frame, body, detail);
@@ -74,8 +80,20 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) {
         } else {
             2 * (body.height / 6 + 1).clamp(2, 6)
         };
-        let (graphs, inventory) = top(body, chart_height);
+        let (graphs, lower) = top(body, chart_height);
         charts(frame, graphs, app, color);
+        let summary_rows = if lower.width >= 64 { 1 } else { 2 };
+        let traffic_height = if detail.is_none() && lower.width >= 88 && body.height >= 22 {
+            7
+        } else if lower.height >= summary_rows + 3 {
+            summary_rows
+        } else {
+            0
+        };
+        let (traffic, inventory) = top(lower, traffic_height);
+        if traffic_height > 0 {
+            activity::overview(frame, traffic, app, color);
+        }
         if let Some(detail) = detail {
             let table_width = (u32::from(inventory.width) * 3 / 5) as u16;
             let (table, _, detail_area) = across(inventory, table_width, 2);
@@ -330,7 +348,13 @@ fn process_detail(frame: &mut Frame, area: Rect, detail: Detail<'_>) {
 
 fn footer_height(area: Rect, app: &App, detail: bool) -> u16 {
     let two_lines = area.height >= 12 && (area.width < 56 || !app.filter.is_empty());
-    1 + u16::from(two_lines && !app.searching() && !app.graphs() && !detail)
+    1 + u16::from(
+        two_lines
+            && !app.searching()
+            && !app.graphs()
+            && app.active_resource().is_none()
+            && !detail,
+    )
 }
 
 fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool) {
@@ -353,6 +377,15 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool) {
         let label = format!("/{tail}▏");
         title(frame, area, &label, hint, BOLD);
         return;
+    } else if app.active_resource().is_some() {
+        vec![Line::styled(
+            if width >= 38 {
+                "↑↓/jk scroll  d disk  n net  b back  q"
+            } else {
+                "↑↓  d/n  b back  q"
+            },
+            MUTED,
+        )]
     } else if app.graphs() || detail {
         vec![Line::styled("Esc/b back    q quit", MUTED)]
     } else if !app.filter.is_empty() && area.height == 1 {
@@ -363,18 +396,18 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool) {
     } else if !app.filter.is_empty() {
         vec![
             Line::styled(format!("/{}", safe(&app.filter)), BOLD),
-            Line::styled("↑↓/jk ↵info s sort  Esc clear", MUTED),
+            Line::styled("↑↓ ↵info s sort d/n Esc", MUTED),
         ]
     } else if area.height > 1 {
         vec![
-            Line::styled("↑↓/jk move  / filter  ↵ info", MUTED),
-            Line::styled("g graphs    s sort    q quit", MUTED),
+            Line::styled("↑↓/jk /filter ↵info s sort", MUTED),
+            Line::styled("d disk n net g graphs q", MUTED),
         ]
     } else if width < 56 {
-        vec![Line::styled("↑↓  /filter  ↵info  q", MUTED)]
+        vec![Line::styled("↑↓ / ↵ d disk n net q", MUTED)]
     } else {
         vec![Line::styled(
-            "↑↓/jk move  / filter  ↵ info  g graphs  s sort  q quit",
+            "↑↓/jk /filter ↵info s sort  d disk n net g graphs q quit",
             MUTED,
         )]
     };
