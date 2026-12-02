@@ -1,5 +1,6 @@
 //! The live dashboard owns terminal state; a single worker owns CPU baselines.
 
+mod activity;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -59,14 +60,16 @@ fn collect(latest: &Mutex<Option<Reading>>, stopping: mpsc::Receiver<()>) -> Res
         cpu: true,
         ..Request::default()
     });
+    let mut traffic = activity::Sampler::default();
     let mut next = Instant::now();
     loop {
         let at = Instant::now();
         let data = sampler.sample()?;
+        let activity = traffic.sample();
         *latest
             .lock()
             .map_err(|_| io::Error::other("dashboard reading lock poisoned"))? =
-            Some(Reading { at, data });
+            Some(Reading { at, data, activity });
         next += PERIOD;
         let now = Instant::now();
         if next <= now {

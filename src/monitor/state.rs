@@ -5,6 +5,8 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use stop::collector::Collection;
 use stop::model::{ProcessInfo, SortKey};
 
+use super::activity::{Activity, Rates, Resource};
+
 pub(super) const PERIOD: Duration = Duration::from_secs(1);
 pub(super) const HISTORY_SECS: usize = 60;
 const HISTORY: Duration = Duration::from_secs(HISTORY_SECS as u64);
@@ -12,12 +14,15 @@ const HISTORY: Duration = Duration::from_secs(HISTORY_SECS as u64);
 pub(super) struct Reading {
     pub at: Instant,
     pub data: Collection,
+    pub activity: Activity,
 }
 
 #[derive(Clone, Copy)]
 pub(super) enum Metric {
     Cpu,
     Ram,
+    Incoming(Resource),
+    Outgoing(Resource),
 }
 
 #[derive(Default)]
@@ -27,6 +32,8 @@ struct Point {
     at: Instant,
     cpu: Option<f32>,
     ram: Option<f32>,
+    disk: Rates,
+    network: Rates,
 }
 
 impl History {
@@ -43,6 +50,8 @@ impl History {
             at: reading.at,
             cpu: system.cpu_percent,
             ram: (system.memory_total_bytes > 0).then_some(system.memory_used_percent),
+            disk: reading.activity.rates(Resource::Disk),
+            network: reading.activity.rates(Resource::Network),
         });
     }
 
@@ -61,6 +70,14 @@ impl History {
             let value = match metric {
                 Metric::Cpu => point.cpu,
                 Metric::Ram => point.ram,
+                Metric::Incoming(Resource::Disk) => point.disk.incoming.map(|rate| rate as f32),
+                Metric::Outgoing(Resource::Disk) => point.disk.outgoing.map(|rate| rate as f32),
+                Metric::Incoming(Resource::Network) => {
+                    point.network.incoming.map(|rate| rate as f32)
+                }
+                Metric::Outgoing(Resource::Network) => {
+                    point.network.outgoing.map(|rate| rate as f32)
+                }
             };
             if from_right < count
                 && let Some(value) = value.filter(|n| n.is_finite())
@@ -113,6 +130,7 @@ enum Focus {
     #[default]
     Overview,
     Graphs,
+    Activity(Resource),
     Process(Target),
 }
 
@@ -122,6 +140,7 @@ pub(super) struct App {
     pub sort: SortKey,
     pub filter: String,
     pub stale: bool,
+    pub activity_offset: usize,
     history: History,
     focus: Focus,
     // Until the user moves, the first row always follows the ranking.
@@ -137,6 +156,7 @@ impl Default for App {
             sort: SortKey::Cpu,
             filter: String::new(),
             stale: false,
+            activity_offset: 0,
             history: History::default(),
             focus: Focus::default(),
             cursor: None,
@@ -151,6 +171,35 @@ impl App {
         self.history.push(&reading);
         self.reading = Some(reading);
         self.rebuild(selection);
+        if let Some(resource) = self.active_resource() {
+            self.scroll_devices(resource, self.activity_offset);
+        }
+    }
+
+    pub fn activity(&self) -> Option<&Activity> {
+        self.reading.as_ref().map(|reading| &reading.activity)
+    }
+
+    pub fn active_resource(&self) -> Option<Resource> {
+        match self.focus {
+            Focus::Activity(resource) => Some(resource),
+            _ => None,
+        }
+    }
+
+    fn open_resource(&mut self, resource: Resource) {
+        if self.active_resource() != Some(resource) {
+            self.activity_offset = 0;
+            self.focus = Focus::Activity(resource);
+        }
+    }
+
+    fn scroll_devices(&mut self, resource: Resource, offset: usize) {
+        let len = self
+            .activity()
+            .and_then(|a| a.devices(resource))
+            .map_or(0, |rows| rows.len());
+        self.activity_offset = offset.min(len.saturating_sub(1));
     }
 
     fn selection(&self) -> Option<Identity> {
@@ -260,6 +309,27 @@ impl App {
                 _ => return false,
             }
             return true;
+        }
+        if let KeyCode::Char(key @ ('d' | 'n')) = key.code {
+            self.open_resource(if key == 'd' {
+                Resource::Disk
+            } else {
+                Resource::Network
+            });
+            return true;
+        }
+        if let Some(resource) = self.active_resource() {
+            let offset = match key.code {
+                KeyCode::Up | KeyCode::Char('k') => Some(self.activity_offset.saturating_sub(1)),
+                KeyCode::Down | KeyCode::Char('j') => Some(self.activity_offset.saturating_add(1)),
+                KeyCode::Home => Some(0),
+                KeyCode::End => Some(usize::MAX),
+                _ => None,
+            };
+            if let Some(offset) = offset {
+                self.scroll_devices(resource, offset);
+                return true;
+            }
         }
         if !matches!(self.focus, Focus::Overview) {
             if matches!(key.code, KeyCode::Esc | KeyCode::Char('b')) {

@@ -28,7 +28,7 @@ clap = { version = "4.6", features = ["derive"] }
 chrono = "0.4"
 thiserror = "2.0"
 owo-colors = "4.4"
-libc = "0.2"
+libc = "0.2.191"
 ctrlc = "3.5"
 unicode-width = "0.2"
 unicode-segmentation = "1.12"
@@ -38,6 +38,10 @@ ratatui = { version = "0.30.2", default-features = false, features = ["crossterm
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 nix = { version = "0.31", default-features = false, features = ["user"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFDictionary", "CFNumber", "CFString"] }
+objc2-io-kit = { version = "0.3.2", default-features = false, features = ["std", "libc"] }
 
 [target.'cfg(not(any(target_os = "linux", target_os = "macos")))'.dependencies]
 sysinfo = { version = "0.39", default-features = false, features = ["user"] }

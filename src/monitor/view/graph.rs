@@ -20,29 +20,56 @@ pub(super) fn charts(frame: &mut Frame, area: Rect, app: &App, color: bool) {
     } else {
         top(area, area.height / 2)
     };
-    chart(frame, cpu, app, Metric::Cpu, color);
-    chart(frame, ram, app, Metric::Ram, color);
-}
-
-fn chart(frame: &mut Frame, area: Rect, app: &App, metric: Metric, color: bool) {
     let system = app.reading.as_ref().map(|r| &r.data.system);
     let memory = system.filter(|m| m.memory_total_bytes > 0);
-    let (name, now, ram, accent, highlight) = match metric {
-        Metric::Cpu => (
-            "CPU",
-            system.and_then(|m| m.cpu_percent),
-            None,
-            Color::Cyan,
-            Color::LightCyan,
-        ),
-        Metric::Ram => (
-            "RAM",
-            memory.map(|m| m.memory_used_percent),
-            memory,
-            Color::Magenta,
-            Color::LightMagenta,
-        ),
-    };
+    chart(
+        frame,
+        cpu,
+        app,
+        Gauge {
+            name: "CPU",
+            metric: Metric::Cpu,
+            now: system.and_then(|m| m.cpu_percent),
+            ram: None,
+            accent: Color::Cyan,
+            highlight: Color::LightCyan,
+        },
+        color,
+    );
+    chart(
+        frame,
+        ram,
+        app,
+        Gauge {
+            name: "RAM",
+            metric: Metric::Ram,
+            now: memory.map(|m| m.memory_used_percent),
+            ram: memory,
+            accent: Color::Magenta,
+            highlight: Color::LightMagenta,
+        },
+        color,
+    );
+}
+
+struct Gauge<'a> {
+    name: &'static str,
+    metric: Metric,
+    now: Option<f32>,
+    ram: Option<&'a SystemMetrics>,
+    accent: Color,
+    highlight: Color,
+}
+
+fn chart(frame: &mut Frame, area: Rect, app: &App, gauge: Gauge<'_>, color: bool) {
+    let Gauge {
+        name,
+        metric,
+        now,
+        ram,
+        accent,
+        highlight,
+    } = gauge;
     let now = now.filter(|v| v.is_finite());
     let style = if color {
         Style::new().fg(accent)
@@ -69,12 +96,16 @@ fn chart(frame: &mut Frame, area: Rect, app: &App, metric: Metric, color: bool) 
     if with_summary {
         panel_title(frame, heading, name, &timeline, style);
     } else {
-        let mut label = match metric {
-            Metric::Cpu => format!("{name}  {}", percent(now)),
-            Metric::Ram => format!("{name}  {}", ram_usage(ram)),
-        };
+        let mut label = format!(
+            "{name}  {}",
+            if let Some(ram) = ram {
+                ram_usage(ram)
+            } else {
+                percent(now)
+            }
+        );
         let width = usize::from(heading.width);
-        if matches!(metric, Metric::Ram)
+        if ram.is_some()
             && let Some(now) = now
         {
             let utilization = format!("  {now:.0}%");
@@ -108,10 +139,7 @@ fn percent(value: Option<f32>) -> String {
     value.map_or_else(|| "—".into(), |v| format!("{v:.1}%"))
 }
 
-fn ram_usage(system: Option<&SystemMetrics>) -> String {
-    let Some(system) = system else {
-        return "—".into();
-    };
+fn ram_usage(system: &SystemMetrics) -> String {
     let (used, used_unit) = format_bytes_parts(system.memory_used_bytes);
     let (total, total_unit) = format_bytes_parts(system.memory_total_bytes);
     if used_unit == total_unit {
@@ -147,7 +175,7 @@ fn quantize(percent: f32, steps: usize) -> usize {
     (percent.clamp(0.0, 100.0) * steps as f32 / 100.0).round() as usize
 }
 
-fn paint(
+pub(super) fn paint(
     frame: &mut Frame,
     area: Rect,
     peaks: &[Option<f32>],

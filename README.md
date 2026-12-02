@@ -1,8 +1,9 @@
 # stop
 
-**stop** is a live terminal monitor for CPU, RAM, and processes. It stacks
-graphs above the process list on a narrow screen and uses wider terminals
-for side-by-side graphs and more process columns.
+**stop** is a live terminal monitor for CPU, RAM, disk, network, and processes.
+On a phone, it stacks CPU and RAM graphs above the process list and shows
+disk and network rates when there’s room. On a wide terminal, it shows all
+four histories at once.
 
 Run it on the Linux or macOS machine you want to monitor. From a phone or
 tablet, connect to that machine over SSH; stop monitors the host, not the
@@ -41,6 +42,7 @@ charts, filter, or selection.
 | `s` | Cycle CPU, RSS, and PID sorting |
 | Enter | Inspect the selected process |
 | `g` | Expand the CPU and RAM graphs |
+| `d` / `n` | Open disk or network history and the device list; ↑ / ↓ scrolls |
 | Esc or `b` | Return to the overview |
 | `q` or Ctrl-C | Quit |
 
@@ -48,10 +50,19 @@ The filled graphs show the last minute, with newer data to the right.
 They use a fixed 0–100% scale and keep peaks when space is tight. A faint
 track marks missing readings; a filled dot at the baseline is a measured
 zero or very low usage. Wider charts show current usage and the minute's
-peak alongside the history. System CPU is across all cores; process
-CPU can exceed 100%. The process table uses binary memory units (`M` means
-MiB); details show full units. When a process identity cannot be verified,
-details show a single reading rather than following its PID.
+peak alongside the history.
+
+Disk and network show bytes per second. Each pair of directions shares
+a scale that follows the last minute’s peak. Device lists put the busiest
+rows first. Disk totals sum observed whole devices, not individual volumes
+or partitions. Network totals sum non-loopback interfaces; traffic through
+multiple layers, such as a VPN, can appear on more than one interface.
+Unavailable rates show as a dash, not zero.
+
+System CPU is across all cores; process CPU can exceed 100%. The process
+table uses binary memory units (`M` means MiB); details show full units.
+When a process identity cannot be verified, details show a single reading
+rather than following its PID.
 
 ## Shell reports
 

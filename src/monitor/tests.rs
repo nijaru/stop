@@ -5,6 +5,7 @@ use ratatui::{Terminal, backend::TestBackend};
 use stop::collector::{Collection, TargetObservation};
 use stop::model::{CollectionMetadata, ProcessInfo, SCHEMA_VERSION, SortKey, SystemMetrics};
 
+use super::activity::{Activity, Device, Observation, Rates, Resource};
 use super::state::{App, Detail, Metric, Reading};
 use super::view;
 
@@ -34,6 +35,7 @@ fn process(pid: u32, name: &str, cpu: f32) -> ProcessInfo {
 fn reading(at: Instant, cpu: Option<f32>, processes: Vec<ProcessInfo>) -> Reading {
     Reading {
         at,
+        activity: Default::default(),
         data: Collection {
             target: TargetObservation::NotObserved,
             metadata: CollectionMetadata {
@@ -178,12 +180,12 @@ fn both_graphs_and_process_rows_fit_on_a_phone_sized_terminal() {
     assert!(screen[4].contains("RAM  12.0 / 16.0 GiB"), "{screen:?}");
     assert!(screen[5].ends_with(braille), "{screen:?}");
     assert!(
-        screen[8].contains("RSS") && !screen[8].contains("USER"),
+        screen[10].contains("RSS") && !screen[10].contains("USER"),
         "{screen:?}"
     );
     let rows = |screen: &[String]| screen.iter().filter(|line| line.contains("worker")).count();
-    assert_eq!(rows(&screen), 5);
-    assert_eq!(rows(&draw(&app, 30, 13)), 4);
+    assert_eq!(rows(&screen), 3);
+    assert_eq!(rows(&draw(&app, 30, 13)), 2);
     let compact = draw(&app, 24, 9);
     assert!(
         compact[1].contains("CPU") && compact[3].contains("RAM"),
@@ -298,6 +300,82 @@ fn widening_keeps_the_filter_and_process_details() {
     );
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.visible.len(), 2);
+}
+
+#[test]
+fn activity_uses_same_history_in_overview_and_phone_focus() {
+    let mut app = App::default();
+    let start = Instant::now();
+    for second in 0..3 {
+        let mut sample = reading(
+            start + Duration::from_secs(second),
+            Some(50.0),
+            vec![process(42, "worker", 8.0)],
+        );
+        let device = |name: &str, incoming, outgoing| Device {
+            name: name.into(),
+            rates: Rates { incoming, outgoing },
+        };
+        sample.activity = Activity {
+            disk: Some(Observation::new(
+                vec![device("disk0", Some(1_048_576.0), Some(0.0))],
+                false,
+            )),
+            network: Some(Observation::new(
+                vec![
+                    device("en0", Some(1_048_576.0), Some(0.0)),
+                    device("en1", Some(0.0), Some(0.0)),
+                    device("en2", Some(0.0), Some(0.0)),
+                ],
+                false,
+            )),
+        };
+        app.observe(sample);
+    }
+    assert_eq!(
+        app.peaks(Metric::Incoming(Resource::Network), 60)[59],
+        Some(1_048_576.0)
+    );
+    let desktop = draw(&app, 110, 30);
+    assert!(
+        desktop
+            .iter()
+            .any(|row| row.contains("Disk · 60s") && row.contains("Network · 60s"))
+    );
+    assert!(
+        desktop
+            .iter()
+            .any(|row| row.contains("Read 1.0 MiB/s") && row.contains("RX 1.0 MiB/s"))
+    );
+    let mobile = draw(&app, 32, 16);
+    assert!(
+        mobile
+            .iter()
+            .any(|row| row.starts_with("Disk ") && row.contains("1.0"))
+    );
+    assert!(
+        mobile
+            .iter()
+            .any(|row| row.starts_with("Net ") && row.contains("1.0"))
+    );
+    assert!(mobile.iter().any(|row| row.contains("worker")));
+
+    key(&mut app, KeyCode::Char('n'));
+    let focus = draw(&app, 24, 9).join("\n");
+    assert!(
+        focus.contains("Scale 1.0M/s") && focus.contains("en0"),
+        "{focus}"
+    );
+    key(&mut app, KeyCode::End);
+    let scrolled = draw(&app, 24, 9).join("\n");
+    assert!(
+        !scrolled.contains("en0") && scrolled.contains("en2"),
+        "{scrolled}"
+    );
+    key(&mut app, KeyCode::Char('d'));
+    assert!(draw(&app, 24, 9).join("\n").contains("disk0"));
+    key(&mut app, KeyCode::Esc);
+    assert!(draw(&app, 24, 9).join("\n").contains("Processes"));
 }
 
 #[test]
