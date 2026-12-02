@@ -9,7 +9,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use super::activity::Resource;
-use super::state::{App, Detail};
+use super::state::{ActivitySeries, App, Detail};
 
 mod activity;
 mod detail;
@@ -26,8 +26,8 @@ const BOLD: Style = Style::new().add_modifier(Modifier::BOLD);
 pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
     let area = frame.area();
     let detail = app.detail();
-    let resource = app.active_resource();
-    let short_process_view = area.height >= 4 && !app.graphs() && resource.is_none();
+    let series = app.activity_series();
+    let short_process_view = area.height >= 4 && !app.graphs() && series.is_none();
     if area.width < MIN_WIDTH || (area.height < MIN_HEIGHT && !short_process_view) {
         let searching = app.searching() && area.width >= MIN_WIDTH && area.height > 0;
         let (notice, input) = top(area, area.height - u16::from(searching));
@@ -57,8 +57,8 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
     let (header, body) = top(area, 1);
     let (body, footer) = top(body, body.height - 1);
     let wide = body.width >= 96 && body.height >= 19;
-    let mode = if let Some(resource) = resource {
-        resource.name()
+    let mode = if let Some(series) = series {
+        series.resource().name()
     } else if app.graphs() {
         "graphs"
     } else if detail.is_some() {
@@ -82,8 +82,8 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
     };
     title(frame, header, &caption, status, BOLD);
 
-    let end = if let Some(resource) = resource {
-        activity::focused(frame, body, app, resource, color);
+    let end = if let Some(series) = series {
+        activity::focused(frame, body, app, series, color);
         0
     } else if app.graphs() {
         charts(frame, body, app, color);
@@ -118,8 +118,20 @@ fn desktop(
     let (ram, traffic) = top(rail, (rail.height / 3).clamp(4, 9));
     let (disk, net) = top(traffic, traffic.height / 2);
     system(frame, ram, app, SystemChart::Ram, color);
-    activity::history(frame, disk, app, Resource::Disk, color);
-    activity::history(frame, net, app, Resource::Network, color);
+    activity::history(
+        frame,
+        disk,
+        app,
+        ActivitySeries::Total(Resource::Disk),
+        color,
+    );
+    activity::history(
+        frame,
+        net,
+        app,
+        ActivitySeries::Total(Resource::Network),
+        color,
+    );
     for row in gap.y..gap.bottom() {
         frame.buffer_mut()[(gap.x + 1, row)]
             .set_char('│')
@@ -396,10 +408,10 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool) {
         return;
     } else if app.active_resource().is_some() {
         vec![Line::styled(
-            if width >= 38 {
-                "↑↓/jk scroll  d disk  n net  b back  q"
+            if width >= 41 {
+                "↑↓ select  a all  d disk  n net  b back  q"
             } else {
-                "↑↓  d/n  b back  q"
+                "↑↓ a all d/n b back q"
             },
             MUTED,
         )]

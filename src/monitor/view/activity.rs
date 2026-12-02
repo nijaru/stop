@@ -1,12 +1,14 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
+use ratatui::style::Modifier;
 use ratatui::style::{Color, Style};
+use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 use stop::model::format_bytes_parts;
 use stop::output::safe;
 
-use super::super::activity::{Rates, Resource};
-use super::super::state::{App, HISTORY_SECS, Metric};
+use super::super::activity::Resource;
+use super::super::state::{ActivitySeries, App, HISTORY_SECS, Metric};
 use super::{BOLD, MUTED, across, fit, graph, title, top};
 
 const DIRECTIONS: [(&str, &str); 2] = [("Read", "Write"), ("RX", "TX")];
@@ -24,7 +26,7 @@ pub(super) fn overview(frame: &mut Frame, area: Rect, app: &App, color: bool) {
 }
 
 fn summary(frame: &mut Frame, pane: Rect, app: &App, resource: Resource, color: bool) {
-    let now = rates(app, resource);
+    let now = app.activity_rates(ActivitySeries::Total(resource));
     let (incoming, outgoing) = labels(resource);
     let tag = if resource == Resource::Network {
         "Net"
@@ -61,16 +63,29 @@ fn summary(frame: &mut Frame, pane: Rect, app: &App, resource: Resource, color: 
     );
 }
 
-pub(super) fn focused(frame: &mut Frame, area: Rect, app: &App, resource: Resource, color: bool) {
-    // Keep one device row even at 24×9. Additional height goes to history
-    // but never takes the bottom half of a large terminal away from the list.
-    let graph_height = (area.height / 2).max(3).min(area.height - 4);
+pub(super) fn focused(
+    frame: &mut Frame,
+    area: Rect,
+    app: &App,
+    series: ActivitySeries,
+    color: bool,
+) {
+    // Keep at least two list rows when possible. The list and graph must
+    // both be usable at the overview's 24×9 floor.
+    let graph_height = (area.height / 2).max(3).min(area.height - 3);
     let (charts, rows) = top(area, graph_height);
-    history(frame, charts, app, resource, color);
-    devices(frame, rows, app, resource);
+    history(frame, charts, app, series, color);
+    devices(frame, rows, app, series);
 }
 
-pub(super) fn history(frame: &mut Frame, area: Rect, app: &App, resource: Resource, color: bool) {
+pub(super) fn history(
+    frame: &mut Frame,
+    area: Rect,
+    app: &App,
+    series: ActivitySeries,
+    color: bool,
+) {
+    let resource = series.resource();
     let (heading, area) = top(area, 1);
     let (first, second) = if area.width >= 36 || area.height < 4 {
         let (left, _, right) = across(area, (area.width - 2) / 2, 2);
@@ -79,8 +94,8 @@ pub(super) fn history(frame: &mut Frame, area: Rect, app: &App, resource: Resour
         top(area, area.height / 2)
     };
     let bins = |pane: Rect| (usize::from(pane.width) * 2).min(HISTORY_SECS);
-    let mut incoming = app.peaks(Metric::Incoming(resource), bins(first));
-    let mut outgoing = app.peaks(Metric::Outgoing(resource), bins(second));
+    let mut incoming = app.peaks(Metric::Incoming(series), bins(first));
+    let mut outgoing = app.peaks(Metric::Outgoing(series), bins(second));
     // One scale per pair makes direction comparisons meaningful. Round the
     // observed peak up to a power of two so small changes don't jitter the plot.
     let peak = incoming
@@ -93,26 +108,28 @@ pub(super) fn history(frame: &mut Frame, area: Rect, app: &App, resource: Resour
     for value in incoming.iter_mut().chain(&mut outgoing).flatten() {
         *value = *value / scale * 100.0;
     }
-    let name = if heading.width < 32 && resource == Resource::Network {
-        "Net"
-    } else {
-        resource.name()
+    let name = match series {
+        ActivitySeries::Device(..) => {
+            safe(app.activity_name().expect("selected series has a name"))
+        }
+        ActivitySeries::Total(Resource::Network) if heading.width < 32 => "Net".into(),
+        ActivitySeries::Total(_) => resource.name().into(),
     };
-    title(
-        frame,
-        heading,
-        &format!("{name} · {HISTORY_SECS}s"),
-        &format!(
-            "Scale {}",
-            if heading.width < 32 {
-                compact(Some(f64::from(scale)))
-            } else {
-                rate(Some(f64::from(scale)))
-            }
-        ),
-        BOLD,
+    let scale_label = format!(
+        "Scale {}",
+        if heading.width < 32 {
+            compact(Some(f64::from(scale)))
+        } else {
+            rate(Some(f64::from(scale)))
+        }
     );
-    let current = rates(app, resource);
+    let timeline = format!(" · {HISTORY_SECS}s");
+    let name_width = usize::from(heading.width)
+        .saturating_sub(scale_label.len() + timeline.chars().count() + 1)
+        .max(1);
+    let label = format!("{}{timeline}", fit(&name, name_width).trim_end());
+    title(frame, heading, &label, &scale_label, BOLD);
+    let current = app.activity_rates(series);
     let (read, write) = labels(resource);
     for (area, label, now, points, inbound) in [
         (first, read, current.incoming, incoming, true),
@@ -146,38 +163,14 @@ pub(super) fn history(frame: &mut Frame, area: Rect, app: &App, resource: Resour
     }
 }
 
-fn devices(frame: &mut Frame, area: Rect, app: &App, resource: Resource) {
-    let (heading, area) = top(area, 1);
-    let devices = app
-        .activity()
-        .and_then(|activity| activity.devices(resource));
-    let count = devices.map_or(0, |rows| rows.len());
-    let kind = match resource {
-        Resource::Disk => "Devices",
-        Resource::Network => "Interfaces",
-    };
-    let (headers, rows) = top(area, 1);
-    let wide = area.width >= 42;
-    let row = |name: &str, incoming: &str, outgoing: &str| {
-        let number = if wide { 13 } else { 7 };
-        let name = fit(name, usize::from(area.width) - 2 * (number + 1));
-        format!("{name} {incoming:>number$} {outgoing:>number$}")
-    };
-    let (incoming, outgoing) = labels(resource);
-    frame.render_widget(
-        Paragraph::new(row(
-            if resource == Resource::Disk {
-                "DEVICE"
-            } else {
-                "IFACE"
-            },
-            incoming,
-            outgoing,
-        ))
-        .style(MUTED),
-        headers,
-    );
-    let Some(devices) = devices else {
+fn devices(frame: &mut Frame, area: Rect, app: &App, series: ActivitySeries) {
+    let resource = series.resource();
+    let (heading, rows) = top(area, 1);
+    let Some(devices) = app.devices(resource) else {
+        let kind = match resource {
+            Resource::Disk => "Devices",
+            Resource::Network => "Interfaces",
+        };
         title(frame, heading, kind, "", BOLD);
         frame.render_widget(
             Paragraph::new(if app.reading.is_none() {
@@ -190,40 +183,64 @@ fn devices(frame: &mut Frame, area: Rect, app: &App, resource: Resource) {
         return;
     };
     if devices.is_empty() {
-        title(frame, heading, kind, "0", BOLD);
-        frame.render_widget(Paragraph::new("None observed"), rows);
+        frame.render_widget(Paragraph::new("No devices observed").style(MUTED), heading);
         return;
     }
-    let offset = app
-        .activity_offset
-        .min(count.saturating_sub(usize::from(rows.height)));
-    let end = (offset + usize::from(rows.height)).min(count);
-    title(
-        frame,
-        heading,
-        kind,
-        &format!("{}–{end}/{count}", offset + 1),
-        BOLD,
-    );
-    let value = if wide { rate } else { compact };
-    let lines = devices[offset..end]
-        .iter()
-        .map(|device| {
-            row(
-                &safe(&device.name),
-                &value(device.rates.incoming),
-                &value(device.rates.outgoing),
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    frame.render_widget(Paragraph::new(lines), rows);
-}
-
-fn rates(app: &App, resource: Resource) -> Rates {
-    app.activity()
-        .map(|activity| activity.rates(resource))
+    let selected = match series {
+        ActivitySeries::Total(_) => Some(0),
+        ActivitySeries::Device(_, key) => devices
+            .iter()
+            .position(|d| d.key == key)
+            .map(|index| index + 1),
+    };
+    let count = devices.len() + 1;
+    let height = usize::from(rows.height);
+    let offset = selected
         .unwrap_or_default()
+        .saturating_sub(height / 2)
+        .min(count.saturating_sub(height));
+    let end = (offset + height).min(count);
+    let wide = rows.width >= 42;
+    let number = if wide { 13 } else { 7 };
+    let value = if wide { rate } else { compact };
+    let (incoming, outgoing) = labels(resource);
+    let label = match (resource, selected.is_none()) {
+        (_, true) => "Not seen",
+        (Resource::Disk, false) if wide => "Devices",
+        (Resource::Network, false) if wide => "Interfaces",
+        (Resource::Disk, false) => "Disk",
+        (Resource::Network, false) => "Iface",
+    };
+    let name_width = usize::from(rows.width) - 1 - 2 * (number + 1);
+    let name = fit(label, name_width + 1);
+    frame.render_widget(
+        Paragraph::new(format!("{name} {incoming:>number$} {outgoing:>number$}")).style(MUTED),
+        heading,
+    );
+    let total = app.activity_rates(ActivitySeries::Total(resource));
+    let lines: Vec<_> = (offset..end)
+        .map(|index| {
+            let (name, rates) = if index == 0 {
+                ("All".into(), total)
+            } else {
+                let device = &devices[index - 1];
+                (safe(&device.name), device.rates)
+            };
+            let marker = if selected == Some(index) { '›' } else { ' ' };
+            let name = fit(&name, name_width);
+            let incoming = value(rates.incoming);
+            let outgoing = value(rates.outgoing);
+            let line = Line::raw(format!(
+                "{marker}{name} {incoming:>number$} {outgoing:>number$}"
+            ));
+            if selected == Some(index) {
+                line.style(Style::new().add_modifier(Modifier::REVERSED))
+            } else {
+                line
+            }
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), rows);
 }
 
 fn labels(resource: Resource) -> (&'static str, &'static str) {
