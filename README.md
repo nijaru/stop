@@ -44,9 +44,11 @@ charts, filter, or selection.
 | Esc or `b` | Return to the overview |
 | `q` or Ctrl-C | Quit |
 
-The graphs show the last minute, with newer data to the right.
-They use a fixed 0–100% scale and keep peaks when space is tight. A gap
-means there was no reading, not zero. System CPU is across all cores; process
+The filled graphs show the last minute, with newer data to the right.
+They use a fixed 0–100% scale and keep peaks when space is tight. A faint
+track marks missing readings; a filled dot at the baseline is a measured
+zero or very low usage. Wider charts show current usage and the minute's
+peak alongside the history. System CPU is across all cores; process
 CPU can exceed 100%. The process table uses binary memory units (`M` means
 MiB); details show full units. When a process identity cannot be verified,
 details show a single reading rather than following its PID.
