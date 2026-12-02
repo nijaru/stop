@@ -171,31 +171,48 @@ fn draw(app: &App, width: u16, height: u16) -> Vec<String> {
 #[test]
 fn both_graphs_and_process_rows_fit_on_a_phone_sized_terminal() {
     let mut app = App::default();
-    let procs = (1..=12).map(|pid| process(pid, "worker", 10.0)).collect();
+    let procs = (1..=12)
+        .map(|pid| process(pid, &format!("background-worker-{pid:02}"), 10.0))
+        .collect();
     app.observe(reading(Instant::now(), Some(80.0), procs));
     let screen = draw(&app, 32, 16);
-    assert!(screen[1].contains("CPU  80.0%"), "{screen:?}");
-    assert!(screen[1].contains("60s"), "{screen:?}");
-    assert!(screen[2].ends_with(braille), "{screen:?}");
-    assert!(screen[4].contains("RAM  12.0 / 16.0 GiB"), "{screen:?}");
-    assert!(screen[5].ends_with(braille), "{screen:?}");
+    assert!(screen[0].contains("60s"), "{screen:?}");
     assert!(
-        screen[10].contains("RSS") && !screen[10].contains("USER"),
+        screen[1].starts_with("CPU 80.0%") && screen[1].ends_with(braille),
         "{screen:?}"
     );
-    let rows = |screen: &[String]| screen.iter().filter(|line| line.contains("worker")).count();
-    assert_eq!(rows(&screen), 3);
-    assert_eq!(rows(&draw(&app, 30, 13)), 2);
+    assert!(
+        screen[2].starts_with("RAM 75.0%") && screen[2].ends_with(braille),
+        "{screen:?}"
+    );
+    let rows = |screen: &[String]| {
+        screen
+            .iter()
+            .filter(|line| line.contains("background"))
+            .count()
+    };
+    assert_eq!(rows(&screen), 8);
+    assert_eq!(rows(&draw(&app, 30, 13)), 5);
     let compact = draw(&app, 24, 9);
     assert!(
-        compact[1].contains("CPU") && compact[3].contains("RAM"),
+        compact[1].contains("CPU") && compact[2].contains("RAM"),
         "{compact:?}"
     );
     assert!(
-        compact[6].contains("NAME") && !compact[6].contains("PID"),
+        !compact.iter().any(|line| line.starts_with("Disk ")),
         "{compact:?}"
     );
-    assert_eq!(rows(&compact), 1);
+    assert!(
+        compact[4].contains("NAME") && !compact[4].contains("PID"),
+        "{compact:?}"
+    );
+    assert_eq!(
+        compact[5..8]
+            .iter()
+            .filter(|r| r.contains("backgro"))
+            .count(),
+        3
+    );
     assert!(draw(&app, 24, 8)[0].contains("Resize to 24 × 9"));
     key(&mut app, KeyCode::Char('/'));
     key(&mut app, KeyCode::Char('w'));
@@ -203,10 +220,23 @@ fn both_graphs_and_process_rows_fit_on_a_phone_sized_terminal() {
     assert!(with_keyboard[5].contains("/w▏") && with_keyboard[5].contains("apply"));
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::End);
+    let end = draw(&app, 32, 16);
     assert!(
-        draw(&app, 32, 16)
+        end.iter()
+            .any(|line| line.starts_with("›background") && line.ends_with("12.0M"))
+    );
+    key(&mut app, KeyCode::Char('s'));
+    key(&mut app, KeyCode::Char('s'));
+    let ranked_by_pid = draw(&app, 32, 16);
+    assert!(
+        ranked_by_pid
             .iter()
             .any(|line| line.starts_with("›     12"))
+    );
+    assert!(
+        ranked_by_pid
+            .iter()
+            .any(|line| line.contains("PID") && line.contains("NAME") && !line.contains("RSS"))
     );
 }
 
@@ -215,7 +245,7 @@ fn braille(c: char) -> bool {
 }
 
 #[test]
-fn desktop_charts_fill_from_baseline_and_show_current_and_peak_readings() {
+fn expanded_charts_fill_from_baseline_and_show_current_and_peak_readings() {
     let mut app = App::default();
     let start = Instant::now();
     for (seconds, cpu) in [Some(100.0), None, Some(0.0)].into_iter().enumerate() {
@@ -225,6 +255,7 @@ fn desktop_charts_fill_from_baseline_and_show_current_and_peak_readings() {
             vec![],
         ));
     }
+    key(&mut app, KeyCode::Char('g'));
     let wide = draw(&app, 110, 30);
     assert!(wide[1].starts_with("CPU ─") && wide[1].contains("60s → now ┬"));
     assert!(wide[2].contains("Now") && wide[3].contains("0.0%"));
@@ -240,12 +271,12 @@ fn desktop_charts_fill_from_baseline_and_show_current_and_peak_readings() {
         "{wide:?}"
     );
     assert!(
-        wide[7].starts_with(" 50% ┤") && columns(7) == "⢸ ",
+        wide[15].starts_with(" 50% ┤") && columns(15) == "⢸ ",
         "{wide:?}"
     );
-    assert!(wide[7].contains("· · ·"));
+    assert!(wide[15].contains("· · ·"));
     assert!(
-        wide[11].starts_with("  0% ┤") && columns(11) == "⢸⢀",
+        wide[28].starts_with("  0% ┤") && columns(28) == "⢸⢀",
         "{wide:?}"
     );
 }
@@ -255,11 +286,12 @@ fn single_row_sparkline_packs_two_readings_and_distinguishes_zero_from_missing()
     let mut app = App::default();
     let start = Instant::now();
     app.observe(reading(start, None, vec![]));
-    assert_eq!(draw(&app, 24, 9)[2], "┄".repeat(24));
+    let graph = |app: &App| draw(app, 24, 9)[1].chars().skip(12).collect::<String>();
+    assert_eq!(graph(&app), "┄".repeat(12));
     app.observe(reading(start + Duration::from_secs(1), Some(0.0), vec![]));
-    assert!(draw(&app, 24, 9)[2].ends_with('⢀'));
-    app.observe(reading(start + Duration::from_secs(3), Some(100.0), vec![]));
-    assert!(draw(&app, 24, 9)[2].ends_with('⣸'));
+    assert!(graph(&app).ends_with('⢀'));
+    app.observe(reading(start + Duration::from_secs(4), Some(100.0), vec![]));
+    assert!(graph(&app).ends_with('⣸'));
 }
 
 #[test]
@@ -284,20 +316,19 @@ fn widening_keeps_the_filter_and_process_details() {
     let portrait = draw(&app, 32, 16).join("\n");
     assert!(portrait.contains("Process 14") && !portrait.contains("CPU  25"));
     let wide = draw(&app, 110, 30);
-    assert!(wide[1].contains("CPU ─") && wide[1].contains("RAM ─"));
-    assert!(wide[3].contains("25.0%") && wide[3].contains("75.0%"));
+    assert!(wide[1].starts_with("CPU ─") && wide[3].contains("25.0%"));
+    assert!(
+        wide.iter()
+            .any(|line| line.starts_with("RAM ") && line.contains("12.0 / 16.0 GiB"))
+    );
     assert!(
         wide.iter()
             .any(|line| line.contains("Processes 1/2") && line.contains("Process 14"))
     );
     key(&mut app, KeyCode::Esc);
     let overview = draw(&app, 110, 30).join("\n");
-    assert!(
-        overview.contains("/POST")
-            && overview.contains("USER")
-            && overview.contains("PPID")
-            && overview.contains("STATE")
-    );
+    assert!(overview.contains("/POST") && overview.contains("USER"));
+    assert_eq!(focused_pid(&app), 14);
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.visible.len(), 2);
 }
@@ -337,16 +368,10 @@ fn activity_uses_same_history_in_overview_and_phone_focus() {
         Some(1_048_576.0)
     );
     let desktop = draw(&app, 110, 30);
-    assert!(
-        desktop
-            .iter()
-            .any(|row| row.contains("Disk · 60s") && row.contains("Network · 60s"))
-    );
-    assert!(
-        desktop
-            .iter()
-            .any(|row| row.contains("Read 1.0 MiB/s") && row.contains("RX 1.0 MiB/s"))
-    );
+    assert!(desktop.iter().any(|row| row.starts_with("Disk · 60s")));
+    assert!(desktop.iter().any(|row| row.starts_with("Network · 60s")));
+    assert!(desktop.iter().any(|row| row.starts_with("Read 1.0 MiB/s")));
+    assert!(desktop.iter().any(|row| row.starts_with("RX 1.0 MiB/s")));
     let mobile = draw(&app, 32, 16);
     assert!(
         mobile
@@ -376,6 +401,40 @@ fn activity_uses_same_history_in_overview_and_phone_focus() {
     assert!(draw(&app, 24, 9).join("\n").contains("disk0"));
     key(&mut app, KeyCode::Esc);
     assert!(draw(&app, 24, 9).join("\n").contains("Processes"));
+}
+
+#[test]
+fn desktop_keeps_process_rows_beside_ram_disk_and_network() {
+    let mut app = App::default();
+    let procs = (1..=40).map(|pid| process(pid, "worker", 10.0)).collect();
+    app.observe(reading(Instant::now(), Some(80.0), procs));
+    let desktop = draw(&app, 110, 30);
+    assert!(desktop[1].starts_with("CPU") && desktop[1].contains("60s → now"));
+    let rows = desktop.iter().filter(|row| row.contains("worker")).count();
+    assert!(rows >= 18, "only {rows} process rows");
+    assert!(
+        desktop
+            .iter()
+            .any(|row| row.starts_with("RAM") && row.contains("Processes"))
+    );
+    for name in ["Disk", "Network"] {
+        assert!(
+            desktop
+                .iter()
+                .any(|row| row.starts_with(name) && row.contains("worker"))
+        );
+    }
+    // A short, wide terminal and a taller tablet both have room for the same
+    // metrics, but should not squeeze them into two unusably short columns.
+    for (width, height) in [(110, 14), (64, 24), (95, 21), (96, 21)] {
+        let layout = draw(&app, width, height);
+        for content in ["CPU", "RAM", "Disk", "Net", "worker"] {
+            assert!(
+                layout.iter().any(|line| line.contains(content)),
+                "{width}×{height}: {content}"
+            );
+        }
+    }
 }
 
 #[test]

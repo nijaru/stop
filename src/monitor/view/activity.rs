@@ -19,46 +19,46 @@ pub(super) fn overview(frame: &mut Frame, area: Rect, app: &App, color: bool) {
         top(area, area.height / 2)
     };
     for (pane, resource) in [(disk, Resource::Disk), (network, Resource::Network)] {
-        if pane.height == 1 {
-            let now = rates(app, resource);
-            let (incoming, outgoing) = labels(resource);
-            let tag = if resource == Resource::Network {
-                "Net"
-            } else {
-                "Disk"
-            };
-            let arrows = if resource == Resource::Network {
-                ("↓", "↑")
-            } else {
-                ("R", "W")
-            };
-            let summary = format!(
-                "{tag}  {incoming} {}  {outgoing} {}",
-                rate(now.incoming),
-                rate(now.outgoing)
-            );
-            let label = if summary.len() < usize::from(pane.width) {
-                summary
-            } else {
-                format!(
-                    "{tag} {} {} {} {}",
-                    arrows.0,
-                    compact(now.incoming),
-                    arrows.1,
-                    compact(now.outgoing)
-                )
-            };
-            title(
-                frame,
-                pane,
-                &label,
-                hotkey(resource),
-                style(resource, true, color).patch(BOLD),
-            );
-        } else {
-            history(frame, pane, app, resource, color);
-        }
+        summary(frame, pane, app, resource, color);
     }
+}
+
+fn summary(frame: &mut Frame, pane: Rect, app: &App, resource: Resource, color: bool) {
+    let now = rates(app, resource);
+    let (incoming, outgoing) = labels(resource);
+    let tag = if resource == Resource::Network {
+        "Net"
+    } else {
+        "Disk"
+    };
+    let arrows = if resource == Resource::Network {
+        ("↓", "↑")
+    } else {
+        ("R", "W")
+    };
+    let summary = format!(
+        "{tag}  {incoming} {}  {outgoing} {}",
+        rate(now.incoming),
+        rate(now.outgoing)
+    );
+    let label = if summary.len() < usize::from(pane.width) {
+        summary
+    } else {
+        format!(
+            "{tag} {} {} {} {}",
+            arrows.0,
+            compact(now.incoming),
+            arrows.1,
+            compact(now.outgoing)
+        )
+    };
+    title(
+        frame,
+        pane,
+        &label,
+        hotkey(resource),
+        style(resource, true, color).patch(BOLD),
+    );
 }
 
 pub(super) fn focused(frame: &mut Frame, area: Rect, app: &App, resource: Resource, color: bool) {
@@ -70,9 +70,9 @@ pub(super) fn focused(frame: &mut Frame, area: Rect, app: &App, resource: Resour
     devices(frame, rows, app, resource);
 }
 
-fn history(frame: &mut Frame, area: Rect, app: &App, resource: Resource, color: bool) {
+pub(super) fn history(frame: &mut Frame, area: Rect, app: &App, resource: Resource, color: bool) {
     let (heading, area) = top(area, 1);
-    let (first, second) = if area.width >= 64 || area.height < 4 {
+    let (first, second) = if area.width >= 36 || area.height < 4 {
         let (left, _, right) = across(area, (area.width - 2) / 2, 2);
         (left, right)
     } else {

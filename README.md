@@ -1,9 +1,9 @@
 # stop
 
 **stop** is a live terminal monitor for CPU, RAM, disk, network, and processes.
-On a phone, it stacks CPU and RAM graphs above the process list and shows
-disk and network rates when there’s room. On a wide terminal, it shows all
-four histories at once.
+On a phone, it shows compact CPU and RAM histories above the process list,
+with disk and network rates when there’s room. On desktop, CPU spans the
+top and the other histories sit beside a taller process list.
 
 Run it on the Linux or macOS machine you want to monitor. From a phone or
 tablet, connect to that machine over SSH; stop monitors the host, not the
@@ -30,9 +30,9 @@ cargo install stop-cli --locked
 ## Live dashboard
 
 Run `stop` in an interactive terminal. The overview fits in 24 columns
-by 9 rows, with sparklines and one process row at that minimum. `stty size`
-prints rows first, then columns. Resize during a session without losing the
-charts, filter, or selection.
+by 9 rows, with CPU and RAM sparklines and three process rows at that minimum.
+`stty size` prints rows first, then columns. Resize during a session without
+losing the charts, filter, or selection.
 
 | Key | Action |
 |---|---|
@@ -46,7 +46,7 @@ charts, filter, or selection.
 | Esc or `b` | Return to the overview |
 | `q` or Ctrl-C | Quit |
 
-The filled graphs show the last minute, with newer data to the right.
+The CPU and RAM graphs show the last minute, with newer data to the right.
 They use a fixed 0–100% scale and keep peaks when space is tight. A faint
 track marks missing readings; a filled dot at the baseline is a measured
 zero or very low usage. Wider charts show current usage and the minute's

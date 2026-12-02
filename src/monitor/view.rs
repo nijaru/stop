@@ -8,11 +8,12 @@ use stop::output::safe;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
+use super::activity::Resource;
 use super::state::{App, Detail};
 
 mod activity;
 mod graph;
-use graph::charts;
+use graph::{SystemChart, charts, system};
 
 const MIN_WIDTH: u16 = 24;
 const MIN_HEIGHT: u16 = 9;
@@ -38,10 +39,8 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) {
     }
     let detail = app.detail();
     let (header, body) = top(area, 1);
-    let (body, footer) = top(
-        body,
-        body.height - footer_height(area, app, detail.is_some()),
-    );
+    let (body, footer) = top(body, body.height - 1);
+    let wide = body.width >= 96 && body.height >= 19;
     let resource = app.active_resource();
     let mode = if let Some(resource) = resource {
         resource.name()
@@ -59,7 +58,9 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) {
     } else {
         "live · 1s"
     };
-    let caption = if area.width >= 30 {
+    let caption = if mode == "overview" && !wide && stacked_chart_height(body) == 2 {
+        "stop · 60s".into()
+    } else if area.width >= 30 {
         format!("stop / {mode}")
     } else {
         mode.into()
@@ -70,40 +71,74 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) {
         activity::focused(frame, body, app, resource, color);
     } else if app.graphs() {
         charts(frame, body, app, color);
-    } else if let Some(detail) = detail.filter(|_| body.width < 90) {
+    } else if wide {
+        desktop(frame, body, app, detail, color);
+    } else if let Some(detail) = detail {
         process_detail(frame, body, detail);
     } else {
-        // Grow the plots with the terminal, but leave at least one process
-        // row at the compact floor.
-        let chart_height = if body.width >= 64 {
-            (body.height / 3 + 2).clamp(4, 12)
-        } else {
-            2 * (body.height / 6 + 1).clamp(2, 6)
-        };
-        let (graphs, lower) = top(body, chart_height);
-        charts(frame, graphs, app, color);
-        let summary_rows = if lower.width >= 64 { 1 } else { 2 };
-        let traffic_height = if detail.is_none() && lower.width >= 88 && body.height >= 22 {
-            7
-        } else if lower.height >= summary_rows + 3 {
-            summary_rows
-        } else {
-            0
-        };
-        let (traffic, inventory) = top(lower, traffic_height);
-        if traffic_height > 0 {
-            activity::overview(frame, traffic, app, color);
-        }
-        if let Some(detail) = detail {
-            let table_width = (u32::from(inventory.width) * 3 / 5) as u16;
-            let (table, _, detail_area) = across(inventory, table_width, 2);
-            processes(frame, table, app);
-            process_detail(frame, detail_area, detail);
-        } else {
-            processes(frame, inventory, app);
-        }
+        stacked(frame, body, app, color);
     }
     controls(frame, footer, app, detail.is_some());
+}
+
+fn desktop(frame: &mut Frame, body: Rect, app: &App, detail: Option<Detail<'_>>, color: bool) {
+    let (cpu, lower) = top(body, (body.height / 4).clamp(6, 10));
+    system(frame, cpu, app, SystemChart::Cpu, color);
+
+    let (rail, gap, inventory) = across(lower, (lower.width / 3).clamp(36, 64), 3);
+    let (ram, traffic) = top(rail, (rail.height / 3).clamp(4, 9));
+    let (disk, net) = top(traffic, traffic.height / 2);
+    system(frame, ram, app, SystemChart::Ram, color);
+    activity::history(frame, disk, app, Resource::Disk, color);
+    activity::history(frame, net, app, Resource::Network, color);
+    for row in gap.y..gap.bottom() {
+        frame.buffer_mut()[(gap.x + 1, row)]
+            .set_char('│')
+            .set_style(MUTED);
+    }
+
+    if let Some(detail) = detail {
+        let detail_width = (inventory.width / 5 * 2).clamp(24, 44);
+        let (table, _, detail_area) = across(inventory, inventory.width - detail_width - 2, 2);
+        processes(frame, table, app);
+        process_detail(frame, detail_area, detail);
+    } else {
+        processes(frame, inventory, app);
+    }
+}
+
+fn stacked(frame: &mut Frame, body: Rect, app: &App, color: bool) {
+    let (graphs, lower) = top(body, stacked_chart_height(body));
+    if graphs.height == 2 {
+        let (cpu, ram) = top(graphs, 1);
+        system(frame, cpu, app, SystemChart::Cpu, color);
+        system(frame, ram, app, SystemChart::Ram, color);
+    } else {
+        charts(frame, graphs, app, color);
+    }
+    stacked_processes(frame, lower, app, color);
+}
+
+fn stacked_chart_height(body: Rect) -> u16 {
+    // On tablets, spend surplus height on side-by-side graphs only after
+    // reserving room for the rate strip, headers, and ten processes.
+    if body.width >= 64 {
+        body.height.saturating_sub(13).clamp(2, 8)
+    } else {
+        2
+    }
+}
+
+fn stacked_processes(frame: &mut Frame, area: Rect, app: &App, color: bool) {
+    let summary_rows = if area.width >= 64 { 1 } else { 2 };
+    // Two headings plus at least three process rows after the rate summary.
+    if area.height >= summary_rows + 5 {
+        let (traffic, inventory) = top(area, summary_rows);
+        activity::overview(frame, traffic, app, color);
+        processes(frame, inventory, app);
+    } else {
+        processes(frame, area, app);
+    }
 }
 
 fn top(area: Rect, height: u16) -> (Rect, Rect) {
@@ -158,7 +193,7 @@ fn processes(frame: &mut Frame, area: Rect, app: &App) {
     };
     title(frame, heading, &displayed, sort, BOLD);
     let (labels, rows) = top(rows, 1);
-    let cols = Columns::new(area.width);
+    let cols = Columns::new(area.width, app.sort);
     frame.render_widget(Paragraph::new(cols.row(None, false).style(MUTED)), labels);
     let Some(data) = data else {
         frame.render_widget(Paragraph::new("Collecting processes…"), rows);
@@ -187,6 +222,7 @@ fn processes(frame: &mut Frame, area: Rect, app: &App) {
 struct Columns {
     name: usize,
     pid: bool,
+    rss: bool,
     user: bool,
     ppid: bool,
     state: bool,
@@ -198,19 +234,23 @@ impl Columns {
     const RSS: usize = 7;
     const USER: usize = 13;
     const STATE: usize = 10;
-    fn new(width: u16) -> Self {
-        let pid = width >= 30;
-        let user = width >= 50;
+    fn new(width: u16, sort: SortKey) -> Self {
+        // At phone widths, use the PID column only when it is the ranking key.
+        let pid = width >= 40 || sort == SortKey::Pid;
+        let rss = width >= 40 || sort != SortKey::Pid;
+        let user = width >= 56;
         let ppid = width >= 76;
         let state = width >= 96;
         Self {
             name: usize::from(width)
-                - (1 + 2 + Self::CPU + Self::RSS)
+                - (1 + 1 + Self::CPU)
                 - usize::from(pid) * (1 + Self::PID)
+                - usize::from(rss) * (1 + Self::RSS)
                 - usize::from(user) * (1 + Self::USER)
                 - usize::from(ppid) * (1 + Self::PID)
                 - usize::from(state) * (1 + Self::STATE),
             pid,
+            rss,
             user,
             ppid,
             state,
@@ -231,11 +271,13 @@ impl Columns {
             String::new()
         };
         let mut line = format!(
-            "{marker}{pid}{} {cpu:>cw$} {rss:>rw$}",
+            "{marker}{pid}{} {cpu:>cw$}",
             fit(&name, self.name),
-            cw = Self::CPU,
-            rw = Self::RSS
+            cw = Self::CPU
         );
+        if self.rss {
+            line.push_str(&format!(" {rss:>width$}", width = Self::RSS));
+        }
         if self.user {
             let user = process.map_or("USER".into(), |p| {
                 safe(p.user.as_deref().or(p.uid.as_deref()).unwrap_or("—"))
@@ -346,17 +388,6 @@ fn process_detail(frame: &mut Frame, area: Rect, detail: Detail<'_>) {
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), body);
 }
 
-fn footer_height(area: Rect, app: &App, detail: bool) -> u16 {
-    let two_lines = area.height >= 12 && (area.width < 56 || !app.filter.is_empty());
-    1 + u16::from(
-        two_lines
-            && !app.searching()
-            && !app.graphs()
-            && app.active_resource().is_none()
-            && !detail,
-    )
-}
-
 fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool) {
     let width = usize::from(area.width);
     let lines = if app.searching() {
@@ -388,23 +419,15 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool) {
         )]
     } else if app.graphs() || detail {
         vec![Line::styled("Esc/b back    q quit", MUTED)]
-    } else if !app.filter.is_empty() && area.height == 1 {
+    } else if !app.filter.is_empty() {
         let hint = "Esc clear";
         let label = fit(&format!("/{}", safe(&app.filter)), width - hint.width() - 1);
         title(frame, area, &label, hint, BOLD);
         return;
-    } else if !app.filter.is_empty() {
-        vec![
-            Line::styled(format!("/{}", safe(&app.filter)), BOLD),
-            Line::styled("↑↓ ↵info s sort d/n Esc", MUTED),
-        ]
-    } else if area.height > 1 {
-        vec![
-            Line::styled("↑↓/jk /filter ↵info s sort", MUTED),
-            Line::styled("d disk n net g graphs q", MUTED),
-        ]
+    } else if width < 30 {
+        vec![Line::styled("↑↓ / ↵info d/n g s q", MUTED)]
     } else if width < 56 {
-        vec![Line::styled("↑↓ / ↵ d disk n net q", MUTED)]
+        vec![Line::styled("↑↓ /filter ↵info d/n g s q", MUTED)]
     } else {
         vec![Line::styled(
             "↑↓/jk /filter ↵info s sort  d disk n net g graphs q quit",
