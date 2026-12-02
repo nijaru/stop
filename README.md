@@ -44,9 +44,9 @@ charts, filter, or selection.
 | Esc or `b` | Return to the overview |
 | `q` or Ctrl-C | Quit |
 
-The graphs show the last minute, with one reading per second under normal
-load. Narrow charts show the peak when several readings fit into one column.
-Gaps are missing readings, not zero. System CPU is across all cores; process
+The graphs show the last minute, with newer data to the right.
+They use a fixed 0–100% scale and keep peaks when space is tight. A gap
+means there was no reading, not zero. System CPU is across all cores; process
 CPU can exceed 100%. The process table uses binary memory units (`M` means
 MiB); details show full units. When a process identity cannot be verified,
 details show a single reading rather than following its PID.

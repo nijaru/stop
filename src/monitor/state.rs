@@ -6,7 +6,8 @@ use stop::collector::Collection;
 use stop::model::{ProcessInfo, SortKey};
 
 pub(super) const PERIOD: Duration = Duration::from_secs(1);
-const HISTORY: Duration = Duration::from_secs(60);
+pub(super) const HISTORY_SECS: usize = 60;
+const HISTORY: Duration = Duration::from_secs(HISTORY_SECS as u64);
 
 pub(super) struct Reading {
     pub at: Instant,

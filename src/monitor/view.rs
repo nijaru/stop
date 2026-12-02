@@ -1,6 +1,6 @@
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
 use stop::model::{ProcessInfo, SortKey, format_bytes_parts};
@@ -8,7 +8,10 @@ use stop::output::safe;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-use super::state::{App, Detail, Metric};
+use super::state::{App, Detail};
+
+mod graph;
+use graph::charts;
 
 const MIN_WIDTH: u16 = 24;
 const MIN_HEIGHT: u16 = 9;
@@ -113,88 +116,6 @@ fn title(frame: &mut Frame, area: Rect, label: &str, suffix: &str, style: Style)
         );
     }
     frame.render_widget(Paragraph::new(Span::styled(label, style)), area);
-}
-
-fn charts(frame: &mut Frame, area: Rect, app: &App, color: bool) {
-    let (cpu, ram) = if area.width >= 64 {
-        let (left, _, right) = across(area, (area.width - 2) / 2, 2);
-        (left, right)
-    } else {
-        top(area, area.height / 2)
-    };
-    chart(frame, cpu, app, Metric::Cpu, color);
-    chart(frame, ram, app, Metric::Ram, color);
-}
-
-fn chart(frame: &mut Frame, area: Rect, app: &App, metric: Metric, color: bool) {
-    let system = app.reading.as_ref().map(|r| &r.data.system);
-    let (label, accent) = match metric {
-        Metric::Cpu => (
-            format!(
-                "CPU  {}",
-                system
-                    .and_then(|m| m.cpu_percent)
-                    .map_or_else(|| "—".into(), |v| format!("{v:.1}%"))
-            ),
-            Color::Cyan,
-        ),
-        Metric::Ram => (
-            format!(
-                "RAM  {}",
-                system.filter(|m| m.memory_total_bytes > 0).map_or_else(
-                    || "—".into(),
-                    |m| {
-                        let (used, used_unit) = format_bytes_parts(m.memory_used_bytes);
-                        let (total, total_unit) = format_bytes_parts(m.memory_total_bytes);
-                        if used_unit == total_unit {
-                            format!("{used} / {total} {total_unit}")
-                        } else {
-                            format!("{used} {used_unit} / {total} {total_unit}")
-                        }
-                    }
-                )
-            ),
-            Color::Green,
-        ),
-    };
-    let (heading, plot) = top(area, 1);
-    let style = if color {
-        Style::new().fg(accent)
-    } else {
-        Style::new()
-    };
-    title(
-        frame,
-        heading,
-        &label,
-        "60s",
-        style.add_modifier(Modifier::BOLD),
-    );
-    let width = usize::from(plot.width);
-    let bins = app.peaks(metric, width.min(60));
-    const BLOCKS: [char; 9] = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
-    let height = i32::from(plot.height);
-    for row in 0..height {
-        let line: String = (0..width)
-            .map(|col| {
-                let Some(value) = bins[col * bins.len() / width] else {
-                    return ' ';
-                };
-                let level = (value.clamp(0.0, 100.0) * (height * 8) as f32 / 100.0).round() as i32;
-                if level == 0 && row + 1 == height {
-                    // A measured zero (or sub-cell load) is not an empty bucket.
-                    '·'
-                } else {
-                    BLOCKS[(level - (height - row - 1) * 8).clamp(0, 8) as usize]
-                }
-            })
-            .collect();
-        let y = plot.y + row as u16;
-        frame.render_widget(
-            Paragraph::new(Span::styled(line, style)),
-            Rect::new(plot.x, y, plot.width, 1),
-        );
-    }
 }
 
 fn processes(frame: &mut Frame, area: Rect, app: &App) {
