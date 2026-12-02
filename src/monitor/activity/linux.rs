@@ -1,8 +1,8 @@
 use std::{fs, os::unix::fs::MetadataExt, path::Path};
 
-use super::{Counters, Id};
+use super::{CounterReading, Counters, Id};
 
-pub(super) fn disks() -> Option<Vec<Counters>> {
+pub(super) fn disks() -> Option<CounterReading> {
     let devices = fs::read_dir("/sys/block").ok()?;
     let mut rows = Vec::new();
     for entry in devices {
@@ -24,7 +24,7 @@ pub(super) fn disks() -> Option<Vec<Counters>> {
             None => Counters::unavailable(name, id),
         });
     }
-    Some(rows)
+    Some(CounterReading::complete(rows))
 }
 
 fn disk_id(path: &Path) -> Option<Id> {
@@ -49,30 +49,34 @@ fn number(base: &Path, path: &str) -> Option<u64> {
         .ok()
 }
 
-pub(super) fn network() -> Option<Vec<Counters>> {
+pub(super) fn network() -> Option<CounterReading> {
     let stats = fs::read_to_string("/proc/net/dev").ok()?;
-    let mut rows = Vec::new();
+    network_counters(&stats, interface)
+}
+
+fn network_counters(
+    stats: &str,
+    interface: impl Fn(&str) -> Option<(u64, bool)>,
+) -> Option<CounterReading> {
+    let mut reading = CounterReading::complete(Vec::new());
     for line in stats.lines().skip(2) {
         let NetEntry {
             name,
             incoming,
             outgoing,
         } = net_entry(line)?;
-        let path = Path::new("/sys/class/net").join(name);
-        let name_c = std::ffi::CString::new(name).ok()?;
-        // SAFETY: the string is valid and NUL-terminated. Read the index in
-        // the caller's namespace, like /proc/net/dev (sysfs can be inherited).
-        let id = u64::from(unsafe { libc::if_nametoindex(name_c.as_ptr()) });
-        if id == 0 {
-            return None;
+        // The conventional loopback name works even if sysfs is inherited.
+        if name == "lo" {
+            continue;
         }
-        // `/sys` may come from a different network namespace. A matching
-        // interface index lets us use its type; `lo` is the conventional
-        // Linux fallback when the corresponding sysfs entry isn't visible.
-        let loopback = name == "lo"
-            || (number(&path, "ifindex") == Some(id) && number(&path, "type") == Some(772));
+        let Some((id, loopback)) = interface(name) else {
+            // An interface may disappear between /proc/net/dev and the index
+            // lookup. Its rate is unknown; other devices still have valid counters.
+            reading.incomplete = true;
+            continue;
+        };
         if !loopback {
-            rows.push(Counters {
+            reading.devices.push(Counters {
                 name: name.into(),
                 id: Id(id, None),
                 incoming,
@@ -80,7 +84,21 @@ pub(super) fn network() -> Option<Vec<Counters>> {
             });
         }
     }
-    Some(rows)
+    Some(reading)
+}
+
+fn interface(name: &str) -> Option<(u64, bool)> {
+    let name_c = std::ffi::CString::new(name).ok()?;
+    // SAFETY: name_c is NUL-terminated. Read the index in the caller's
+    // namespace like /proc/net/dev, even when sysfs is inherited.
+    let id = u64::from(unsafe { libc::if_nametoindex(name_c.as_ptr()) });
+    if id == 0 {
+        return None;
+    }
+    // Only use the type from sysfs if the corresponding index matches.
+    let path = Path::new("/sys/class/net").join(name);
+    let loopback = number(&path, "ifindex") == Some(id) && number(&path, "type") == Some(772);
+    Some((id, loopback))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -103,6 +121,36 @@ fn net_entry(line: &str) -> Option<NetEntry<'_>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::monitor::activity::Baseline;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn losing_an_interface_index_does_not_clear_unaffected_baselines() {
+        let mut baseline = Baseline::default();
+        let now = Instant::now();
+        let sample = |bytes, extra| {
+            let stats = format!("header\nheader\n eth0: {bytes} 0 0 0 0 0 0 0 {bytes}\n{extra}");
+            network_counters(&stats, |name| (name == "eth0").then_some((7, false)))
+        };
+        let first = baseline.observe(now, sample(100, "")).unwrap();
+        let partial = baseline
+            .observe(
+                now + Duration::from_secs(1),
+                sample(200, " veth0: 50 0 0 0 0 0 0 0 50\n"),
+            )
+            .unwrap();
+        assert_eq!(partial.devices.len(), 1);
+        assert_eq!(partial.devices[0].key, first.devices[0].key);
+        assert_eq!(partial.devices[0].rates.incoming, Some(100.0));
+        assert_eq!(partial.total.incoming, None);
+        assert_eq!(partial.total.outgoing, None);
+        let settled = baseline
+            .observe(now + Duration::from_secs(2), sample(400, ""))
+            .unwrap();
+        assert_eq!(settled.devices[0].key, first.devices[0].key);
+        assert_eq!(settled.total.incoming, Some(200.0));
+        assert_eq!(settled.total.outgoing, Some(200.0));
+    }
 
     #[test]
     fn parses_kernel_counter_positions() {

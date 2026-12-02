@@ -9,7 +9,7 @@ use objc2_io_kit::{
     IOServiceGetMatchingServices, IOServiceMatching, io_object_t, kIOServicePlane,
 };
 
-use super::{Counters, Id};
+use super::{CounterReading, Counters, Id};
 
 struct IoObject(io_object_t);
 
@@ -57,7 +57,7 @@ impl Drop for IoObject {
     }
 }
 
-pub(super) fn disks() -> Option<Vec<Counters>> {
+pub(super) fn disks() -> Option<CounterReading> {
     // SAFETY: the service class is a NUL-terminated string. The returned
     // matching dictionary is valid for a default-port registry query.
     let matcher = unsafe { IOServiceMatching(c"IOBlockStorageDriver".as_ptr()) }?;
@@ -101,7 +101,7 @@ pub(super) fn disks() -> Option<Vec<Counters>> {
             outgoing: bytes("Bytes (Write)"),
         });
     }
-    IOIteratorIsValid(iterator.0).then_some(rows)
+    IOIteratorIsValid(iterator.0).then(|| CounterReading::complete(rows))
 }
 
 struct InterfaceList(NonNull<libc::if_nameindex>);
@@ -113,7 +113,7 @@ impl Drop for InterfaceList {
     }
 }
 
-pub(super) fn network() -> Option<Vec<Counters>> {
+pub(super) fn network() -> Option<CounterReading> {
     // SAFETY: the call takes no arguments and returns an owned sentinel-ended list.
     let list = InterfaceList(NonNull::new(unsafe { libc::if_nameindex() })?);
     let mut rows = Vec::new();
@@ -142,7 +142,7 @@ pub(super) fn network() -> Option<Vec<Counters>> {
         };
         rows.push(row);
     }
-    Some(rows)
+    Some(CounterReading::complete(rows))
 }
 
 fn interface_data(index: u32, name: &CStr) -> Option<libc::ifmibdata> {

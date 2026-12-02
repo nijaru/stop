@@ -11,11 +11,11 @@ mod platform;
 mod platform;
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod platform {
-    use super::Counters;
-    pub(super) fn disks() -> Option<Vec<Counters>> {
+    use super::CounterReading;
+    pub(super) fn disks() -> Option<CounterReading> {
         None
     }
-    pub(super) fn network() -> Option<Vec<Counters>> {
+    pub(super) fn network() -> Option<CounterReading> {
         None
     }
 }
@@ -81,11 +81,10 @@ pub(super) struct Observation {
 }
 
 impl Observation {
-    pub fn new(devices: Vec<Device>, removed: bool) -> Self {
-        // Missing rates or a device removed during this interval must not make
-        // an incomplete subtotal look like a drop to idle.
+    pub fn new(devices: Vec<Device>, incomplete: bool) -> Self {
+        // Missing rates or devices must not make a subtotal look like a drop to idle.
         let sum = |get: fn(Rates) -> Option<f64>| {
-            (!removed && !devices.is_empty()).then_some(())?;
+            (!incomplete && !devices.is_empty()).then_some(())?;
             devices.iter().map(|device| get(device.rates)).sum()
         };
         let total = Rates {
@@ -136,6 +135,22 @@ impl Counters {
     }
 }
 
+struct CounterReading {
+    devices: Vec<Counters>,
+    // Other rows remain usable even if this enumeration missed a device.
+    incomplete: bool,
+}
+
+impl CounterReading {
+    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    fn complete(devices: Vec<Counters>) -> Self {
+        Self {
+            devices,
+            incomplete: false,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Baseline {
     reading: Option<CounterSample>,
@@ -148,11 +163,14 @@ struct CounterSample {
 }
 
 impl Baseline {
-    fn observe(&mut self, at: Instant, current: Option<Vec<Counters>>) -> Option<Observation> {
+    fn observe(&mut self, at: Instant, current: Option<CounterReading>) -> Option<Observation> {
         let previous = self.reading.take();
-        let current = current?;
-        let count = current.len();
-        let counters: HashMap<_, _> = current
+        let CounterReading {
+            devices,
+            incomplete,
+        } = current?;
+        let count = devices.len();
+        let counters: HashMap<_, _> = devices
             .into_iter()
             .map(|row| {
                 let key = previous
@@ -209,7 +227,7 @@ impl Baseline {
             at,
             devices: counters,
         });
-        Some(Observation::new(devices, removed))
+        Some(Observation::new(devices, incomplete || removed))
     }
 
     fn new_key(&mut self) -> DeviceKey {
@@ -243,6 +261,10 @@ mod tests {
         Counters::observed(name.into(), Id(id, None), input, output)
     }
 
+    fn sample(devices: Vec<Counters>) -> Option<CounterReading> {
+        Some(CounterReading::complete(devices))
+    }
+
     #[test]
     fn known_device_removal_makes_only_that_interval_incomplete() {
         let mut sampler = Baseline::default();
@@ -251,14 +273,14 @@ mod tests {
             sampler
                 .observe(
                     at,
-                    Some(vec![record("en0", 1, 0, 0), record("en1", 2, 0, 0)])
+                    sample(vec![record("en0", 1, 0, 0), record("en1", 2, 0, 0)])
                 )
                 .is_some()
         );
         let removed = sampler
             .observe(
                 at + Duration::from_secs(1),
-                Some(vec![record("en0", 1, 10, 20)]),
+                sample(vec![record("en0", 1, 10, 20)]),
             )
             .unwrap();
         assert_eq!(removed.total.incoming, None);
@@ -266,7 +288,7 @@ mod tests {
         let settled = sampler
             .observe(
                 at + Duration::from_secs(2),
-                Some(vec![record("en0", 1, 20, 40)]),
+                sample(vec![record("en0", 1, 20, 40)]),
             )
             .unwrap();
         assert_eq!(settled.total.incoming, Some(10.0));
@@ -276,18 +298,18 @@ mod tests {
     fn rates_use_monotonic_elapsed_time_and_dont_turn_resets_into_spikes() {
         let mut sampler = Baseline::default();
         let at = Instant::now();
-        let sample = |receive, send| Some(vec![record("eth0", 3, receive, send)]);
-        let first = sampler.observe(at, sample(100, 1000)).unwrap().devices;
+        let eth0 = |receive, send| sample(vec![record("eth0", 3, receive, send)]);
+        let first = sampler.observe(at, eth0(100, 1000)).unwrap().devices;
         assert_eq!(first[0].rates.incoming, None);
         let next = sampler
-            .observe(at + Duration::from_millis(500), sample(110, 0))
+            .observe(at + Duration::from_millis(500), eth0(110, 0))
             .unwrap()
             .devices;
         assert_eq!(next[0].rates.incoming, None);
         assert_eq!(next[0].rates.outgoing, None);
         assert_ne!(next[0].key, first[0].key);
         let next = sampler
-            .observe(at + Duration::from_secs(2), sample(110, 3))
+            .observe(at + Duration::from_secs(2), eth0(110, 3))
             .unwrap()
             .devices;
         assert_eq!(next[0].rates.incoming, Some(0.0));
@@ -299,13 +321,13 @@ mod tests {
         let mut sampler = Baseline::default();
         let at = Instant::now();
         for (t, sample) in [
-            Some(vec![record("eth0", 3, 100, 100)]),
-            Some(vec![record("eth0", 4, 200, 200)]),
-            Some(vec![Counters::unavailable("eth0".into(), Id(4, None))]),
-            Some(vec![record("eth0", 4, 400, 400)]),
+            sample(vec![record("eth0", 3, 100, 100)]),
+            sample(vec![record("eth0", 4, 200, 200)]),
+            sample(vec![Counters::unavailable("eth0".into(), Id(4, None))]),
+            sample(vec![record("eth0", 4, 400, 400)]),
             None,
-            Some(vec![record("eth0", 4, 500, 500)]),
-            Some(vec![record("eth1", 4, 600, 600)]),
+            sample(vec![record("eth0", 4, 500, 500)]),
+            sample(vec![record("eth1", 4, 600, 600)]),
         ]
         .into_iter()
         .enumerate()
@@ -319,10 +341,11 @@ mod tests {
     fn device_rows_put_active_devices_first() {
         let mut sampler = Baseline::default();
         let at = Instant::now();
-        let sample = |receive| Some(vec![record("en1", 4, receive, 0), record("en0", 3, 0, 0)]);
-        sampler.observe(at, sample(0));
+        let interfaces =
+            |receive| sample(vec![record("en1", 4, receive, 0), record("en0", 3, 0, 0)]);
+        sampler.observe(at, interfaces(0));
         let rows = sampler
-            .observe(at + Duration::from_secs(1), sample(1000))
+            .observe(at + Duration::from_secs(1), interfaces(1000))
             .unwrap();
         assert_eq!(rows.devices[0].name, "en1");
     }

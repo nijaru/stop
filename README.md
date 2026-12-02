@@ -57,18 +57,18 @@ peak alongside the history.
 
 Disk and network show bytes per second. Each pair of directions shares
 a scale that follows the last minute’s peak. Device lists put the busiest
-rows first. Selecting a disk or interface shows its own history and keeps it
-selected even if the order changes. Disk totals sum observed whole devices, not individual volumes
-or partitions. Network totals sum non-loopback interfaces; traffic through
-multiple layers, such as a VPN, can appear on more than one interface.
-Unavailable rates show as a dash, not zero.
+rows first. Selecting a disk or interface shows its name and history and
+keeps it selected even if the order changes. Disk totals sum observed whole
+devices, not volumes or partitions. Network totals sum non-loopback
+interfaces; traffic through multiple layers, such as a VPN, can appear on
+more than one interface. Unavailable rates show as a dash, not zero.
 
 System CPU is across all cores; process CPU can exceed 100%. A process’s
 RAM is its resident set size (RSS): memory currently in physical RAM,
 including shared pages that may also count toward other processes. The table
 uses binary units (`M` means MiB); details show full units.
 Process details show the selected process’s command line when readable.
-Arguments wrap and are only read for that process, not for the whole list.
+The dashboard decodes and wraps arguments only for the selected process.
 When identity cannot be verified, details show a single reading rather than
 following its PID.
 
