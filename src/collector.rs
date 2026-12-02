@@ -301,6 +301,34 @@ impl Sampler {
     }
 }
 
+/// Read argv for one already-observed process. Never return a replacement
+/// process's arguments, even if its PID was recycled during the read.
+pub fn command_line(scope: &str, process: &ProcessIdentity) -> Option<Vec<String>> {
+    let pid = process.pid;
+    let birth = &process.birth_id;
+    if identity::scope_id().as_deref() != Some(scope) {
+        return None;
+    }
+
+    #[cfg(target_os = "linux")]
+    let args = {
+        (identity::birth_id(pid).as_ref() == Some(birth)).then_some(())?;
+        crate::process_args::read(pid)
+    };
+    #[cfg(target_os = "macos")]
+    let args = {
+        let before = identity::bsd_info(pid)?;
+        (identity::bsd_birth_id(&before) == *birth).then_some(())?;
+        crate::process_args::MacArgs::new()?
+            .read(pid)?
+            .argv(before.pbi_flags)
+    };
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let args: Vec<String> = Vec::new();
+
+    (!args.is_empty() && identity::birth_id(pid).as_ref() == Some(birth)).then_some(args)
+}
+
 // The backend cannot distinguish inaccessible scalar counters from zero.
 fn nonzero(value: u64) -> Option<u64> {
     (value != 0).then_some(value)
@@ -359,6 +387,22 @@ fn state_name(status: ProcessStatus) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn command_line_requires_scope_and_birth_of_the_observed_process() {
+        let pid = std::process::id();
+        let scope = identity::scope_id().expect("native test scope");
+        let birth_id = identity::birth_id(pid).expect("native test process");
+        let target = ProcessIdentity { pid, birth_id };
+        assert!(command_line(&scope, &target).is_some());
+        assert!(command_line("another scope", &target).is_none());
+        let reused = ProcessIdentity {
+            pid,
+            birth_id: "another birth".into(),
+        };
+        assert!(command_line(&scope, &reused).is_none());
+    }
+
     #[test]
     fn cpu_requires_same_generation_and_nondecreasing_counter() {
         let at = Instant::now();

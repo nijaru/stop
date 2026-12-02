@@ -68,6 +68,11 @@ pub fn safe(value: &str) -> String {
     }
     result
 }
+/// Escape argv for terminal display and wrap without discarding arguments.
+pub fn command_lines(argv: &[String], width: usize) -> String {
+    text::command_lines(argv, width)
+}
+
 fn bytes(value: u64) -> String {
     let (n, u) = format_bytes_parts(value);
     format!("{n} {u}")

@@ -31,16 +31,17 @@ cargo install stop-cli --locked
 
 Run `stop` in an interactive terminal. The overview fits in 24 columns
 by 9 rows, with CPU and RAM sparklines and three process rows at that minimum.
-`stty size` prints rows first, then columns. Resize during a session without
-losing the charts, filter, or selection.
+If an on-screen keyboard leaves fewer rows, the dashboard gives that space
+to the process list and filter. `stty size` prints rows first, then columns.
+Resizing does not reset the charts, filter, or selection.
 
 | Key | Action |
 |---|---|
 | ↑ / ↓ or `k` / `j` | Move through the process list |
-| `/` | Filter by name as you type; Enter keeps it, Esc cancels |
+| `/` | Filter by name as you type; ↑ / ↓ moves through matches, Enter keeps the filter, Esc cancels |
 | Esc (in the overview) | Clear the applied filter |
 | `s` | Cycle CPU, RSS, and PID sorting |
-| Enter | Inspect the selected process |
+| Enter | Inspect the selected process and its command; ↑ / ↓ scrolls |
 | `g` | Expand the CPU and RAM graphs |
 | `d` / `n` | Open disk or network history and the device list; ↑ / ↓ scrolls |
 | Esc or `b` | Return to the overview |
@@ -61,8 +62,10 @@ Unavailable rates show as a dash, not zero.
 
 System CPU is across all cores; process CPU can exceed 100%. The process
 table uses binary memory units (`M` means MiB); details show full units.
-When a process identity cannot be verified, details show a single reading
-rather than following its PID.
+Process details show the selected process’s command line when readable.
+Arguments wrap and are only read for that process, not for the whole list.
+When identity cannot be verified, details show a single reading rather than
+following its PID.
 
 ## Shell reports
 

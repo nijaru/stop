@@ -55,8 +55,18 @@ pub(super) fn field(out: &mut String, label: &str, value: &str, width: usize) {
     append_value(out, &format!("{label:<12} "), value, width);
 }
 
+pub(super) fn command_lines(argv: &[String], width: usize) -> String {
+    let mut out = String::new();
+    append_value(&mut out, "", &quoted_arguments(argv).join(" "), width);
+    out
+}
+
+fn quoted_arguments(argv: &[String]) -> Vec<String> {
+    argv.iter().map(|arg| safe(&format!("{arg:?}"))).collect()
+}
+
 pub(super) fn arguments(out: &mut String, argv: &[String], width: usize) {
-    let quoted: Vec<_> = argv.iter().map(|arg| safe(&format!("{arg:?}"))).collect();
+    let quoted = quoted_arguments(argv);
     // Quoted arguments are separated by ASCII spaces, so their widths add
     // without carrying Unicode shaping context across argument boundaries.
     let inline_width =

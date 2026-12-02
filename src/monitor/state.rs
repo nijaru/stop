@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use stop::collector::Collection;
-use stop::model::{ProcessInfo, SortKey};
+use stop::model::{ProcessIdentity, ProcessInfo, SortKey};
 
 use super::activity::{Activity, Rates, Resource};
 
@@ -15,6 +15,18 @@ pub(super) struct Reading {
     pub at: Instant,
     pub data: Collection,
     pub activity: Activity,
+    pub command: Option<CommandReading>,
+}
+
+pub(super) struct CommandReading {
+    pub target: Identity,
+    pub args: Option<Vec<String>>,
+}
+
+pub(super) enum Command<'a> {
+    Loading,
+    Unavailable,
+    Ready(&'a [String]),
 }
 
 #[derive(Clone, Copy)]
@@ -90,25 +102,27 @@ impl History {
     }
 }
 
-struct Identity {
-    scope: String,
-    pid: u32,
-    birth: String,
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Identity {
+    pub scope: String,
+    pub process: ProcessIdentity,
 }
 
 impl Identity {
     fn new(data: &Collection, process: &ProcessInfo) -> Option<Self> {
         Some(Self {
             scope: data.metadata.scope_id.clone()?,
-            pid: process.pid,
-            birth: process.birth_id.clone()?,
+            process: ProcessIdentity {
+                pid: process.pid,
+                birth_id: process.birth_id.clone()?,
+            },
         })
     }
 
     fn matches(&self, data: &Collection, process: &ProcessInfo) -> bool {
         data.metadata.scope_id.as_deref() == Some(self.scope.as_str())
-            && process.pid == self.pid
-            && process.birth_id.as_deref() == Some(self.birth.as_str())
+            && process.pid == self.process.pid
+            && process.birth_id.as_deref() == Some(self.process.birth_id.as_str())
     }
 }
 
@@ -134,6 +148,12 @@ enum Focus {
     Process(Target),
 }
 
+struct Search {
+    filter: String,
+    selection: Option<Identity>,
+    cursor: Option<usize>,
+}
+
 pub(super) struct App {
     pub reading: Option<Reading>,
     pub visible: Vec<usize>,
@@ -141,11 +161,12 @@ pub(super) struct App {
     pub filter: String,
     pub stale: bool,
     pub activity_offset: usize,
+    pub detail_offset: usize,
     history: History,
     focus: Focus,
     // Until the user moves, the first row always follows the ranking.
     cursor: Option<usize>,
-    before_search: Option<String>,
+    before_search: Option<Search>,
 }
 
 impl Default for App {
@@ -157,6 +178,7 @@ impl Default for App {
             filter: String::new(),
             stale: false,
             activity_offset: 0,
+            detail_offset: 0,
             history: History::default(),
             focus: Focus::default(),
             cursor: None,
@@ -253,6 +275,50 @@ impl App {
         matches!(self.focus, Focus::Graphs)
     }
 
+    pub fn command_target(&self) -> Option<&Identity> {
+        match &self.focus {
+            Focus::Process(Target::Live(id)) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub fn command(&self) -> Command<'_> {
+        let Some(target) = self.command_target() else {
+            return Command::Unavailable;
+        };
+        if let Some(command) = self
+            .reading
+            .as_ref()
+            .and_then(|reading| reading.command.as_ref())
+            && command.target == *target
+        {
+            return command
+                .args
+                .as_deref()
+                .map_or(Command::Unavailable, Command::Ready);
+        }
+        Command::Loading
+    }
+
+    pub fn scroll_detail(&mut self, key: KeyEvent, max: usize) -> bool {
+        if !matches!(self.focus, Focus::Process(_))
+            || key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
+        {
+            return false;
+        }
+        let offset = self.detail_offset.min(max);
+        self.detail_offset = match key.code {
+            KeyCode::Up | KeyCode::Char('k') => offset.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => offset.saturating_add(1).min(max),
+            KeyCode::Home => 0,
+            KeyCode::End => max,
+            _ => return false,
+        };
+        true
+    }
+
     pub fn detail(&self) -> Option<Detail<'_>> {
         match &self.focus {
             Focus::Process(Target::Frozen(process)) => Some(Detail::Frozen(process)),
@@ -262,7 +328,7 @@ impl App {
                     data.processes
                         .iter()
                         .find(|p| id.matches(data, p))
-                        .map_or(Detail::Gone(id.pid), Detail::Live),
+                        .map_or(Detail::Gone(id.process.pid), Detail::Live),
                 )
             }
             _ => None,
@@ -294,10 +360,13 @@ impl App {
                 KeyCode::Enter => self.before_search = None,
                 KeyCode::Esc => {
                     if let Some(before) = self.before_search.take() {
-                        self.filter = before;
-                        self.filter_changed();
+                        self.filter = before.filter;
+                        self.cursor = before.cursor;
+                        self.rebuild(before.selection);
                     }
                 }
+                KeyCode::Up => self.move_to(self.cursor().saturating_sub(1)),
+                KeyCode::Down => self.move_to(self.cursor().saturating_add(1)),
                 KeyCode::Backspace => {
                     self.filter.pop();
                     self.filter_changed();
@@ -339,7 +408,13 @@ impl App {
             return false;
         }
         match key.code {
-            KeyCode::Char('/') => self.before_search = Some(self.filter.clone()),
+            KeyCode::Char('/') => {
+                self.before_search = Some(Search {
+                    filter: self.filter.clone(),
+                    selection: self.selection(),
+                    cursor: self.cursor,
+                });
+            }
             KeyCode::Esc if !self.filter.is_empty() => {
                 self.filter.clear();
                 self.filter_changed();
@@ -371,6 +446,7 @@ impl App {
                     None => Target::Frozen(Box::new(process.clone())),
                 };
                 self.move_to(self.cursor());
+                self.detail_offset = 0;
                 self.focus = Focus::Process(target);
             }
             _ => return false,
