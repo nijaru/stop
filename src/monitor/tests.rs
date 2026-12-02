@@ -555,6 +555,37 @@ fn activity_uses_same_history_in_overview_and_phone_focus() {
 }
 
 #[test]
+fn narrow_activity_view_keeps_port_suffixes_and_the_selected_name() {
+    let mut app = App::default();
+    let mut sample = reading(Instant::now(), None, vec![]);
+    sample.activity.network = Some(Observation::new(
+        ["enp3s0f0", "enp3s0f1"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, name)| Device {
+                key: DeviceKey(index as u64),
+                name: name.into(),
+                rates: Rates {
+                    incoming: Some(1_048_576.0),
+                    outgoing: Some(0.0),
+                },
+            })
+            .collect(),
+        false,
+    ));
+    app.observe(sample);
+    key(&mut app, KeyCode::Char('n'));
+    key(&mut app, KeyCode::Down);
+    let first = draw(&app, 24, 9);
+    assert!(first[0].contains("enp3s0f0"));
+    assert!(first.iter().any(|row| row.starts_with("›enp…0f0")));
+    assert!(first.iter().any(|row| row.starts_with(" enp…0f1")));
+    key(&mut app, KeyCode::Down);
+    assert!(draw(&app, 24, 9)[0].contains("enp3s0f1"));
+    assert!(draw(&app, 110, 30)[0].contains("enp3s0f1"));
+}
+
+#[test]
 fn selected_device_survives_reranking_and_does_not_follow_a_reused_name() {
     let mut app = App::default();
     let now = Instant::now();

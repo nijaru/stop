@@ -6,6 +6,8 @@ use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 use stop::model::format_bytes_parts;
 use stop::output::safe;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 use super::super::activity::Resource;
 use super::super::state::{ActivitySeries, App, HISTORY_SECS, Metric};
@@ -127,7 +129,7 @@ pub(super) fn history(
     let name_width = usize::from(heading.width)
         .saturating_sub(scale_label.len() + timeline.chars().count() + 1)
         .max(1);
-    let label = format!("{}{timeline}", fit(&name, name_width).trim_end());
+    let label = format!("{}{timeline}", fit_name(&name, name_width).trim_end());
     title(frame, heading, &label, &scale_label, BOLD);
     let current = app.activity_rates(series);
     let (read, write) = labels(resource);
@@ -227,7 +229,7 @@ fn devices(frame: &mut Frame, area: Rect, app: &App, series: ActivitySeries) {
                 (safe(&device.name), device.rates)
             };
             let marker = if selected == Some(index) { '›' } else { ' ' };
-            let name = fit(&name, name_width);
+            let name = fit_name(&name, name_width);
             let incoming = value(rates.incoming);
             let outgoing = value(rates.outgoing);
             let line = Line::raw(format!(
@@ -241,6 +243,27 @@ fn devices(frame: &mut Frame, area: Rect, app: &App, series: ActivitySeries) {
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), rows);
+}
+
+pub(super) fn fit_name(name: &str, width: usize) -> String {
+    if name.width() <= width || width < 3 {
+        return fit(name, width);
+    }
+    // Ports on the same card and numbered virtual devices often differ only
+    // at the end of their names. Leave room for those characters.
+    let mut suffix_budget = (width - 1) / 2;
+    let mut start = name.len();
+    let mut suffix_width = 0;
+    for (index, grapheme) in name.grapheme_indices(true).rev() {
+        let columns = grapheme.width();
+        let Some(remaining) = suffix_budget.checked_sub(columns) else {
+            break;
+        };
+        start = index;
+        suffix_width += columns;
+        suffix_budget = remaining;
+    }
+    format!("{}{}", fit(name, width - suffix_width), &name[start..])
 }
 
 fn labels(resource: Resource) -> (&'static str, &'static str) {

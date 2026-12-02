@@ -79,7 +79,16 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
     } else {
         "live · 1s"
     };
-    let caption = if mode == "overview" && !wide && stacked_chart_height(body) == 2 {
+    let caption = if let Some(name) = app.activity_name() {
+        let name = safe(name);
+        let heading = format!("{mode} / {name}");
+        let width = usize::from(area.width);
+        if heading.width() <= width {
+            heading
+        } else {
+            activity::fit_name(&name, width).trim_end().to_owned()
+        }
+    } else if mode == "overview" && !wide && stacked_chart_height(body) == 2 {
         "stop · 60s".into()
     } else if area.width >= 30 {
         format!("stop / {mode}")
