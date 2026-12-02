@@ -33,7 +33,8 @@ Run `stop` in an interactive terminal. The overview fits in 24 columns
 by 9 rows, with CPU and RAM sparklines and three process rows at that minimum.
 If an on-screen keyboard leaves fewer rows, the dashboard gives that space
 to the process list and filter. `stty size` prints rows first, then columns.
-Resizing does not reset the charts, filter, or selection.
+Resizing does not reset the charts, filter, or selection. Press `?` to
+look up keys without leaving the current view.
 
 | Key | Action |
 |---|---|
@@ -45,6 +46,7 @@ Resizing does not reset the charts, filter, or selection.
 | `g` | Expand the CPU and RAM graphs |
 | `d` / `n` | Open disk or network activity; ↑ / ↓ selects a device, `a` shows all |
 | Esc or `b` | Return to the overview |
+| `?` | Open or close the key guide; ↑ / ↓ scrolls, Esc returns to the current view |
 | `q` or Ctrl-C | Quit |
 
 The CPU and RAM graphs show the last minute, with newer data to the right.
