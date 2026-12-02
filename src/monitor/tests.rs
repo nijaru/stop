@@ -177,7 +177,7 @@ fn process_command_wraps_and_scrolls_and_old_results_do_not_cross_selections() {
     );
     assert!(!screen.contains('\u{1b}'));
     for _ in 0..=end {
-        app.scroll_detail(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE), end);
+        assert!(app.scroll(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE), end));
         let screen = draw(&app, 32, 16).join("\n");
         assert!(screen.contains("Process 17"));
     }
@@ -191,6 +191,46 @@ fn process_command_wraps_and_scrolls_and_old_results_do_not_cross_selections() {
     assert_eq!(app.detail_offset, 0);
     let fresh = draw(&app, 32, 16).join("\n");
     assert!(fresh.contains("Process 18") && !fresh.contains("worker.py"));
+}
+
+#[test]
+fn key_guide_scrolls_at_keyboard_height_without_replacing_the_current_view() {
+    let mut app = App::default();
+    let now = Instant::now();
+    let procs = || vec![process(17, "worker?", 30.0), process(18, "worker", 20.0)];
+    app.observe(reading(now, None, procs()));
+    for c in ['/', '?'] {
+        key(&mut app, KeyCode::Char(c));
+    }
+    assert_eq!(app.filter, "?");
+    assert!(app.help_offset.is_none());
+    key(&mut app, KeyCode::Enter);
+    assert!(draw(&app, 24, 9)[8].contains('?'));
+    key(&mut app, KeyCode::Enter);
+    let target = app.command_target().unwrap().clone();
+    let (_, detail_end) = draw_with_scroll(&app, 24, 6);
+    assert!(app.scroll(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE), detail_end));
+    assert_eq!(app.detail_offset, 1);
+
+    key(&mut app, KeyCode::Char('?'));
+    let (first, end) = draw_with_scroll(&app, 24, 6);
+    assert!(first[0].contains("stop · keys"));
+    assert!(first.iter().any(|row| row.ends_with("Inspect process")));
+    assert!(first[5].contains("Esc/b back"));
+    assert!(app.scroll(KeyEvent::new(KeyCode::End, KeyModifiers::NONE), end));
+    let last = draw(&app, 24, 6).join("\n");
+    assert!(last.contains("Toggle help") && last.contains("Quit"));
+    let (wide, wide_end) = draw_with_scroll(&app, 110, 30);
+    assert_eq!(wide_end, 0);
+    assert!(wide.iter().any(|row| row.contains("Disk / network")));
+    assert!(!app.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE)));
+    app.observe(reading(now + Duration::from_secs(1), None, procs()));
+    key(&mut app, KeyCode::Esc);
+    assert!(app.command_target() == Some(&target));
+    assert_eq!(app.detail_offset, 1);
+    key(&mut app, KeyCode::Char('b'));
+    assert_eq!(app.filter, "?");
+    assert_eq!(focused_pid(&app), 17);
 }
 
 #[test]
@@ -275,8 +315,10 @@ fn both_graphs_and_process_rows_fit_on_a_phone_sized_terminal() {
             .count()
     };
     assert_eq!(rows(&screen), 8);
+    assert!(screen[15].contains("? help q"));
     assert_eq!(rows(&draw(&app, 30, 13)), 5);
     let compact = draw(&app, 24, 9);
+    assert!(compact[8].contains("? help q"));
     assert!(
         compact[1].contains("CPU") && compact[2].contains("RAM"),
         "{compact:?}"

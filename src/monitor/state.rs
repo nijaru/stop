@@ -197,6 +197,7 @@ pub(super) struct App {
     pub filter: String,
     pub stale: bool,
     pub detail_offset: usize,
+    pub help_offset: Option<usize>,
     history: History,
     focus: Focus,
     // Until the user moves, the first row always follows the ranking.
@@ -213,6 +214,7 @@ impl Default for App {
             filter: String::new(),
             stale: false,
             detail_offset: 0,
+            help_offset: None,
             history: History::default(),
             focus: Focus::default(),
             cursor: None,
@@ -392,18 +394,24 @@ impl App {
         Command::Loading
     }
 
-    pub fn scroll_detail(&mut self, key: KeyEvent, max: usize) -> bool {
-        if !matches!(self.focus, Focus::Process(_))
-            || key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
+    pub fn scroll(&mut self, key: KeyEvent, max: usize) -> bool {
+        if key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
         {
             return false;
         }
-        let offset = self.detail_offset.min(max);
-        self.detail_offset = match key.code {
-            KeyCode::Up | KeyCode::Char('k') => offset.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => offset.saturating_add(1).min(max),
+        let offset = if let Some(offset) = &mut self.help_offset {
+            offset
+        } else if matches!(self.focus, Focus::Process(_)) {
+            &mut self.detail_offset
+        } else {
+            return false;
+        };
+        let current = (*offset).min(max);
+        *offset = match key.code {
+            KeyCode::Up | KeyCode::Char('k') => current.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => current.saturating_add(1).min(max),
             KeyCode::Home => 0,
             KeyCode::End => max,
             _ => return false,
@@ -469,6 +477,18 @@ impl App {
                 }
                 _ => return false,
             }
+            return true;
+        }
+        if self.help_offset.is_some() {
+            if matches!(key.code, KeyCode::Esc | KeyCode::Char('?' | 'b')) {
+                self.help_offset = None;
+                return true;
+            }
+            return false;
+        }
+        if key.code == KeyCode::Char('?') {
+            // Help overlays the current focus; collection and selection stay live.
+            self.help_offset = Some(0);
             return true;
         }
         if let KeyCode::Char(key @ ('d' | 'n')) = key.code {

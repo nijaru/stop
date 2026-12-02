@@ -21,10 +21,16 @@ const MIN_HEIGHT: u16 = 9;
 const MUTED: Style = Style::new().add_modifier(Modifier::DIM);
 const BOLD: Style = Style::new().add_modifier(Modifier::BOLD);
 
-/// Return the last scroll offset of the current process detail. The view owns
-/// wrapping and available height; the app owns the user's scroll position.
+/// Return the last scroll offset of the visible view. Layout determines the
+/// limit; the app owns the user's scroll position.
 pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
     let area = frame.area();
+    if let Some(offset) = app.help_offset
+        && area.width >= MIN_WIDTH
+        && area.height >= 3
+    {
+        return key_guide(frame, area, offset);
+    }
     let detail = app.detail();
     let series = app.activity_series();
     let short_process_view = area.height >= 4 && !app.graphs() && series.is_none();
@@ -377,6 +383,65 @@ fn fit(value: &str, width: usize) -> String {
     format!("{clipped}…{}", " ".repeat(available))
 }
 
+fn key_guide(frame: &mut Frame, area: Rect, offset: usize) -> usize {
+    let (heading, body) = top(area, 1);
+    let (body, footer) = top(body, body.height - 1);
+    // Keep each shortcut and its action together at the 24-column floor.
+    let rows = [
+        ("", "Processes"),
+        ("↑↓ / jk", "Select process"),
+        ("Home/End", "First/last row"),
+        ("Enter", "Inspect process"),
+        ("s", "CPU / RSS / PID"),
+        ("/", "Filter by name"),
+        ("Esc", "Clear filter"),
+        ("", "While typing a filter"),
+        ("↑↓", "Select match"),
+        ("Enter", "Apply filter"),
+        ("Esc", "Cancel edit"),
+        ("", "Focused views"),
+        ("g", "CPU/RAM graphs"),
+        ("d / n", "Disk / network"),
+        ("↑↓ / jk", "Select device"),
+        ("a", "All devices"),
+        ("↑↓ / jk", "Scroll command"),
+        ("Esc / b", "To overview"),
+        ("", "Anywhere outside filter"),
+        ("?", "Toggle help"),
+        ("q", "Quit"),
+    ];
+    let count = rows.len();
+    let height = usize::from(body.height);
+    let end = count.saturating_sub(height);
+    let offset = offset.min(end);
+    let progress = if end > 0 {
+        format!("{}–{}/{count}", offset + 1, offset + height)
+    } else {
+        String::new()
+    };
+    title(frame, heading, "stop · keys", &progress, BOLD);
+    for ((keys, action), y) in rows.into_iter().skip(offset).zip(body.y..body.bottom()) {
+        let area = Rect::new(body.x, y, body.width, 1);
+        let line = if keys.is_empty() {
+            Line::styled(action, BOLD)
+        } else {
+            Line::from(vec![
+                Span::styled(fit(keys, 8), MUTED),
+                Span::raw(" "),
+                Span::raw(action),
+            ])
+        };
+        frame.render_widget(Paragraph::new(line), area);
+    }
+    let hint = if end > 0 {
+        "↑↓ scroll · Esc/b back"
+    } else {
+        "Esc/b back"
+    };
+    frame.render_widget(Paragraph::new(Span::styled(hint, MUTED)), footer);
+    end
+}
+
 fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool) {
     let width = usize::from(area.width);
     let lines = if app.searching() {
@@ -409,28 +474,32 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool) {
     } else if app.active_resource().is_some() {
         vec![Line::styled(
             if width >= 41 {
-                "↑↓ select  a all  d disk  n net  b back  q"
+                "↑↓ select  a all  d/n  b back  ? help  q"
             } else {
-                "↑↓ a all d/n b back q"
+                "↑↓ a all d/n b back ? q"
             },
             MUTED,
         )]
     } else if detail {
-        vec![Line::styled("↑↓ scroll  b back  q", MUTED)]
+        vec![Line::styled("↑↓ scroll  b back  ? q", MUTED)]
     } else if app.graphs() {
-        vec![Line::styled("Esc/b back    q quit", MUTED)]
+        vec![Line::styled("Esc/b back  ? help  q", MUTED)]
     } else if !app.filter.is_empty() {
-        let hint = "Esc clear";
+        let hint = if width < 32 {
+            "Esc clear  ?"
+        } else {
+            "Esc clear  ? help"
+        };
         let label = fit(&format!("/{}", safe(&app.filter)), width - hint.width() - 1);
         title(frame, area, &label, hint, BOLD);
         return;
-    } else if width < 30 {
-        vec![Line::styled("↑↓ / ↵info d/n g s q", MUTED)]
-    } else if width < 56 {
-        vec![Line::styled("↑↓ /filter ↵info d/n g s q", MUTED)]
+    } else if width < 32 {
+        vec![Line::styled("↑↓ / ↵ d/n g s ? help q", MUTED)]
+    } else if width < 64 {
+        vec![Line::styled("↑↓ /find ↵info d/n g s ? help q", MUTED)]
     } else {
         vec![Line::styled(
-            "↑↓/jk /filter ↵info s sort  d disk n net g graphs q quit",
+            "↑↓/jk /filter ↵info s sort  d disk n net g graphs ? help q quit",
             MUTED,
         )]
     };

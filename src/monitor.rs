@@ -123,7 +123,7 @@ fn interact(
     let color = std::env::var_os("NO_COLOR").is_none();
     let mut app = App::default();
     let mut changed = true;
-    let mut detail_end = 0;
+    let mut scroll_end = 0;
     let started = Instant::now();
     loop {
         if cancel.interrupted() {
@@ -144,7 +144,7 @@ fn interact(
         changed |= stale != app.stale;
         app.stale = stale;
         if changed {
-            terminal.draw(|frame| detail_end = view::render(frame, &app, color))?;
+            terminal.draw(|frame| scroll_end = view::render(frame, &app, color))?;
         }
         changed = false;
         if event::poll(Duration::from_millis(50))? {
@@ -162,7 +162,7 @@ fn interact(
                     {
                         return Ok(());
                     }
-                    changed = app.scroll_detail(key, detail_end) || app.key(key);
+                    changed = app.scroll(key, scroll_end) || app.key(key);
                     if changed {
                         let mut target = command_target
                             .lock()
