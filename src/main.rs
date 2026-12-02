@@ -1,6 +1,8 @@
-//! Parse, dispatch, and map outcomes once. Human output is the default.
+//! Parse, dispatch, and map outcomes for the monitor and shell reports.
 
-use stop::cli::{Cli, Command, QueryArgs};
+mod monitor;
+
+use stop::cli::{Cli, Command};
 use stop::cmd::{self, Outcome};
 use stop::error::StopError;
 use stop::runtime::Cancellation;
@@ -52,9 +54,8 @@ fn run(raw: Vec<std::ffi::OsString>, cancel: &Cancellation) -> Result<Outcome, S
         }
     };
     cli.validate().map_err(StopError::InvalidRequest)?;
-    let defaults = QueryArgs::default();
     match &cli.command {
-        None => cmd::query::run(&defaults, true, &cli.collection, &cli.output, cancel),
+        None => monitor::run(cancel).map(|()| Outcome::Success),
         Some(Command::List(args)) => {
             cmd::query::run(args, false, &cli.collection, &cli.output, cancel)
         }

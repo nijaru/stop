@@ -1,4 +1,4 @@
-//! One-shot process inspection and finite sampling, with explicit structured output.
+//! Process and system collection, inspection, and shell reports for stop.
 
 pub mod cli;
 pub mod cmd;

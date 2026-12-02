@@ -14,9 +14,9 @@ pub const DEFAULT_CPU_WINDOW: Duration = Duration::from_millis(250);
     name = "stop",
     bin_name = "stop",
     version,
-    about = "Show process CPU, memory, and details",
-    after_help = "With no command, show system usage and the top 10 processes by CPU.\n\
-    Process CPU uses one core as 100%; system CPU uses all cores as 100%."
+    about = "Monitor CPU, memory, and processes in your terminal",
+    after_help = "Run without arguments to open the live dashboard; press q to quit.\n\
+    Use stop top for a one-shot report. Process CPU uses one core as 100%; system CPU uses all cores as 100%."
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -182,6 +182,9 @@ impl Cli {
         }
         if self.output.jsonl && !matches!(self.command, Some(Command::Sample(_))) {
             return Err("--jsonl is only supported by sample".into());
+        }
+        if self.command.is_none() && (self.output.document() || self.collection.cpu.is_some()) {
+            return Err("report options need a command; try stop top --help".into());
         }
         if matches!(self.command, Some(Command::Sample(_))) && self.collection.cpu.is_some() {
             return Err("sample measures CPU automatically; remove --cpu".into());
