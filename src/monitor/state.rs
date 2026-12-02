@@ -5,7 +5,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use stop::collector::Collection;
 use stop::model::{ProcessIdentity, ProcessInfo, SortKey};
 
-use super::activity::{Activity, Rates, Resource};
+use super::activity::{Activity, Device, DeviceKey, Rates, Resource};
 
 pub(super) const PERIOD: Duration = Duration::from_secs(1);
 pub(super) const HISTORY_SECS: usize = 60;
@@ -16,6 +16,12 @@ pub(super) struct Reading {
     pub data: Collection,
     pub activity: Activity,
     pub command: Option<CommandReading>,
+}
+
+pub(super) struct Inventory {
+    pub at: Instant,
+    pub data: Collection,
+    command: Option<CommandReading>,
 }
 
 pub(super) struct CommandReading {
@@ -33,8 +39,32 @@ pub(super) enum Command<'a> {
 pub(super) enum Metric {
     Cpu,
     Ram,
-    Incoming(Resource),
-    Outgoing(Resource),
+    Incoming(ActivitySeries),
+    Outgoing(ActivitySeries),
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum ActivitySeries {
+    Total(Resource),
+    Device(Resource, DeviceKey),
+}
+
+impl ActivitySeries {
+    pub fn resource(self) -> Resource {
+        match self {
+            Self::Total(resource) | Self::Device(resource, _) => resource,
+        }
+    }
+
+    fn rates(self, activity: &Activity) -> Rates {
+        match self {
+            Self::Total(resource) => activity.rates(resource),
+            Self::Device(resource, key) => activity
+                .devices(resource)
+                .and_then(|rows| rows.iter().find(|device| device.key == key))
+                .map_or_else(Rates::default, |device| device.rates),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -44,26 +74,24 @@ struct Point {
     at: Instant,
     cpu: Option<f32>,
     ram: Option<f32>,
-    disk: Rates,
-    network: Rates,
+    activity: Activity,
 }
 
 impl History {
-    fn push(&mut self, reading: &Reading) {
+    fn push(&mut self, at: Instant, data: &Collection, activity: Activity) {
         while self
             .0
             .front()
-            .is_some_and(|point| reading.at.duration_since(point.at) >= HISTORY)
+            .is_some_and(|point| at.duration_since(point.at) >= HISTORY)
         {
             self.0.pop_front();
         }
-        let system = &reading.data.system;
+        let system = &data.system;
         self.0.push_back(Point {
-            at: reading.at,
+            at,
             cpu: system.cpu_percent,
             ram: (system.memory_total_bytes > 0).then_some(system.memory_used_percent),
-            disk: reading.activity.rates(Resource::Disk),
-            network: reading.activity.rates(Resource::Network),
+            activity,
         });
     }
 
@@ -82,14 +110,14 @@ impl History {
             let value = match metric {
                 Metric::Cpu => point.cpu,
                 Metric::Ram => point.ram,
-                Metric::Incoming(Resource::Disk) => point.disk.incoming.map(|rate| rate as f32),
-                Metric::Outgoing(Resource::Disk) => point.disk.outgoing.map(|rate| rate as f32),
-                Metric::Incoming(Resource::Network) => {
-                    point.network.incoming.map(|rate| rate as f32)
-                }
-                Metric::Outgoing(Resource::Network) => {
-                    point.network.outgoing.map(|rate| rate as f32)
-                }
+                Metric::Incoming(series) => series
+                    .rates(&point.activity)
+                    .incoming
+                    .map(|rate| rate as f32),
+                Metric::Outgoing(series) => series
+                    .rates(&point.activity)
+                    .outgoing
+                    .map(|rate| rate as f32),
             };
             if from_right < count
                 && let Some(value) = value.filter(|n| n.is_finite())
@@ -144,8 +172,16 @@ enum Focus {
     #[default]
     Overview,
     Graphs,
-    Activity(Resource),
+    Activity(ActivityFocus),
     Process(Target),
+}
+
+struct ActivityFocus {
+    resource: Resource,
+    selected: Option<(DeviceKey, String)>,
+    // Keep the last observed rank so navigation can continue if a selected
+    // device disappears without silently selecting its replacement.
+    rank: usize,
 }
 
 struct Search {
@@ -155,12 +191,11 @@ struct Search {
 }
 
 pub(super) struct App {
-    pub reading: Option<Reading>,
+    pub reading: Option<Inventory>,
     pub visible: Vec<usize>,
     pub sort: SortKey,
     pub filter: String,
     pub stale: bool,
-    pub activity_offset: usize,
     pub detail_offset: usize,
     history: History,
     focus: Focus,
@@ -177,7 +212,6 @@ impl Default for App {
             sort: SortKey::Cpu,
             filter: String::new(),
             stale: false,
-            activity_offset: 0,
             detail_offset: 0,
             history: History::default(),
             focus: Focus::default(),
@@ -190,38 +224,96 @@ impl Default for App {
 impl App {
     pub fn observe(&mut self, reading: Reading) {
         let selection = self.selection();
-        self.history.push(&reading);
-        self.reading = Some(reading);
-        self.rebuild(selection);
-        if let Some(resource) = self.active_resource() {
-            self.scroll_devices(resource, self.activity_offset);
+        if let Focus::Activity(focus) = &mut self.focus
+            && let Some((key, _)) = &focus.selected
+            && let Some(rank) = reading
+                .activity
+                .devices(focus.resource)
+                .and_then(|rows| rows.iter().position(|device| device.key == *key))
+        {
+            focus.rank = rank + 1;
         }
+        let Reading {
+            at,
+            data,
+            activity,
+            command,
+        } = reading;
+        self.history.push(at, &data, activity);
+        self.reading = Some(Inventory { at, data, command });
+        self.rebuild(selection);
     }
 
     pub fn activity(&self) -> Option<&Activity> {
-        self.reading.as_ref().map(|reading| &reading.activity)
+        self.history.0.back().map(|point| &point.activity)
     }
 
     pub fn active_resource(&self) -> Option<Resource> {
-        match self.focus {
-            Focus::Activity(resource) => Some(resource),
+        match &self.focus {
+            Focus::Activity(focus) => Some(focus.resource),
             _ => None,
         }
     }
 
+    pub fn devices(&self, resource: Resource) -> Option<&[Device]> {
+        self.activity()?.devices(resource)
+    }
+
+    pub fn activity_series(&self) -> Option<ActivitySeries> {
+        let Focus::Activity(focus) = &self.focus else {
+            return None;
+        };
+        Some(match &focus.selected {
+            Some((key, _)) => ActivitySeries::Device(focus.resource, *key),
+            None => ActivitySeries::Total(focus.resource),
+        })
+    }
+
+    pub fn activity_name(&self) -> Option<&str> {
+        let Focus::Activity(focus) = &self.focus else {
+            return None;
+        };
+        focus.selected.as_ref().map(|(_, name)| name.as_str())
+    }
+
+    pub fn activity_rates(&self, series: ActivitySeries) -> Rates {
+        self.activity()
+            .map_or_else(Rates::default, |activity| series.rates(activity))
+    }
+
     fn open_resource(&mut self, resource: Resource) {
         if self.active_resource() != Some(resource) {
-            self.activity_offset = 0;
-            self.focus = Focus::Activity(resource);
+            self.focus = Focus::Activity(ActivityFocus {
+                resource,
+                selected: None,
+                rank: 0,
+            });
         }
     }
 
-    fn scroll_devices(&mut self, resource: Resource, offset: usize) {
-        let len = self
-            .activity()
-            .and_then(|a| a.devices(resource))
-            .map_or(0, |rows| rows.len());
-        self.activity_offset = offset.min(len.saturating_sub(1));
+    fn move_device(&mut self, key: KeyCode) -> bool {
+        let Focus::Activity(focus) = &self.focus else {
+            return false;
+        };
+        let devices = self.devices(focus.resource).unwrap_or_default();
+        let rank = match key {
+            KeyCode::Up | KeyCode::Char('k') => focus.rank.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => focus.rank.saturating_add(1),
+            KeyCode::Home | KeyCode::Char('a') => 0,
+            KeyCode::End => devices.len(),
+            _ => return false,
+        }
+        .min(devices.len());
+        let selected = rank.checked_sub(1).map(|index| {
+            let device = &devices[index];
+            (device.key, device.name.clone())
+        });
+        self.focus = Focus::Activity(ActivityFocus {
+            resource: focus.resource,
+            selected,
+            rank,
+        });
+        true
     }
 
     fn selection(&self) -> Option<Identity> {
@@ -387,18 +479,8 @@ impl App {
             });
             return true;
         }
-        if let Some(resource) = self.active_resource() {
-            let offset = match key.code {
-                KeyCode::Up | KeyCode::Char('k') => Some(self.activity_offset.saturating_sub(1)),
-                KeyCode::Down | KeyCode::Char('j') => Some(self.activity_offset.saturating_add(1)),
-                KeyCode::Home => Some(0),
-                KeyCode::End => Some(usize::MAX),
-                _ => None,
-            };
-            if let Some(offset) = offset {
-                self.scroll_devices(resource, offset);
-                return true;
-            }
+        if self.move_device(key.code) {
+            return true;
         }
         if !matches!(self.focus, Focus::Overview) {
             if matches!(key.code, KeyCode::Esc | KeyCode::Char('b')) {

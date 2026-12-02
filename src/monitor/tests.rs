@@ -5,8 +5,8 @@ use ratatui::{Terminal, backend::TestBackend};
 use stop::collector::{Collection, TargetObservation};
 use stop::model::{CollectionMetadata, ProcessInfo, SCHEMA_VERSION, SortKey, SystemMetrics};
 
-use super::activity::{Activity, Device, Observation, Rates, Resource};
-use super::state::{App, Command, CommandReading, Detail, Metric, Reading};
+use super::activity::{Activity, Device, DeviceKey, Observation, Rates, Resource};
+use super::state::{ActivitySeries, App, Command, CommandReading, Detail, Metric, Reading};
 use super::view;
 
 fn process(pid: u32, name: &str, cpu: f32) -> ProcessInfo {
@@ -437,20 +437,21 @@ fn activity_uses_same_history_in_overview_and_phone_focus() {
             Some(50.0),
             vec![process(42, "worker", 8.0)],
         );
-        let device = |name: &str, incoming, outgoing| Device {
+        let device = |key, name: &str, incoming, outgoing| Device {
+            key: DeviceKey(key),
             name: name.into(),
             rates: Rates { incoming, outgoing },
         };
         sample.activity = Activity {
             disk: Some(Observation::new(
-                vec![device("disk0", Some(1_048_576.0), Some(0.0))],
+                vec![device(1, "disk0", Some(1_048_576.0), Some(0.0))],
                 false,
             )),
             network: Some(Observation::new(
                 vec![
-                    device("en0", Some(1_048_576.0), Some(0.0)),
-                    device("en1", Some(0.0), Some(0.0)),
-                    device("en2", Some(0.0), Some(0.0)),
+                    device(1, "en0", Some(1_048_576.0), Some(0.0)),
+                    device(2, "en1", Some(0.0), Some(0.0)),
+                    device(3, "en2", Some(0.0), Some(0.0)),
                 ],
                 false,
             )),
@@ -458,7 +459,10 @@ fn activity_uses_same_history_in_overview_and_phone_focus() {
         app.observe(sample);
     }
     assert_eq!(
-        app.peaks(Metric::Incoming(Resource::Network), 60)[59],
+        app.peaks(
+            Metric::Incoming(ActivitySeries::Total(Resource::Network)),
+            60
+        )[59],
         Some(1_048_576.0)
     );
     let desktop = draw(&app, 110, 30);
@@ -488,13 +492,65 @@ fn activity_uses_same_history_in_overview_and_phone_focus() {
     key(&mut app, KeyCode::End);
     let scrolled = draw(&app, 24, 9).join("\n");
     assert!(
-        !scrolled.contains("en0") && scrolled.contains("en2"),
+        !scrolled.contains("›All") && scrolled.contains("›en2") && scrolled.contains("en2 · 60s"),
         "{scrolled}"
     );
     key(&mut app, KeyCode::Char('d'));
-    assert!(draw(&app, 24, 9).join("\n").contains("disk0"));
+    let disk = draw(&app, 24, 9).join("\n");
+    assert!(disk.contains("disk0") && disk.contains("›All"));
+    key(&mut app, KeyCode::Down);
+    assert!(draw(&app, 24, 9).join("\n").contains("disk0 · 60s"));
     key(&mut app, KeyCode::Esc);
     assert!(draw(&app, 24, 9).join("\n").contains("Processes"));
+}
+
+#[test]
+fn selected_device_survives_reranking_and_does_not_follow_a_reused_name() {
+    let mut app = App::default();
+    let now = Instant::now();
+    let device = |id, name: &str, bytes| Device {
+        key: DeviceKey(id),
+        name: name.into(),
+        rates: Rates {
+            incoming: Some(bytes),
+            outgoing: Some(0.0),
+        },
+    };
+    let sample = |seconds, devices| {
+        let mut sample = reading(now + Duration::from_secs(seconds), None, vec![]);
+        sample.activity.network = Some(Observation::new(devices, false));
+        sample
+    };
+    app.observe(sample(
+        0,
+        vec![device(1, "en0", 1_048_576.0), device(2, "en1", 200.0)],
+    ));
+    key(&mut app, KeyCode::Char('n'));
+    key(&mut app, KeyCode::Down);
+    app.observe(sample(
+        1,
+        vec![device(2, "en1", 2_097_152.0), device(1, "en0", 750.0)],
+    ));
+    let series = app.activity_series().unwrap();
+    let peak = app.peaks(Metric::Incoming(series), 60);
+    assert_eq!(&peak[58..], &[Some(1_048_576.0), Some(750.0)]);
+    let after_rank = draw(&app, 32, 16).join("\n");
+    assert!(after_rank.contains("›en0") && after_rank.contains("Scale 1.0 MiB/s"));
+    assert!(after_rank.contains("RX 750 B/s"));
+
+    app.observe(sample(
+        2,
+        vec![device(2, "en1", 2_097_152.0), device(3, "en0", 1500.0)],
+    ));
+    let detached = draw(&app, 24, 9).join("\n");
+    assert!(detached.contains("en0 · 60s") && detached.contains("Not seen"));
+    assert!(!detached.contains("›en0"));
+    assert!(app.activity_rates(series).incoming.is_none());
+    key(&mut app, KeyCode::Char('a'));
+    assert!(draw(&app, 24, 9).join("\n").contains("›All"));
+    key(&mut app, KeyCode::End);
+    let replacement = app.peaks(Metric::Incoming(app.activity_series().unwrap()), 60);
+    assert_eq!(&replacement[57..], &[None, None, Some(1500.0)]);
 }
 
 #[test]

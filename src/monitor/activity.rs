@@ -41,7 +41,12 @@ pub(super) struct Rates {
     pub outgoing: Option<f64>,
 }
 
+/// Session-local continuity of a device observed in consecutive samples.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct DeviceKey(pub u64);
+
 pub(super) struct Device {
+    pub key: DeviceKey,
     pub name: String,
     pub rates: Rates,
 }
@@ -102,6 +107,16 @@ struct Counters {
 }
 
 impl Counters {
+    fn continues(&self, before: &Self) -> bool {
+        // A name change or counter reset at the same native ID can be an
+        // unobserved replacement. Start a new series rather than joining it.
+        let decreased =
+            |new: Option<u64>, old: Option<u64>| new.zip(old).is_some_and(|(new, old)| new < old);
+        self.name == before.name
+            && !decreased(self.incoming, before.incoming)
+            && !decreased(self.outgoing, before.outgoing)
+    }
+
     fn observed(name: String, id: Id, incoming: u64, outgoing: u64) -> Self {
         Self {
             name,
@@ -124,11 +139,12 @@ impl Counters {
 #[derive(Default)]
 struct Baseline {
     reading: Option<CounterSample>,
+    next_key: u64,
 }
 
 struct CounterSample {
     at: Instant,
-    devices: HashMap<Id, Counters>,
+    devices: HashMap<Id, (Counters, DeviceKey)>,
 }
 
 impl Baseline {
@@ -136,7 +152,17 @@ impl Baseline {
         let previous = self.reading.take();
         let current = current?;
         let count = current.len();
-        let counters: HashMap<_, _> = current.into_iter().map(|row| (row.id, row)).collect();
+        let counters: HashMap<_, _> = current
+            .into_iter()
+            .map(|row| {
+                let key = previous
+                    .as_ref()
+                    .and_then(|p| p.devices.get(&row.id))
+                    .filter(|(before, _)| row.continues(before))
+                    .map_or_else(|| self.new_key(), |(_, key)| *key);
+                (row.id, (row, key))
+            })
+            .collect();
         if counters.len() != count {
             return None;
         }
@@ -145,13 +171,12 @@ impl Baseline {
             .is_some_and(|before| before.devices.keys().any(|key| !counters.contains_key(key)));
         let mut devices = counters
             .values()
-            .map(|row| {
+            .map(|(row, key)| {
                 let rates = previous
                     .as_ref()
                     .and_then(|previous| {
-                        let before = previous.devices.get(&row.id)?;
-                        // An interface may reuse its numeric slot with a new name.
-                        (before.name == row.name).then_some(())?;
+                        let (before, before_key) = previous.devices.get(&row.id)?;
+                        (key == before_key).then_some(())?;
                         let elapsed = at.checked_duration_since(previous.at)?.as_secs_f64();
                         (elapsed > 0.0).then_some(())?;
                         let rate = |new: Option<u64>, old: Option<u64>| {
@@ -164,6 +189,7 @@ impl Baseline {
                     })
                     .unwrap_or_default();
                 Device {
+                    key: *key,
                     name: row.name.clone(),
                     rates,
                 }
@@ -184,6 +210,11 @@ impl Baseline {
             devices: counters,
         });
         Some(Observation::new(devices, removed))
+    }
+
+    fn new_key(&mut self) -> DeviceKey {
+        self.next_key += 1;
+        DeviceKey(self.next_key)
     }
 }
 
@@ -252,8 +283,9 @@ mod tests {
             .observe(at + Duration::from_millis(500), sample(110, 0))
             .unwrap()
             .devices;
-        assert_eq!(next[0].rates.incoming, Some(20.0));
+        assert_eq!(next[0].rates.incoming, None);
         assert_eq!(next[0].rates.outgoing, None);
+        assert_ne!(next[0].key, first[0].key);
         let next = sampler
             .observe(at + Duration::from_secs(2), sample(110, 3))
             .unwrap()
@@ -301,6 +333,7 @@ mod tests {
             disk: Some(Observation::new(
                 vec![
                     Device {
+                        key: DeviceKey(1),
                         name: "a".into(),
                         rates: Rates {
                             incoming: Some(1.0),
@@ -308,6 +341,7 @@ mod tests {
                         },
                     },
                     Device {
+                        key: DeviceKey(2),
                         name: "b".into(),
                         rates: Rates {
                             incoming: Some(2.0),

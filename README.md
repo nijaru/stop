@@ -43,7 +43,7 @@ Resizing does not reset the charts, filter, or selection.
 | `s` | Cycle CPU, RSS, and PID sorting |
 | Enter | Inspect the selected process and its command; ↑ / ↓ scrolls |
 | `g` | Expand the CPU and RAM graphs |
-| `d` / `n` | Open disk or network history and the device list; ↑ / ↓ scrolls |
+| `d` / `n` | Open disk or network activity; ↑ / ↓ selects a device, `a` shows all |
 | Esc or `b` | Return to the overview |
 | `q` or Ctrl-C | Quit |
 
@@ -55,7 +55,8 @@ peak alongside the history.
 
 Disk and network show bytes per second. Each pair of directions shares
 a scale that follows the last minute’s peak. Device lists put the busiest
-rows first. Disk totals sum observed whole devices, not individual volumes
+rows first. Selecting a disk or interface shows its own history and keeps it
+selected even if the order changes. Disk totals sum observed whole devices, not individual volumes
 or partitions. Network totals sum non-loopback interfaces; traffic through
 multiple layers, such as a VPN, can appear on more than one interface.
 Unavailable rates show as a dash, not zero.
