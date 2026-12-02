@@ -48,15 +48,43 @@ mod platform {
         if boot.is_empty() {
             return None;
         }
-        // PID 1 belongs to the namespace represented by this procfs mount.
-        // /proc/self/ns/pid can instead name a nested namespace when procfs was
-        // inherited from an ancestor, whose PID numbering we are still reading.
-        let namespace = fs::metadata("/proc/1/ns/pid").ok()?;
+        // PID 1 belongs to the namespace represented by this procfs mount,
+        // but opening its namespace link may require privileges. NStgid starts
+        // at the procfs PID namespace and ends at our own. Only a single entry
+        // proves that our own namespace link identifies the same scope.
+        let namespace = fs::metadata("/proc/1/ns/pid")
+            .or_else(|err| {
+                let status = fs::read_to_string("/proc/self/status")?;
+                if own_procfs_namespace(&status, std::process::id()) {
+                    fs::metadata("/proc/self/ns/pid")
+                } else {
+                    Err(err)
+                }
+            })
+            .ok()?;
         Some(format!(
             "linux:{boot}:pidns:{}:{}",
             namespace.dev(),
             namespace.ino()
         ))
+    }
+
+    fn own_procfs_namespace(status: &str, pid: u32) -> bool {
+        let Some(ids) = status.lines().find_map(|line| line.strip_prefix("NStgid:")) else {
+            return false;
+        };
+        let mut ids = ids.split_ascii_whitespace();
+        ids.next().and_then(|id| id.parse::<u32>().ok()) == Some(pid) && ids.next().is_none()
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn only_one_namespace_pid_proves_that_procfs_matches_our_scope() {
+        assert!(own_procfs_namespace("Name:\tstop\nNStgid:\t42\n", 42));
+        assert!(!own_procfs_namespace("NStgid:\t42 42", 42));
+        assert!(!own_procfs_namespace("NStgid:\t1200 42", 42));
+        assert!(!own_procfs_namespace("NStgid:\t1200", 42));
+        assert!(!own_procfs_namespace("Pid:\t42", 42));
     }
 }
 

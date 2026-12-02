@@ -391,11 +391,16 @@ mod tests {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn command_line_requires_scope_and_birth_of_the_observed_process() {
         let pid = std::process::id();
-        let scope = identity::scope_id().expect("native test scope");
         let birth_id = identity::birth_id(pid).expect("native test process");
         let target = ProcessIdentity { pid, birth_id };
-        assert!(command_line(&scope, &target).is_some());
         assert!(command_line("another scope", &target).is_none());
+        // Unprivileged Linux runners can read their own argv and birth token
+        // but not the namespace link for PID 1. Refuse the join in that case.
+        let Some(scope) = identity::scope_id() else {
+            assert!(command_line("", &target).is_none());
+            return;
+        };
+        assert!(command_line(&scope, &target).is_some());
         let reused = ProcessIdentity {
             pid,
             birth_id: "another birth".into(),
