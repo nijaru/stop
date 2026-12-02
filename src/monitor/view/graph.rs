@@ -13,6 +13,12 @@ const SCALE_WIDTH: u16 = 6;
 const SUMMARY_WIDTH: u16 = 17;
 const TRACK: char = '┄';
 
+#[derive(Clone, Copy)]
+pub(super) enum SystemChart {
+    Cpu,
+    Ram,
+}
+
 pub(super) fn charts(frame: &mut Frame, area: Rect, app: &App, color: bool) {
     let (cpu, ram) = if area.width >= 64 {
         let (left, _, right) = across(area, (area.width - 2) / 2, 2);
@@ -20,27 +26,23 @@ pub(super) fn charts(frame: &mut Frame, area: Rect, app: &App, color: bool) {
     } else {
         top(area, area.height / 2)
     };
-    let system = app.reading.as_ref().map(|r| &r.data.system);
-    let memory = system.filter(|m| m.memory_total_bytes > 0);
-    chart(
-        frame,
-        cpu,
-        app,
-        Gauge {
+    system(frame, cpu, app, SystemChart::Cpu, color);
+    system(frame, ram, app, SystemChart::Ram, color);
+}
+
+pub(super) fn system(frame: &mut Frame, area: Rect, app: &App, kind: SystemChart, color: bool) {
+    let reading = app.reading.as_ref().map(|r| &r.data.system);
+    let memory = reading.filter(|m| m.memory_total_bytes > 0);
+    let gauge = match kind {
+        SystemChart::Cpu => Gauge {
             name: "CPU",
             metric: Metric::Cpu,
-            now: system.and_then(|m| m.cpu_percent),
+            now: reading.and_then(|s| s.cpu_percent),
             ram: None,
             accent: Color::Cyan,
             highlight: Color::LightCyan,
         },
-        color,
-    );
-    chart(
-        frame,
-        ram,
-        app,
-        Gauge {
+        SystemChart::Ram => Gauge {
             name: "RAM",
             metric: Metric::Ram,
             now: memory.map(|m| m.memory_used_percent),
@@ -48,8 +50,8 @@ pub(super) fn charts(frame: &mut Frame, area: Rect, app: &App, color: bool) {
             accent: Color::Magenta,
             highlight: Color::LightMagenta,
         },
-        color,
-    );
+    };
+    chart(frame, area, app, gauge, color);
 }
 
 struct Gauge<'a> {
@@ -81,6 +83,19 @@ fn chart(frame: &mut Frame, area: Rect, app: &App, gauge: Gauge<'_>, color: bool
     } else {
         style
     };
+    if area.height == 1 {
+        let (label, _, plot) = across(area, 11, 1);
+        title(
+            frame,
+            label,
+            &format!("{name} {}", percent(now)),
+            "",
+            style.patch(BOLD),
+        );
+        let bins = (usize::from(plot.width) * 2).min(HISTORY_SECS);
+        paint(frame, plot, &app.peaks(metric, bins), style, bright, false);
+        return;
+    }
     let window = format!("{HISTORY_SECS}s");
     let timeline = format!("{window} → now");
 
