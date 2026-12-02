@@ -12,6 +12,7 @@ use super::activity::Resource;
 use super::state::{App, Detail};
 
 mod activity;
+mod detail;
 mod graph;
 use graph::{SystemChart, charts, system};
 
@@ -20,28 +21,42 @@ const MIN_HEIGHT: u16 = 9;
 const MUTED: Style = Style::new().add_modifier(Modifier::DIM);
 const BOLD: Style = Style::new().add_modifier(Modifier::BOLD);
 
-pub(super) fn render(frame: &mut Frame, app: &App, color: bool) {
+/// Return the last scroll offset of the current process detail. The view owns
+/// wrapping and available height; the app owns the user's scroll position.
+pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
     let area = frame.area();
-    if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
+    let detail = app.detail();
+    let resource = app.active_resource();
+    let short_process_view = area.height >= 4 && !app.graphs() && resource.is_none();
+    if area.width < MIN_WIDTH || (area.height < MIN_HEIGHT && !short_process_view) {
         let searching = app.searching() && area.width >= MIN_WIDTH && area.height > 0;
         let (notice, input) = top(area, area.height - u16::from(searching));
-        let message = if searching {
+        let message = if searching || area.height >= MIN_HEIGHT {
             "Resize to 24 × 9"
         } else {
-            "Resize to 24 × 9\nq quit"
+            "Resize to 24 × 9\nb back · q quit"
         };
         frame.render_widget(Paragraph::new(message).wrap(Wrap { trim: true }), notice);
         // A phone's keyboard can temporarily push the overview off-screen.
         if searching {
             controls(frame, input, app, false);
         }
-        return;
+        return 0;
     }
-    let detail = app.detail();
+    if area.height < MIN_HEIGHT {
+        let (rows, footer) = top(area, area.height - 1);
+        let end = if let Some(detail) = detail {
+            detail::render(frame, rows, detail, app)
+        } else {
+            processes(frame, rows, app);
+            0
+        };
+        controls(frame, footer, app, detail.is_some());
+        return end;
+    }
     let (header, body) = top(area, 1);
     let (body, footer) = top(body, body.height - 1);
     let wide = body.width >= 96 && body.height >= 19;
-    let resource = app.active_resource();
     let mode = if let Some(resource) = resource {
         resource.name()
     } else if app.graphs() {
@@ -67,21 +82,35 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) {
     };
     title(frame, header, &caption, status, BOLD);
 
-    if let Some(resource) = resource {
+    let end = if let Some(resource) = resource {
         activity::focused(frame, body, app, resource, color);
+        0
     } else if app.graphs() {
         charts(frame, body, app, color);
+        0
     } else if wide {
-        desktop(frame, body, app, detail, color);
+        desktop(frame, body, app, detail, color)
     } else if let Some(detail) = detail {
-        process_detail(frame, body, detail);
+        detail::render(frame, body, detail, app)
     } else {
-        stacked(frame, body, app, color);
-    }
+        if app.searching() && body.height < 12 {
+            processes(frame, body, app);
+        } else {
+            stacked(frame, body, app, color);
+        }
+        0
+    };
     controls(frame, footer, app, detail.is_some());
+    end
 }
 
-fn desktop(frame: &mut Frame, body: Rect, app: &App, detail: Option<Detail<'_>>, color: bool) {
+fn desktop(
+    frame: &mut Frame,
+    body: Rect,
+    app: &App,
+    detail: Option<Detail<'_>>,
+    color: bool,
+) -> usize {
     let (cpu, lower) = top(body, (body.height / 4).clamp(6, 10));
     system(frame, cpu, app, SystemChart::Cpu, color);
 
@@ -101,9 +130,10 @@ fn desktop(frame: &mut Frame, body: Rect, app: &App, detail: Option<Detail<'_>>,
         let detail_width = (inventory.width / 5 * 2).clamp(24, 44);
         let (table, _, detail_area) = across(inventory, inventory.width - detail_width - 2, 2);
         processes(frame, table, app);
-        process_detail(frame, detail_area, detail);
+        detail::render(frame, detail_area, detail, app)
     } else {
         processes(frame, inventory, app);
+        0
     }
 }
 
@@ -335,69 +365,21 @@ fn fit(value: &str, width: usize) -> String {
     format!("{clipped}…{}", " ".repeat(available))
 }
 
-fn process_detail(frame: &mut Frame, area: Rect, detail: Detail<'_>) {
-    let (heading, body) = top(area, 1);
-    let record = match detail {
-        Detail::Live(p) | Detail::Frozen(p) => p,
-        Detail::Gone(pid) => {
-            title(frame, heading, &format!("Process {pid}"), "", BOLD);
-            frame.render_widget(
-                Paragraph::new("Process no longer observed.\nThe PID may have been reused.")
-                    .wrap(Wrap { trim: true }),
-                body,
-            );
-            return;
-        }
-    };
-    title(frame, heading, &format!("Process {}", record.pid), "", BOLD);
-    let bytes = |value: Option<u64>| {
-        value.map_or("—".into(), |n| {
-            let (amount, unit) = format_bytes_parts(n);
-            format!("{amount} {unit}")
-        })
-    };
-    let cpu = record
-        .cpu_percent
-        .filter(|v| v.is_finite())
-        .map_or("—".into(), |v| format!("{v:.1}%"));
-    let mut lines = vec![
-        Line::styled(fit(&safe(&record.name), usize::from(body.width)), BOLD),
-        Line::raw(format!("CPU: {cpu}")),
-        Line::raw(format!("RSS: {}", bytes(record.rss_bytes))),
-        Line::raw(format!(
-            "User: {}",
-            safe(
-                record
-                    .user
-                    .as_deref()
-                    .or(record.uid.as_deref())
-                    .unwrap_or("—")
-            )
-        )),
-        Line::raw(format!("State: {}", safe(&record.state))),
-        Line::raw(format!(
-            "Parent PID: {}",
-            record.ppid.map_or("—".into(), |p| p.to_string())
-        )),
-        Line::raw(format!("Virtual: {}", bytes(record.virtual_bytes))),
-        Line::styled("CPU: one core = 100%", MUTED),
-    ];
-    if matches!(detail, Detail::Frozen(_)) {
-        lines.insert(0, Line::styled("Identity unverified", MUTED));
-    }
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), body);
-}
-
 fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool) {
     let width = usize::from(area.width);
     let lines = if app.searching() {
-        let hint = "↵ apply · Esc cancel";
+        let hint = if width >= 30 {
+            "↑↓ ↵ apply · Esc"
+        } else {
+            "↵ apply · Esc"
+        };
         let input = safe(&app.filter);
         let space = width - hint.width() - 3;
+        let clipped = input.width() > space;
         let tail: String = input
             .graphemes(true)
             .rev()
-            .scan(space, |remaining, grapheme| {
+            .scan(space - usize::from(clipped), |remaining, grapheme| {
                 *remaining = remaining.checked_sub(grapheme.width())?;
                 Some(grapheme)
             })
@@ -405,7 +387,11 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool) {
             .into_iter()
             .rev()
             .collect();
-        let label = format!("/{tail}▏");
+        let label = if clipped {
+            format!("/…{tail}▏")
+        } else {
+            format!("/{tail}▏")
+        };
         title(frame, area, &label, hint, BOLD);
         return;
     } else if app.active_resource().is_some() {
@@ -417,7 +403,9 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool) {
             },
             MUTED,
         )]
-    } else if app.graphs() || detail {
+    } else if detail {
+        vec![Line::styled("↑↓ scroll  b back  q", MUTED)]
+    } else if app.graphs() {
         vec![Line::styled("Esc/b back    q quit", MUTED)]
     } else if !app.filter.is_empty() {
         let hint = "Esc clear";

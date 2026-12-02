@@ -21,7 +21,7 @@ use stop::collector::{Request, Sampler};
 use stop::error::StopError;
 use stop::runtime::Cancellation;
 
-use state::{App, PERIOD, Reading};
+use state::{App, CommandReading, Identity, PERIOD, Reading};
 
 pub fn run(cancel: &Cancellation) -> Result<(), StopError> {
     if !io::stdin().is_terminal()
@@ -34,16 +34,21 @@ pub fn run(cancel: &Cancellation) -> Result<(), StopError> {
     }
 
     let latest = Mutex::new(None);
+    let command_target = Mutex::new(None);
     thread::scope(|scope| {
         let mut screen = Screen::open()?;
         let (stop, stopping) = mpsc::channel();
         let worker = thread::Builder::new()
             .name("stop-collector".into())
-            .spawn_scoped(scope, || collect(&latest, stopping))?;
+            .spawn_scoped(scope, || collect(&latest, &command_target, stopping))?;
 
-        let ui = interact(&mut screen.terminal, &latest, cancel, || {
-            worker.is_finished()
-        });
+        let ui = interact(
+            &mut screen.terminal,
+            &latest,
+            &command_target,
+            cancel,
+            || worker.is_finished(),
+        );
         drop(stop);
         // Return the terminal before waiting for any collection already under way.
         let restore = screen.restore();
@@ -55,7 +60,11 @@ pub fn run(cancel: &Cancellation) -> Result<(), StopError> {
     })
 }
 
-fn collect(latest: &Mutex<Option<Reading>>, stopping: mpsc::Receiver<()>) -> Result<(), StopError> {
+fn collect(
+    latest: &Mutex<Option<Reading>>,
+    command_target: &Mutex<Option<Identity>>,
+    stopping: mpsc::Receiver<()>,
+) -> Result<(), StopError> {
     let mut sampler = Sampler::new(Request {
         cpu: true,
         ..Request::default()
@@ -66,10 +75,23 @@ fn collect(latest: &Mutex<Option<Reading>>, stopping: mpsc::Receiver<()>) -> Res
         let at = Instant::now();
         let data = sampler.sample()?;
         let activity = traffic.sample();
+        // Snapshot the request without holding the lock over native reads.
+        let target = command_target
+            .lock()
+            .map_err(|_| io::Error::other("dashboard command lock poisoned"))?
+            .clone();
+        let command = target.map(|target| CommandReading {
+            args: stop::collector::command_line(&target.scope, &target.process),
+            target,
+        });
         *latest
             .lock()
-            .map_err(|_| io::Error::other("dashboard reading lock poisoned"))? =
-            Some(Reading { at, data, activity });
+            .map_err(|_| io::Error::other("dashboard reading lock poisoned"))? = Some(Reading {
+            at,
+            data,
+            activity,
+            command,
+        });
         next += PERIOD;
         let now = Instant::now();
         if next <= now {
@@ -94,12 +116,14 @@ type Dashboard = Terminal<CrosstermBackend<Stdout>>;
 fn interact(
     terminal: &mut Dashboard,
     latest: &Mutex<Option<Reading>>,
+    command_target: &Mutex<Option<Identity>>,
     cancel: &Cancellation,
     worker_finished: impl Fn() -> bool,
 ) -> Result<(), StopError> {
     let color = std::env::var_os("NO_COLOR").is_none();
     let mut app = App::default();
     let mut changed = true;
+    let mut detail_end = 0;
     let started = Instant::now();
     loop {
         if cancel.interrupted() {
@@ -120,7 +144,7 @@ fn interact(
         changed |= stale != app.stale;
         app.stale = stale;
         if changed {
-            terminal.draw(|frame| view::render(frame, &app, color))?;
+            terminal.draw(|frame| detail_end = view::render(frame, &app, color))?;
         }
         changed = false;
         if event::poll(Duration::from_millis(50))? {
@@ -138,7 +162,15 @@ fn interact(
                     {
                         return Ok(());
                     }
-                    changed = app.key(key);
+                    changed = app.scroll_detail(key, detail_end) || app.key(key);
+                    if changed {
+                        let mut target = command_target
+                            .lock()
+                            .map_err(|_| io::Error::other("dashboard command lock poisoned"))?;
+                        if target.as_ref() != app.command_target() {
+                            *target = app.command_target().cloned();
+                        }
+                    }
                 }
                 _ => {}
             }

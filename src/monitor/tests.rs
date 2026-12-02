@@ -6,7 +6,7 @@ use stop::collector::{Collection, TargetObservation};
 use stop::model::{CollectionMetadata, ProcessInfo, SCHEMA_VERSION, SortKey, SystemMetrics};
 
 use super::activity::{Activity, Device, Observation, Rates, Resource};
-use super::state::{App, Detail, Metric, Reading};
+use super::state::{App, Command, CommandReading, Detail, Metric, Reading};
 use super::view;
 
 fn process(pid: u32, name: &str, cpu: f32) -> ProcessInfo {
@@ -36,6 +36,7 @@ fn reading(at: Instant, cpu: Option<f32>, processes: Vec<ProcessInfo>) -> Readin
     Reading {
         at,
         activity: Default::default(),
+        command: None,
         data: Collection {
             target: TargetObservation::NotObserved,
             metadata: CollectionMetadata {
@@ -99,6 +100,33 @@ fn ranking_follows_cpu_until_the_user_moves_then_keeps_identity_through_reorder(
 }
 
 #[test]
+fn filter_can_move_among_results_and_cancel_restores_selection_after_reordering() {
+    let mut app = App::default();
+    let now = Instant::now();
+    app.observe(reading(
+        now,
+        None,
+        vec![process(17, "worker-a", 30.0), process(18, "worker-b", 20.0)],
+    ));
+    key(&mut app, KeyCode::Down);
+    assert_eq!(focused_pid(&app), 18);
+    key(&mut app, KeyCode::Char('/'));
+    key(&mut app, KeyCode::Char('w'));
+    key(&mut app, KeyCode::Down);
+    assert_eq!(focused_pid(&app), 18);
+    app.observe(reading(
+        now + Duration::from_secs(1),
+        None,
+        vec![process(17, "worker-a", 20.0), process(18, "worker-b", 30.0)],
+    ));
+    key(&mut app, KeyCode::Down);
+    assert_eq!(focused_pid(&app), 17);
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(focused_pid(&app), 18);
+    assert!(app.filter.is_empty());
+}
+
+#[test]
 fn process_details_never_rebind_to_a_reused_pid() {
     let mut app = App::default();
     let now = Instant::now();
@@ -116,6 +144,53 @@ fn process_details_never_rebind_to_a_reused_pid() {
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Enter);
     assert!(matches!(app.detail(), Some(Detail::Live(p)) if p.name == "replacement"));
+}
+
+#[test]
+fn process_command_wraps_and_scrolls_and_old_results_do_not_cross_selections() {
+    let mut app = App::default();
+    let now = Instant::now();
+    let procs = || vec![process(17, "python", 30.0), process(18, "python", 20.0)];
+    app.observe(reading(now, None, procs()));
+    key(&mut app, KeyCode::Enter);
+    assert!(matches!(app.command(), Command::Loading));
+    let mut updated = reading(now + Duration::from_secs(1), None, procs());
+    updated.command = Some(CommandReading {
+        target: app.command_target().unwrap().clone(),
+        args: Some(vec![
+            "python".into(),
+            "/srv/api/worker.py".into(),
+            "".into(),
+            "\u{1b}[31m".into(),
+            "nonbreaking-".repeat(20),
+            "last-argument".into(),
+        ]),
+    });
+    app.observe(updated);
+    let (first, end) = draw_with_scroll(&app, 32, 16);
+    assert!(end > 0);
+    let screen = first.join("\n");
+    assert!(screen.contains("/srv/api/worker.py") && screen.contains(r#""""#));
+    let keyboard_detail = draw(&app, 32, 6).join("\n");
+    assert!(
+        keyboard_detail.contains("Process 17") && keyboard_detail.contains("/srv/api/worker.py")
+    );
+    assert!(!screen.contains('\u{1b}'));
+    for _ in 0..=end {
+        app.scroll_detail(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE), end);
+        let screen = draw(&app, 32, 16).join("\n");
+        assert!(screen.contains("Process 17"));
+    }
+    assert_eq!(app.detail_offset, end);
+    let wide = draw(&app, 110, 30).join("\n");
+    assert!(wide.contains("last-argument") && wide.contains("Virtual:"));
+    key(&mut app, KeyCode::Esc);
+    key(&mut app, KeyCode::Down);
+    key(&mut app, KeyCode::Enter);
+    assert!(matches!(app.command(), Command::Loading));
+    assert_eq!(app.detail_offset, 0);
+    let fresh = draw(&app, 32, 16).join("\n");
+    assert!(fresh.contains("Process 18") && !fresh.contains("worker.py"));
 }
 
 #[test]
@@ -158,14 +233,22 @@ fn history_coalesces_peaks_without_turning_a_missing_reading_into_zero() {
 }
 
 fn draw(app: &App, width: u16, height: u16) -> Vec<String> {
+    draw_with_scroll(app, width, height).0
+}
+
+fn draw_with_scroll(app: &App, width: u16, height: u16) -> (Vec<String>, usize) {
     let mut term = Terminal::new(TestBackend::new(width, height)).unwrap();
-    term.draw(|frame| view::render(frame, app, false)).unwrap();
-    term.backend()
+    let mut scroll_end = 0;
+    term.draw(|frame| scroll_end = view::render(frame, app, false))
+        .unwrap();
+    let rows = term
+        .backend()
         .buffer()
         .content()
         .chunks_exact(usize::from(width))
         .map(|row| row.iter().map(|cell| cell.symbol()).collect())
-        .collect()
+        .collect();
+    (rows, scroll_end)
 }
 
 #[test]
@@ -213,11 +296,22 @@ fn both_graphs_and_process_rows_fit_on_a_phone_sized_terminal() {
             .count(),
         3
     );
-    assert!(draw(&app, 24, 8)[0].contains("Resize to 24 × 9"));
+    // When a keyboard leaves too few rows for the overview, the process list
+    // and filter still work. At less than four rows, at least keep the input.
+    assert!(draw(&app, 24, 3)[0].contains("Resize to 24 × 9"));
     key(&mut app, KeyCode::Char('/'));
     key(&mut app, KeyCode::Char('w'));
     let with_keyboard = draw(&app, 24, 6);
     assert!(with_keyboard[5].contains("/w▏") && with_keyboard[5].contains("apply"));
+    assert!(with_keyboard[2].starts_with("›backgro"));
+    assert!(draw(&app, 24, 3)[2].contains("/w▏"));
+    for c in "orker-with-a-long-name".chars() {
+        key(&mut app, KeyCode::Char(c));
+    }
+    let short = draw(&app, 24, 6).join("\n");
+    assert!(
+        short.contains("No matching processes") && short.contains("/…") && short.contains("name▏")
+    );
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::End);
     let end = draw(&app, 32, 16);
