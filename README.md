@@ -41,7 +41,7 @@ look up keys without leaving the current view.
 | ↑ / ↓ or `k` / `j` | Move through the process list |
 | `/` | Filter by name as you type; ↑ / ↓ moves through matches, Enter keeps the filter, Esc cancels |
 | Esc (in the overview) | Clear the applied filter |
-| `s` | Cycle CPU, RSS, and PID sorting |
+| `s` | Cycle CPU, RAM, and PID sorting |
 | Enter | Inspect the selected process and its command; ↑ / ↓ scrolls |
 | `g` | Expand the CPU and RAM graphs |
 | `d` / `n` | Open disk or network activity; ↑ / ↓ selects a device, `a` shows all |
@@ -63,8 +63,10 @@ or partitions. Network totals sum non-loopback interfaces; traffic through
 multiple layers, such as a VPN, can appear on more than one interface.
 Unavailable rates show as a dash, not zero.
 
-System CPU is across all cores; process CPU can exceed 100%. The process
-table uses binary memory units (`M` means MiB); details show full units.
+System CPU is across all cores; process CPU can exceed 100%. A process’s
+RAM is its resident set size (RSS): memory currently in physical RAM,
+including shared pages that may also count toward other processes. The table
+uses binary units (`M` means MiB); details show full units.
 Process details show the selected process’s command line when readable.
 Arguments wrap and are only read for that process, not for the whole list.
 When identity cannot be verified, details show a single reading rather than

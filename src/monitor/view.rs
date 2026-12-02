@@ -236,7 +236,7 @@ fn processes(frame: &mut Frame, area: Rect, app: &App) {
     };
     let sort = match app.sort {
         SortKey::Cpu => "CPU ↓",
-        SortKey::Mem => "RSS ↓",
+        SortKey::Mem => "RAM ↓",
         _ => "PID ↑",
     };
     title(frame, heading, &displayed, sort, BOLD);
@@ -308,7 +308,7 @@ impl Columns {
     fn row(&self, process: Option<&ProcessInfo>, selected: bool) -> Line<'static> {
         let name = process.map_or("NAME".into(), |p| safe(&p.name));
         let cpu = process.map_or("CPU%".into(), |p| cpu_value(p.cpu_percent));
-        let rss = process.map_or("RSS".into(), |p| {
+        let rss = process.map_or("RAM".into(), |p| {
             p.rss_bytes.map_or("—".into(), compact_bytes)
         });
         let marker = if selected { '›' } else { ' ' };
@@ -392,7 +392,7 @@ fn key_guide(frame: &mut Frame, area: Rect, offset: usize) -> usize {
         ("↑↓ / jk", "Select process"),
         ("Home/End", "First/last row"),
         ("Enter", "Inspect process"),
-        ("s", "CPU / RSS / PID"),
+        ("s", "CPU / RAM / PID"),
         ("/", "Filter by name"),
         ("Esc", "Clear filter"),
         ("", "While typing a filter"),

@@ -171,6 +171,7 @@ fn process_command_wraps_and_scrolls_and_old_results_do_not_cross_selections() {
     assert!(end > 0);
     let screen = first.join("\n");
     assert!(screen.contains("/srv/api/worker.py") && screen.contains(r#""""#));
+    assert!(screen.contains("RAM 17.0 MiB"));
     let keyboard_detail = draw(&app, 32, 6).join("\n");
     assert!(
         keyboard_detail.contains("Process 17") && keyboard_detail.contains("/srv/api/worker.py")
@@ -362,6 +363,13 @@ fn both_graphs_and_process_rows_fit_on_a_phone_sized_terminal() {
             .any(|line| line.starts_with("›background") && line.ends_with("12.0M"))
     );
     key(&mut app, KeyCode::Char('s'));
+    let ranked_by_ram = draw(&app, 32, 16);
+    assert!(ranked_by_ram.iter().any(|line| line.contains("RAM ↓")));
+    assert!(
+        ranked_by_ram
+            .iter()
+            .any(|line| line.contains("CPU%") && line.ends_with("RAM"))
+    );
     key(&mut app, KeyCode::Char('s'));
     let ranked_by_pid = draw(&app, 32, 16);
     assert!(
@@ -372,7 +380,7 @@ fn both_graphs_and_process_rows_fit_on_a_phone_sized_terminal() {
     assert!(
         ranked_by_pid
             .iter()
-            .any(|line| line.contains("PID") && line.contains("NAME") && !line.contains("RSS"))
+            .any(|line| line.contains("PID") && line.contains("NAME") && !line.contains("RAM"))
     );
 }
 
