@@ -1,15 +1,17 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
-use ratatui::symbols::Marker;
-use ratatui::text::Span;
+use ratatui::style::{Color, Style};
+use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
-use ratatui::widgets::canvas::{Canvas, Line};
 use stop::model::{SystemMetrics, format_bytes_parts};
 use unicode_width::UnicodeWidthStr;
 
 use super::super::state::{App, HISTORY_SECS, Metric};
-use super::{MUTED, across, title, top};
+use super::{BOLD, MUTED, across, title, top};
+
+const SCALE_WIDTH: u16 = 6;
+const SUMMARY_WIDTH: u16 = 17;
+const TRACK: char = '┄';
 
 pub(super) fn charts(frame: &mut Frame, area: Rect, app: &App, color: bool) {
     let (cpu, ram) = if area.width >= 64 {
@@ -24,66 +26,90 @@ pub(super) fn charts(frame: &mut Frame, area: Rect, app: &App, color: bool) {
 
 fn chart(frame: &mut Frame, area: Rect, app: &App, metric: Metric, color: bool) {
     let system = app.reading.as_ref().map(|r| &r.data.system);
-    let window = format!("{HISTORY_SECS}s");
-    let full_window = format!("{window} → now");
-    let (mut label, accent) = match metric {
+    let memory = system.filter(|m| m.memory_total_bytes > 0);
+    let (name, now, ram, accent, highlight) = match metric {
         Metric::Cpu => (
-            format!("CPU  {}", percent(system.and_then(|m| m.cpu_percent), 1)),
+            "CPU",
+            system.and_then(|m| m.cpu_percent),
+            None,
             Color::Cyan,
+            Color::LightCyan,
         ),
-        Metric::Ram => (format!("RAM  {}", ram_usage(system)), Color::Magenta),
+        Metric::Ram => (
+            "RAM",
+            memory.map(|m| m.memory_used_percent),
+            memory,
+            Color::Magenta,
+            Color::LightMagenta,
+        ),
     };
-    let width = usize::from(area.width);
-    if let Some(memory) = system.filter(|m| m.memory_total_bytes > 0)
-        && matches!(metric, Metric::Ram)
-    {
-        let utilization = format!("  {}", percent(Some(memory.memory_used_percent), 0));
-        if label.width() + utilization.width() + full_window.width() < width {
-            label.push_str(&utilization);
-        }
-    }
-    let suffix = if label.width() + full_window.width() < width {
-        &full_window
+    let now = now.filter(|v| v.is_finite());
+    let style = if color {
+        Style::new().fg(accent)
     } else {
-        &window
+        Style::new()
     };
-    let accent = if color { accent } else { Color::Reset };
-    let style = Style::new().fg(accent);
-    let (heading, graph) = top(area, 1);
-    title(
-        frame,
-        heading,
-        &label,
-        suffix,
-        style.add_modifier(Modifier::BOLD),
-    );
+    let bright = if color {
+        Style::new().fg(highlight)
+    } else {
+        style
+    };
+    let window = format!("{HISTORY_SECS}s");
+    let timeline = format!("{window} → now");
 
-    if graph.height == 1 {
-        let width = usize::from(graph.width);
-        let peaks = app.peaks(metric, width.min(HISTORY_SECS));
-        let line: String = (0..width)
-            .map(|x| spark(peaks[x * peaks.len() / width]))
-            .collect();
-        frame.render_widget(Paragraph::new(Span::styled(line, style)), graph);
+    // Leave at least 30 plot columns (60 dots after the scale) before using a
+    // separate readout. It takes width, not rows from the process table.
+    let with_summary = area.height >= 7 && area.width >= SCALE_WIDTH + 30 + 1 + SUMMARY_WIDTH;
+    let (panel, divider, summary) = if with_summary {
+        across(area, area.width - SUMMARY_WIDTH - 1, 1)
     } else {
-        let scaled = graph.height >= 5;
-        let (axis, _, plot) = across(graph, if scaled { 6 } else { 0 }, 0);
-        let peaks = app.peaks(metric, (usize::from(plot.width) * 2).min(HISTORY_SECS));
-        trace(frame, plot, &peaks, accent);
-        if scaled {
-            scale(frame, axis, plot);
+        across(area, area.width, 0)
+    };
+    let (heading, graph) = top(panel, 1);
+    if with_summary {
+        panel_title(frame, heading, name, &timeline, style);
+    } else {
+        let mut label = match metric {
+            Metric::Cpu => format!("{name}  {}", percent(now)),
+            Metric::Ram => format!("{name}  {}", ram_usage(ram)),
+        };
+        let width = usize::from(heading.width);
+        if matches!(metric, Metric::Ram)
+            && let Some(now) = now
+        {
+            let utilization = format!("  {now:.0}%");
+            if label.width() + utilization.width() + timeline.width() < width {
+                label.push_str(&utilization);
+            }
         }
+        let suffix = if label.width() + timeline.width() < width {
+            &timeline
+        } else {
+            &window
+        };
+        title(frame, heading, &label, suffix, style.patch(BOLD));
+    }
+
+    let scaled = graph.height >= 5;
+    let (axis, _, plot) = across(graph, if scaled { SCALE_WIDTH } else { 0 }, 0);
+    let columns = usize::from(plot.width) * 2;
+    let peaks = app.peaks(metric, columns.min(HISTORY_SECS));
+    paint(frame, plot, &peaks, style, bright, scaled);
+    if scaled {
+        scale(frame, axis);
+    }
+    if with_summary {
+        let peak = peaks.iter().flatten().copied().reduce(f32::max);
+        readout(frame, divider, summary, now, peak, ram, style);
     }
 }
 
-fn percent(value: Option<f32>, precision: usize) -> String {
-    value
-        .filter(|v| v.is_finite())
-        .map_or_else(|| "—".into(), |v| format!("{v:.precision$}%"))
+fn percent(value: Option<f32>) -> String {
+    value.map_or_else(|| "—".into(), |v| format!("{v:.1}%"))
 }
 
 fn ram_usage(system: Option<&SystemMetrics>) -> String {
-    let Some(system) = system.filter(|m| m.memory_total_bytes > 0) else {
+    let Some(system) = system else {
         return "—".into();
     };
     let (used, used_unit) = format_bytes_parts(system.memory_used_bytes);
@@ -95,54 +121,117 @@ fn ram_usage(system: Option<&SystemMetrics>) -> String {
     }
 }
 
-fn spark(peak: Option<f32>) -> char {
-    // A measured zero is a dot; an empty bucket is a space.
-    const LEVELS: [char; 9] = ['·', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
-    peak.map_or(' ', |v| {
-        LEVELS[(v.clamp(0.0, 100.0) * 0.08).round() as usize]
-    })
+fn panel_title(frame: &mut Frame, area: Rect, name: &str, window: &str, style: Style) {
+    let rule = "─".repeat(usize::from(area.width) - name.width() - window.width() - 3);
+    let line = Line::from(vec![
+        Span::styled(name, style.patch(BOLD)),
+        Span::styled(format!(" {rule} {window} "), MUTED),
+    ]);
+    frame.render_widget(Paragraph::new(line), area);
 }
 
-fn trace(frame: &mut Frame, area: Rect, peaks: &[Option<f32>], color: Color) {
-    let canvas = Canvas::default()
-        .marker(Marker::Braille)
-        .x_bounds([0.0, (peaks.len() - 1) as f64])
-        .y_bounds([0.0, 100.0])
-        .paint(|ctx| {
-            let mut previous = None;
-            for (i, peak) in peaks.iter().enumerate() {
-                let Some(peak) = peak else {
-                    previous = None;
-                    continue;
-                };
-                let x = i as f64;
-                let y = f64::from(peak.clamp(0.0, 100.0));
-                // Coincident endpoints still paint a dot for an isolated reading.
-                let (x0, y0) = previous.unwrap_or((x, y));
-                ctx.draw(&Line::new(x0, y0, x, y, color));
-                previous = Some((x, y));
-            }
-        });
-    frame.render_widget(canvas, area);
-}
-
-fn scale(frame: &mut Frame, axis: Rect, plot: Rect) {
+fn scale(frame: &mut Frame, axis: Rect) {
     let buf = frame.buffer_mut();
-    let middle = axis.height / 2;
     for row in 0..axis.height {
-        let mark = match row {
+        let label = match row {
             0 => "100% ┤",
-            row if row == middle => " 50% ┤",
+            row if row == axis.height / 2 => " 50% ┤",
             row if row == axis.height - 1 => "  0% ┤",
             _ => "     │",
         };
-        buf.set_string(axis.x, axis.y + row, mark, MUTED);
+        buf.set_string(axis.x, axis.y + row, label, MUTED);
     }
-    // The guide is spare and never touches a cell already used by the trace.
-    for x in (plot.left()..plot.right()).step_by(2) {
-        let cell = &mut buf[(x, plot.y + middle)];
-        if cell.symbol() == " " {
-            cell.set_char('·').set_style(MUTED);
+}
+
+fn quantize(percent: f32, steps: usize) -> usize {
+    (percent.clamp(0.0, 100.0) * steps as f32 / 100.0).round() as usize
+}
+
+fn paint(
+    frame: &mut Frame,
+    area: Rect,
+    peaks: &[Option<f32>],
+    accent: Style,
+    highlight: Style,
+    grid: bool,
+) {
+    let buf = frame.buffer_mut();
+    let width = usize::from(area.width);
+    let height = usize::from(area.height);
+    for x in 0..width {
+        let level = |dot: usize| {
+            let value = peaks[dot * peaks.len() / (width * 2)];
+            // A measurement at zero still marks the baseline; an absent one
+            // contributes no dots, even if its neighbor in the cell is present.
+            value.map_or(0, |v| quantize(v, height * 4).max(1))
+        };
+        let (left, right) = (level(x * 2), level(x * 2 + 1));
+        for row in 0..height {
+            let base = 4 * (height - row - 1);
+            let left = left.saturating_sub(base).min(4);
+            let right = right.saturating_sub(base).min(4);
+            let cell = &mut buf[(area.x + x as u16, area.y + row as u16)];
+            if left != 0 || right != 0 {
+                let top = base + left.max(right);
+                let style = if top * 3 >= height * 8 {
+                    highlight
+                } else {
+                    accent
+                };
+                cell.set_char(braille(left, right)).set_style(style);
+            } else if row == height - 1 {
+                cell.set_char(TRACK).set_style(MUTED);
+            } else if grid && row == height / 2 && x.is_multiple_of(2) {
+                cell.set_char('·').set_style(MUTED);
+            }
         }
     }
+}
+
+fn braille(left: usize, right: usize) -> char {
+    // Unicode's Braille code point encodes an eight-bit dot mask. Each half
+    // fills upward from the bottom dots, numbered 7 and 8.
+    let mask = [0, 0x40, 0x44, 0x46, 0x47][left] | [0, 0x80, 0xa0, 0xb0, 0xb8][right];
+    char::from_u32(0x2800 + mask).expect("eight-dot Braille mask")
+}
+
+fn readout(
+    frame: &mut Frame,
+    divider: Rect,
+    area: Rect,
+    now: Option<f32>,
+    peak: Option<f32>,
+    ram: Option<&SystemMetrics>,
+    accent: Style,
+) {
+    let buf = frame.buffer_mut();
+    for row in 0..divider.height {
+        buf[(divider.x, divider.y + row)]
+            .set_char(if row == 0 { '┬' } else { '│' })
+            .set_style(MUTED);
+    }
+    buf.set_string(area.x, area.y, "─".repeat(usize::from(area.width)), MUTED);
+    let (_, area) = top(area, 1);
+    let width = usize::from(area.width) - 1;
+    let filled = now.map_or(0, |v| quantize(v, width));
+    let meter = Line::from(vec![
+        Span::styled("━".repeat(filled), accent),
+        Span::styled(TRACK.to_string().repeat(width - filled), MUTED),
+    ]);
+    let mut lines = vec![
+        Line::styled("Now", MUTED),
+        Line::styled(percent(now), accent.patch(BOLD)),
+        meter,
+        Line::raw(format!("Peak {}", percent(peak))),
+    ];
+    if let Some(ram) = ram {
+        let (used, used_unit) = format_bytes_parts(ram.memory_used_bytes);
+        let (total, total_unit) = format_bytes_parts(ram.memory_total_bytes);
+        lines.push(Line::raw(format!("{used} {used_unit} used")));
+        lines.push(Line::styled(format!("{total} {total_unit} total"), MUTED));
+    }
+    frame.render_widget(
+        Paragraph::new(lines),
+        Rect::new(area.x + 1, area.y, area.width - 1, area.height),
+    );
 }

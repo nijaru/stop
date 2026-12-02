@@ -213,7 +213,7 @@ fn braille(c: char) -> bool {
 }
 
 #[test]
-fn desktop_charts_show_the_fixed_scale_without_drawing_across_a_gap() {
+fn desktop_charts_fill_from_baseline_and_show_current_and_peak_readings() {
     let mut app = App::default();
     let start = Instant::now();
     for (seconds, cpu) in [Some(100.0), None, Some(0.0)].into_iter().enumerate() {
@@ -224,38 +224,40 @@ fn desktop_charts_show_the_fixed_scale_without_drawing_across_a_gap() {
         ));
     }
     let wide = draw(&app, 110, 30);
-    let cpu: Vec<String> = wide[..12]
-        .iter()
-        .map(|row| row.chars().take(54).collect())
-        .collect();
-    assert!(cpu[1].contains("60s → now"));
-    assert!(
-        cpu[2].starts_with("100% ┤") && cpu[2].contains(braille),
-        "{cpu:?}"
-    );
-    assert!(
-        cpu[7].starts_with(" 50% ┤") && cpu[7].contains('·'),
-        "{cpu:?}"
-    );
-    assert!(
-        cpu[11].starts_with("  0% ┤") && cpu[11].ends_with(braille),
-        "{cpu:?}"
-    );
-    assert!(
-        !cpu[3..11].iter().any(|row| row.contains(braille)),
-        "{cpu:?}"
-    );
+    assert!(wide[1].starts_with("CPU ─") && wide[1].contains("60s → now ┬"));
+    assert!(wide[2].contains("Now") && wide[3].contains("0.0%"));
+    assert!(wide[5].contains("Peak 100.0%"));
+    assert!(wide.iter().any(|row| row.contains("12.0 GiB used")));
+    assert!(wide.iter().any(|row| row.contains("16.0 GiB total")));
 
+    // Two adjacent cells: a full right half, then a missing left half
+    // and a measured zero on the final dot. No interpolation bridges them.
+    let columns = |row: usize| wide[row].chars().skip(34).take(2).collect::<String>();
+    assert!(
+        wide[2].starts_with("100% ┤") && columns(2) == "⢸ ",
+        "{wide:?}"
+    );
+    assert!(
+        wide[7].starts_with(" 50% ┤") && columns(7) == "⢸ ",
+        "{wide:?}"
+    );
+    assert!(wide[7].contains("· · ·"));
+    assert!(
+        wide[11].starts_with("  0% ┤") && columns(11) == "⢸⢀",
+        "{wide:?}"
+    );
+}
+
+#[test]
+fn single_row_sparkline_packs_two_readings_and_distinguishes_zero_from_missing() {
+    let mut app = App::default();
+    let start = Instant::now();
+    app.observe(reading(start, None, vec![]));
+    assert_eq!(draw(&app, 24, 9)[2], "┄".repeat(24));
+    app.observe(reading(start + Duration::from_secs(1), Some(0.0), vec![]));
+    assert!(draw(&app, 24, 9)[2].ends_with('⢀'));
     app.observe(reading(start + Duration::from_secs(3), Some(100.0), vec![]));
-    let connected = draw(&app, 110, 30);
-    assert!(connected[7].chars().take(54).any(braille));
-
-    // With only one row a fresh zero is distinct from no reading.
-    let mut minimal = App::default();
-    minimal.observe(reading(start, None, vec![]));
-    assert!(draw(&minimal, 24, 9)[2].trim().is_empty());
-    minimal.observe(reading(start + Duration::from_secs(1), Some(0.0), vec![]));
-    assert!(draw(&minimal, 24, 9)[2].ends_with('·'));
+    assert!(draw(&app, 24, 9)[2].ends_with('⣸'));
 }
 
 #[test]
@@ -280,7 +282,8 @@ fn widening_keeps_the_filter_and_process_details() {
     let portrait = draw(&app, 32, 16).join("\n");
     assert!(portrait.contains("Process 14") && !portrait.contains("CPU  25"));
     let wide = draw(&app, 110, 30);
-    assert!(wide[1].contains("CPU  25.0%") && wide[1].contains("RAM  12.0"));
+    assert!(wide[1].contains("CPU ─") && wide[1].contains("RAM ─"));
+    assert!(wide[3].contains("25.0%") && wide[3].contains("75.0%"));
     assert!(
         wide.iter()
             .any(|line| line.contains("Processes 1/2") && line.contains("Process 14"))
