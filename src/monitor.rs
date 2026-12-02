@@ -1,0 +1,180 @@
+//! The live dashboard owns terminal state; a single worker owns CPU baselines.
+
+mod state;
+#[cfg(test)]
+mod tests;
+mod view;
+
+use std::io::{self, IsTerminal, Stdout};
+use std::sync::{Mutex, mpsc};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use crossterm::cursor::{Hide, Show};
+use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::execute;
+use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
+use ratatui::Terminal;
+use ratatui::backend::CrosstermBackend;
+use stop::collector::{Request, Sampler};
+use stop::error::StopError;
+use stop::runtime::Cancellation;
+
+use state::{App, PERIOD, Reading};
+
+pub fn run(cancel: &Cancellation) -> Result<(), StopError> {
+    if !io::stdin().is_terminal()
+        || !io::stdout().is_terminal()
+        || std::env::var_os("TERM").is_some_and(|term| term == "dumb")
+    {
+        return Err(StopError::InvalidRequest(
+            "the dashboard needs an interactive terminal; try stop top for a printed report".into(),
+        ));
+    }
+
+    let latest = Mutex::new(None);
+    thread::scope(|scope| {
+        let mut screen = Screen::open()?;
+        let (stop, stopping) = mpsc::channel();
+        let worker = thread::Builder::new()
+            .name("stop-collector".into())
+            .spawn_scoped(scope, || collect(&latest, stopping))?;
+
+        let ui = interact(&mut screen.terminal, &latest, cancel, || {
+            worker.is_finished()
+        });
+        drop(stop);
+        // Return the terminal before waiting for any collection already under way.
+        let restore = screen.restore();
+        let collected = worker
+            .join()
+            .map_err(|_| StopError::Operational("dashboard collector panicked".into()))
+            .and_then(|result| result);
+        ui.and(restore.map_err(StopError::from)).and(collected)
+    })
+}
+
+fn collect(latest: &Mutex<Option<Reading>>, stopping: mpsc::Receiver<()>) -> Result<(), StopError> {
+    let mut sampler = Sampler::new(Request {
+        cpu: true,
+        ..Request::default()
+    });
+    let mut next = Instant::now();
+    loop {
+        let at = Instant::now();
+        let data = sampler.sample()?;
+        *latest
+            .lock()
+            .map_err(|_| io::Error::other("dashboard reading lock poisoned"))? =
+            Some(Reading { at, data });
+        next += PERIOD;
+        let now = Instant::now();
+        if next <= now {
+            // Move to the next future slot, not a burst of catch-up readings.
+            let skipped = now.duration_since(next).as_secs() + 1;
+            next += Duration::from_secs(skipped);
+        }
+        if let Some(ready) = sampler.next_cpu_deadline() {
+            next = next.max(ready);
+        }
+        if !matches!(
+            stopping.recv_timeout(next.saturating_duration_since(Instant::now())),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ) {
+            return Ok(());
+        }
+    }
+}
+
+type Dashboard = Terminal<CrosstermBackend<Stdout>>;
+
+fn interact(
+    terminal: &mut Dashboard,
+    latest: &Mutex<Option<Reading>>,
+    cancel: &Cancellation,
+    worker_finished: impl Fn() -> bool,
+) -> Result<(), StopError> {
+    let color = std::env::var_os("NO_COLOR").is_none();
+    let mut app = App::default();
+    let mut changed = true;
+    let started = Instant::now();
+    loop {
+        if cancel.interrupted() {
+            return Err(StopError::Interrupted);
+        }
+        if worker_finished() {
+            return Ok(());
+        }
+        let incoming = latest
+            .lock()
+            .map_err(|_| io::Error::other("dashboard reading lock poisoned"))?
+            .take();
+        if let Some(reading) = incoming {
+            app.observe(reading);
+            changed = true;
+        }
+        let stale = app.reading.as_ref().map_or(started, |r| r.at).elapsed() >= 3 * PERIOD;
+        changed |= stale != app.stale;
+        app.stale = stale;
+        if changed {
+            terminal.draw(|frame| view::render(frame, &app, color))?;
+        }
+        changed = false;
+        if event::poll(Duration::from_millis(50))? {
+            match event::read()? {
+                Event::Resize(_, _) => changed = true,
+                Event::Key(key) if key.kind != KeyEventKind::Release => {
+                    if key.modifiers.contains(KeyModifiers::CONTROL)
+                        && matches!(key.code, KeyCode::Char('c' | 'C'))
+                    {
+                        return Err(StopError::Interrupted);
+                    }
+                    if key.code == KeyCode::Char('q')
+                        && key.modifiers.is_empty()
+                        && !app.searching()
+                    {
+                        return Ok(());
+                    }
+                    changed = app.key(key);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+struct Screen {
+    terminal: Dashboard,
+    active: bool,
+}
+
+impl Screen {
+    fn open() -> io::Result<Self> {
+        let terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
+        terminal::enable_raw_mode()?;
+        let mut screen = Self {
+            terminal,
+            active: true,
+        };
+        // Arm cleanup before any escape sequence can be partially written.
+        execute!(screen.terminal.backend_mut(), EnterAlternateScreen, Hide)?;
+        screen.terminal.clear()?;
+        Ok(screen)
+    }
+
+    fn restore(&mut self) -> io::Result<()> {
+        if !self.active {
+            return Ok(());
+        }
+        let screen = execute!(self.terminal.backend_mut(), LeaveAlternateScreen, Show);
+        let raw = terminal::disable_raw_mode();
+        self.active = screen.is_err() || raw.is_err();
+        screen.and(raw)
+    }
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        let _ = self.restore();
+    }
+}

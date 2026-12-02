@@ -4,7 +4,7 @@ version = "0.1.2"
 rust-version = "1.95"
 edition = "2024"
 authors = ["Nick <nick@nijaru.com>"]
-description = "One-shot process inspection and finite sampling for the shell"
+description = "A terminal system monitor that fits phones and desktops"
 readme = "README.md"
 include = ["src/**", "tests/**", "README.md", "LICENSE"]
 license = "MIT"
@@ -33,6 +33,8 @@ ctrlc = "3.5"
 unicode-width = "0.2"
 unicode-segmentation = "1.12"
 terminal_size = "0.4"
+crossterm = { version = "0.29", default-features = false, features = ["events"] }
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm_0_29"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 nix = { version = "0.31", default-features = false, features = ["user"] }

@@ -1,42 +1,68 @@
 # stop
 
-Inspect processes without leaving the shell. **stop** prints one-shot reports
-and finite samples—not a full-screen monitor. Human-readable output is the
-default; use `--json` for scripts or `--jsonl` for streaming samples.
+**stop** is a live terminal monitor for CPU, RAM, and processes. It stacks
+graphs above the process list on a narrow screen and uses wider terminals
+for side-by-side graphs and more process columns.
 
-Supported and tested on Linux and macOS. Despite its name, stop does not
-terminate processes. There is no daemon, automatic pager, or unbounded watch
-mode.
+Run it on the Linux or macOS machine you want to monitor. From a phone or
+tablet, connect to that machine over SSH; stop monitors the host, not the
+device running your terminal app. Stop does not terminate processes.
 
 ## Install
 
 With Rust 1.95 or newer:
 
 ```bash
-cargo install stop-cli --locked
-stop --version
-```
-
-The crate is named `stop-cli`; the installed command is `stop`. To build the
-latest source instead:
-
-```bash
 git clone https://github.com/nijaru/stop.git
 cd stop
 cargo install --path .
+stop
 ```
 
-## Quick start
+The crate is named `stop-cli`; the installed command is `stop`. The dashboard
+is in the current source. To install the older, reports-only release:
 
 ```bash
-stop                                  # system summary + top 10 by CPU
-stop list --name postgres              # immediate process inventory
-stop inspect 1431                      # identity, arguments, paths and resources
-stop top --sort mem --limit 20         # rank by RSS, without a CPU warm-up
-stop sample --name node --count 5      # five filtered reports as they arrive
+cargo install stop-cli --locked
 ```
 
-## Commands
+## Live dashboard
+
+Run `stop` in an interactive terminal. The overview fits in 24 columns
+by 9 rows, with sparklines and one process row at that minimum. `stty size`
+prints rows first, then columns. Resize during a session without losing the
+charts, filter, or selection.
+
+| Key | Action |
+|---|---|
+| ↑ / ↓ or `k` / `j` | Move through the process list |
+| `/` | Filter by name as you type; Enter keeps it, Esc cancels |
+| Esc (in the overview) | Clear the applied filter |
+| `s` | Cycle CPU, RSS, and PID sorting |
+| Enter | Inspect the selected process |
+| `g` | Expand the CPU and RAM graphs |
+| Esc or `b` | Return to the overview |
+| `q` or Ctrl-C | Quit |
+
+The graphs show the last minute, with one reading per second under normal
+load. Narrow charts show the peak when several readings fit into one column.
+Gaps are missing readings, not zero. System CPU is across all cores; process
+CPU can exceed 100%. The process table uses binary memory units (`M` means
+MiB); details show full units. When a process identity cannot be verified,
+details show a single reading rather than following its PID.
+
+## Shell reports
+
+Use an explicit command to print a report. Human-readable output is the
+default; use `--json` for structured output or `--jsonl` for streaming samples.
+
+```bash
+stop top                              # system summary + top 10 by CPU
+stop list --name postgres              # immediate process inventory
+stop inspect 1431                      # identity, arguments, paths and resources
+stop top --sort mem --limit 20          # rank by RSS, without a CPU warm-up
+stop sample --name node --count 5       # five filtered reports as they arrive
+```
 
 ### Inventory and ranking
 
@@ -47,7 +73,7 @@ stop list --name postgres --user nick
 stop list --sort mem --limit 20
 stop list --sort cpu --limit 10        # requests a CPU measurement
 stop list --cpu=500ms --json           # PID order, with measured CPU
-stop top                              # same report as bare stop
+stop top                              # one-shot system summary and ranking
 stop top --sort mem --name node
 ```
 
@@ -205,7 +231,7 @@ Report shapes (metadata omitted here):
 | Command | Payload |
 |---|---|
 | `list` | `total_processes`, `matched`, `returned`, `truncated`, `processes` |
-| `top` / bare `stop` | List payload plus system CPU and memory metrics |
+| `top` | List payload plus system CPU and memory metrics |
 | `inspect <target>` | `target`, `process` (object or `null`) |
 | `tree` | `total_processes`, `roots` (nodes with `process` and `children`) |
 | `inspect --port` | `port`, `visibility`, `inaccessible_processes`, `unattributed_sockets`, `owners` |
@@ -231,9 +257,14 @@ result means **no match observed**, not universal absence.
 | 3 | Ambiguous `inspect`/`tree` target; candidates reported |
 | 130 | Handled interruption |
 
+## Changes to bare stop
+
+Bare `stop` opens the dashboard. Use `stop top`
+for the previous one-shot report, or `stop top --json` for structured output.
+
 ## Upgrading from 0.0.x
 
-0.1.0 changes the CLI and JSON contracts. Update scripts rather than treating
+0.1.0 changed the CLI and JSON contracts. Update scripts rather than treating
 this as a presentation-only upgrade:
 
 - Replace `--watch` with finite `sample --count N --interval 1s`. Use `--jsonl`
@@ -242,8 +273,8 @@ this as a presentation-only upgrade:
 - Replace name, user, and PID `--filter` expressions with explicit selectors
   on `list`, `top`, or `sample`. For numeric predicates, filter JSON with a
   tool such as `jq`. CSV output is no longer supported.
-- Bare `stop` now shows a system summary and the top ten processes by CPU.
-  Use `list` for immediate PID-ordered inventory without a CPU warm-up.
+- Use `top` for a system summary and the top ten processes by CPU, or
+  `list` for PID-ordered inventory without a CPU warm-up.
 - Inspect/tree names resolve exactly; use `list --name` for substring search.
 - Machine reports use the envelopes, nullable facts, native identity, timing,
   and exit codes documented above. `--pretty` selects JSON on its own, and

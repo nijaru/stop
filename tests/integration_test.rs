@@ -64,6 +64,7 @@ fn help_lists_subcommands() {
         let stdout = output.get_output().stdout.clone();
         let text = String::from_utf8(stdout).unwrap();
         if args == ["--help"] {
+            assert!(text.contains("live dashboard"), "{text}");
             for sub in ["list", "inspect", "top", "tree", "sample"] {
                 assert!(text.contains(sub), "help should mention '{sub}'");
             }
@@ -693,8 +694,24 @@ fn inventory_is_pid_ordered_without_cpu_but_can_request_measurement() {
 }
 
 #[test]
-fn bare_stop_is_top_and_pretty_implies_json() {
-    let output = stop().arg("--pretty").output().unwrap();
+fn bare_stop_requires_a_terminal() {
+    stop().assert().code(1).stdout("").stderr(
+        "stop: the dashboard needs an interactive terminal; try stop top for a printed report\n",
+    );
+}
+
+#[test]
+fn bare_report_flags_do_not_launch_the_dashboard() {
+    let output = stop().arg("--json").output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["code"], "usage");
+}
+
+#[test]
+fn top_pretty_implies_json() {
+    let output = stop().args(["top", "--pretty"]).output().unwrap();
     assert!(output.status.success());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(report["memory_total_bytes"].is_number());
