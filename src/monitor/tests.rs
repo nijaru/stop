@@ -174,15 +174,9 @@ fn both_graphs_and_process_rows_fit_on_a_phone_sized_terminal() {
     let screen = draw(&app, 32, 16);
     assert!(screen[1].contains("CPU  80.0%"), "{screen:?}");
     assert!(screen[1].contains("60s"), "{screen:?}");
-    assert!(
-        screen[2].contains('▅') && screen[3].contains('█'),
-        "{screen:?}"
-    );
+    assert!(screen[2].ends_with(braille), "{screen:?}");
     assert!(screen[4].contains("RAM  12.0 / 16.0 GiB"), "{screen:?}");
-    assert!(
-        screen[5].contains('▄') && screen[6].contains('█'),
-        "{screen:?}"
-    );
+    assert!(screen[5].ends_with(braille), "{screen:?}");
     assert!(
         screen[8].contains("RSS") && !screen[8].contains("USER"),
         "{screen:?}"
@@ -212,6 +206,56 @@ fn both_graphs_and_process_rows_fit_on_a_phone_sized_terminal() {
             .iter()
             .any(|line| line.starts_with("›     12"))
     );
+}
+
+fn braille(c: char) -> bool {
+    ('\u{2801}'..='\u{28ff}').contains(&c)
+}
+
+#[test]
+fn desktop_charts_show_the_fixed_scale_without_drawing_across_a_gap() {
+    let mut app = App::default();
+    let start = Instant::now();
+    for (seconds, cpu) in [Some(100.0), None, Some(0.0)].into_iter().enumerate() {
+        app.observe(reading(
+            start + Duration::from_secs(seconds as u64),
+            cpu,
+            vec![],
+        ));
+    }
+    let wide = draw(&app, 110, 30);
+    let cpu: Vec<String> = wide[..12]
+        .iter()
+        .map(|row| row.chars().take(54).collect())
+        .collect();
+    assert!(cpu[1].contains("60s → now"));
+    assert!(
+        cpu[2].starts_with("100% ┤") && cpu[2].contains(braille),
+        "{cpu:?}"
+    );
+    assert!(
+        cpu[7].starts_with(" 50% ┤") && cpu[7].contains('·'),
+        "{cpu:?}"
+    );
+    assert!(
+        cpu[11].starts_with("  0% ┤") && cpu[11].ends_with(braille),
+        "{cpu:?}"
+    );
+    assert!(
+        !cpu[3..11].iter().any(|row| row.contains(braille)),
+        "{cpu:?}"
+    );
+
+    app.observe(reading(start + Duration::from_secs(3), Some(100.0), vec![]));
+    let connected = draw(&app, 110, 30);
+    assert!(connected[7].chars().take(54).any(braille));
+
+    // With only one row a fresh zero is distinct from no reading.
+    let mut minimal = App::default();
+    minimal.observe(reading(start, None, vec![]));
+    assert!(draw(&minimal, 24, 9)[2].trim().is_empty());
+    minimal.observe(reading(start + Duration::from_secs(1), Some(0.0), vec![]));
+    assert!(draw(&minimal, 24, 9)[2].ends_with('·'));
 }
 
 #[test]
