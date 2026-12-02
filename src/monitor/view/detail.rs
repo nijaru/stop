@@ -33,12 +33,12 @@ pub(super) fn render(frame: &mut Frame, area: Rect, detail: Detail<'_>, app: &Ap
     };
     let cpu = cpu_value(record.cpu_percent);
     let cpu = if cpu == "—" { cpu } else { format!("{cpu}%") };
-    let metrics = format!("CPU {cpu} · RSS {}", bytes(record.rss_bytes));
+    let metrics = format!("CPU {cpu} · RAM {}", bytes(record.rss_bytes));
     let metrics = if metrics.width() <= width {
         metrics
     } else {
         let rss = record.rss_bytes.map_or("—".into(), compact_bytes);
-        format!("CPU {cpu} RSS {rss}")
+        format!("CPU {cpu} RAM {rss}")
     };
     frame.render_widget(
         Paragraph::new(vec![
