@@ -6,6 +6,7 @@ use stop::collector::Collection;
 use stop::model::{ProcessIdentity, ProcessInfo, SortKey};
 
 use super::activity::{Activity, Device, DeviceKey, Rates, Resource};
+use super::storage::{Filesystems, Swap};
 
 pub(super) const PERIOD: Duration = Duration::from_secs(1);
 pub(super) const HISTORY_SECS: usize = 60;
@@ -15,13 +16,19 @@ pub(super) struct Reading {
     pub at: Instant,
     pub data: Collection,
     pub activity: Activity,
-    pub command: Option<CommandReading>,
+    pub supplement: Option<Supplement>,
 }
 
 pub(super) struct Inventory {
     pub at: Instant,
     pub data: Collection,
-    command: Option<CommandReading>,
+    pub supplement: Option<Supplement>,
+}
+
+pub(super) enum Supplement {
+    Command(CommandReading),
+    Filesystems(Filesystems),
+    Swap(Option<Swap>),
 }
 
 pub(super) struct CommandReading {
@@ -173,6 +180,10 @@ enum Focus {
     Overview,
     Graphs,
     Activity(ActivityFocus),
+    Filesystems {
+        disk: ActivityFocus,
+        cursor: usize,
+    },
     Process(Target),
 }
 
@@ -226,7 +237,11 @@ impl Default for App {
 impl App {
     pub fn observe(&mut self, reading: Reading) {
         let selection = self.selection();
-        if let Focus::Activity(focus) = &mut self.focus
+        let activity_focus = match &mut self.focus {
+            Focus::Activity(focus) | Focus::Filesystems { disk: focus, .. } => Some(focus),
+            _ => None,
+        };
+        if let Some(focus) = activity_focus
             && let Some((key, _)) = &focus.selected
             && let Some(rank) = reading
                 .activity
@@ -239,10 +254,27 @@ impl App {
             at,
             data,
             activity,
-            command,
+            supplement,
         } = reading;
+        if let Focus::Filesystems { cursor, .. } = &mut self.focus
+            && let Some(Supplement::Filesystems(Filesystems::Ready(next))) = &supplement
+        {
+            let previous = self.reading.as_ref().and_then(|r| r.supplement.as_ref());
+            if let Some(Supplement::Filesystems(Filesystems::Ready(previous))) = previous
+                && !std::sync::Arc::ptr_eq(previous, next)
+                && let Some(selected) = previous.get(*cursor)
+                && let Some(rank) = next.iter().position(|row| row.mount == selected.mount)
+            {
+                *cursor = rank;
+            }
+            *cursor = (*cursor).min(next.len().saturating_sub(1));
+        }
         self.history.push(at, &data, activity);
-        self.reading = Some(Inventory { at, data, command });
+        self.reading = Some(Inventory {
+            at,
+            data,
+            supplement,
+        });
         self.rebuild(selection);
     }
 
@@ -369,6 +401,13 @@ impl App {
         matches!(self.focus, Focus::Graphs)
     }
 
+    pub fn filesystem_cursor(&self) -> Option<usize> {
+        match self.focus {
+            Focus::Filesystems { cursor, .. } => Some(cursor),
+            _ => None,
+        }
+    }
+
     pub fn command_target(&self) -> Option<&Identity> {
         match &self.focus {
             Focus::Process(Target::Live(id)) => Some(id),
@@ -380,10 +419,10 @@ impl App {
         let Some(target) = self.command_target() else {
             return Command::Unavailable;
         };
-        if let Some(command) = self
+        if let Some(Supplement::Command(command)) = self
             .reading
             .as_ref()
-            .and_then(|reading| reading.command.as_ref())
+            .and_then(|reading| reading.supplement.as_ref())
             && command.target == *target
         {
             return command
@@ -403,10 +442,12 @@ impl App {
         }
         let offset = if let Some(offset) = &mut self.help_offset {
             offset
-        } else if matches!(self.focus, Focus::Process(_)) {
-            &mut self.detail_offset
         } else {
-            return false;
+            match &mut self.focus {
+                Focus::Process(_) => &mut self.detail_offset,
+                Focus::Filesystems { cursor, .. } => cursor,
+                _ => return false,
+            }
         };
         let current = (*offset).min(max);
         *offset = match key.code {
@@ -490,6 +531,21 @@ impl App {
             // Help overlays the current focus; collection and selection stay live.
             self.help_offset = Some(0);
             return true;
+        }
+        match (&self.focus, key.code) {
+            (Focus::Filesystems { .. }, KeyCode::Esc | KeyCode::Char('b' | 'd' | 'f')) => {
+                if let Focus::Filesystems { disk, .. } = std::mem::take(&mut self.focus) {
+                    self.focus = Focus::Activity(disk);
+                }
+                return true;
+            }
+            (Focus::Activity(focus), KeyCode::Char('f')) if focus.resource == Resource::Disk => {
+                if let Focus::Activity(disk) = std::mem::take(&mut self.focus) {
+                    self.focus = Focus::Filesystems { disk, cursor: 0 };
+                }
+                return true;
+            }
+            _ => {}
         }
         if let KeyCode::Char(key @ ('d' | 'n')) = key.code {
             self.open_resource(if key == 'd' {

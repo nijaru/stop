@@ -2,6 +2,7 @@
 
 mod activity;
 mod state;
+mod storage;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -21,7 +22,19 @@ use stop::collector::{Request, Sampler};
 use stop::error::StopError;
 use stop::runtime::Cancellation;
 
-use state::{App, CommandReading, Identity, PERIOD, Reading};
+use state::{App, CommandReading, Identity, PERIOD, Reading, Supplement};
+use storage::Filesystems;
+
+const CAPACITY_PERIOD: Duration = Duration::from_secs(5);
+
+#[derive(Clone, Default)]
+enum ViewRequest {
+    #[default]
+    None,
+    Command(Identity),
+    Filesystems,
+    Swap,
+}
 
 pub fn run(cancel: &Cancellation) -> Result<(), StopError> {
     if !io::stdin().is_terminal()
@@ -34,21 +47,17 @@ pub fn run(cancel: &Cancellation) -> Result<(), StopError> {
     }
 
     let latest = Mutex::new(None);
-    let command_target = Mutex::new(None);
+    let request = Mutex::new(ViewRequest::default());
     thread::scope(|scope| {
         let mut screen = Screen::open()?;
         let (stop, stopping) = mpsc::channel();
         let worker = thread::Builder::new()
             .name("stop-collector".into())
-            .spawn_scoped(scope, || collect(&latest, &command_target, stopping))?;
+            .spawn_scoped(scope, || collect(&latest, &request, stopping))?;
 
-        let ui = interact(
-            &mut screen.terminal,
-            &latest,
-            &command_target,
-            cancel,
-            || worker.is_finished(),
-        );
+        let ui = interact(&mut screen.terminal, &latest, &request, cancel, || {
+            worker.is_finished()
+        });
         drop(stop);
         // Return the terminal before waiting for any collection already under way.
         let restore = screen.restore();
@@ -62,7 +71,7 @@ pub fn run(cancel: &Cancellation) -> Result<(), StopError> {
 
 fn collect(
     latest: &Mutex<Option<Reading>>,
-    command_target: &Mutex<Option<Identity>>,
+    request: &Mutex<ViewRequest>,
     stopping: mpsc::Receiver<()>,
 ) -> Result<(), StopError> {
     let mut sampler = Sampler::new(Request {
@@ -70,27 +79,48 @@ fn collect(
         ..Request::default()
     });
     let mut traffic = activity::Sampler::default();
+    let mut capacity: Option<(Instant, Filesystems)> = None;
     let mut next = Instant::now();
     loop {
         let at = Instant::now();
         let data = sampler.sample()?;
         let activity = traffic.sample();
         // Snapshot the request without holding the lock over native reads.
-        let target = command_target
+        let view = request
             .lock()
-            .map_err(|_| io::Error::other("dashboard command lock poisoned"))?
+            .map_err(|_| io::Error::other("dashboard request lock poisoned"))?
             .clone();
-        let command = target.map(|target| CommandReading {
-            args: stop::collector::command_line(&target.scope, &target.process),
-            target,
-        });
+        let supplement = match view {
+            ViewRequest::None => None,
+            ViewRequest::Command(target) => Some(Supplement::Command(CommandReading {
+                args: stop::collector::command_line(&target.scope, &target.process),
+                target,
+            })),
+            ViewRequest::Filesystems => {
+                if capacity
+                    .as_ref()
+                    .is_some_and(|(at, _)| at.elapsed() >= CAPACITY_PERIOD)
+                {
+                    capacity = None;
+                }
+                let (_, reading) = capacity.get_or_insert_with(|| {
+                    let reading = Filesystems::sample();
+                    (Instant::now(), reading)
+                });
+                Some(Supplement::Filesystems(reading.clone()))
+            }
+            ViewRequest::Swap => Some(Supplement::Swap(storage::swap())),
+        };
+        if !matches!(supplement, Some(Supplement::Filesystems(_))) {
+            capacity = None;
+        }
         *latest
             .lock()
             .map_err(|_| io::Error::other("dashboard reading lock poisoned"))? = Some(Reading {
             at,
             data,
             activity,
-            command,
+            supplement,
         });
         next += PERIOD;
         let now = Instant::now();
@@ -116,7 +146,7 @@ type Dashboard = Terminal<CrosstermBackend<Stdout>>;
 fn interact(
     terminal: &mut Dashboard,
     latest: &Mutex<Option<Reading>>,
-    command_target: &Mutex<Option<Identity>>,
+    request: &Mutex<ViewRequest>,
     cancel: &Cancellation,
     worker_finished: impl Fn() -> bool,
 ) -> Result<(), StopError> {
@@ -164,11 +194,22 @@ fn interact(
                     }
                     changed = app.scroll(key, scroll_end) || app.key(key);
                     if changed {
-                        let mut target = command_target
+                        let mut view = request
                             .lock()
-                            .map_err(|_| io::Error::other("dashboard command lock poisoned"))?;
-                        if target.as_ref() != app.command_target() {
-                            *target = app.command_target().cloned();
+                            .map_err(|_| io::Error::other("dashboard request lock poisoned"))?;
+                        if let Some(target) = app.command_target() {
+                            if !matches!(&*view, ViewRequest::Command(current) if current == target)
+                            {
+                                *view = ViewRequest::Command(target.clone());
+                            }
+                        } else {
+                            *view = if app.filesystem_cursor().is_some() {
+                                ViewRequest::Filesystems
+                            } else if app.graphs() {
+                                ViewRequest::Swap
+                            } else {
+                                ViewRequest::None
+                            };
                         }
                     }
                 }
