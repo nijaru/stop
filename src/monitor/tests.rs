@@ -39,6 +39,7 @@ fn reading(at: Instant, cpu: Option<f32>, processes: Vec<ProcessInfo>) -> Readin
     Reading {
         at,
         activity: Default::default(),
+        host: Default::default(),
         supplement: None,
         data: Collection {
             target: TargetObservation::NotObserved,
@@ -69,7 +70,85 @@ fn key(app: &mut App, code: KeyCode) {
 }
 
 fn focused_pid(app: &App) -> u32 {
-    app.reading.as_ref().unwrap().data.processes[app.visible[app.cursor()]].pid
+    app.reading.as_ref().unwrap().data.processes[app.visible[app.cursor()].index].pid
+}
+
+#[test]
+fn tree_filter_finds_a_folded_child_and_folds_do_not_survive_pid_reuse() {
+    use super::tree::Branch;
+
+    let now = Instant::now();
+    let processes = || {
+        let root = process(1, "service-root", 0.0);
+        let worker = process(2, "job-worker", 30.0);
+        let mut helper = process(3, "helper", 20.0);
+        helper.ppid = Some(2);
+        vec![root, worker, helper, process(4, "other", 10.0)]
+    };
+    let mut app = App::default();
+    app.observe(reading(now, None, processes()));
+    assert_eq!(focused_pid(&app), 2);
+    key(&mut app, KeyCode::Char('t'));
+    assert_eq!(focused_pid(&app), 2);
+    let screen = draw(&app, 32, 16).join("\n");
+    assert!(screen.contains("Tree 4/4") && screen.contains("job-worker"));
+    key(&mut app, KeyCode::Left);
+    assert_eq!(app.visible.len(), 3);
+    assert!(app.visible[app.cursor()].branch == Branch::Closed);
+    key(&mut app, KeyCode::Char('/'));
+    for c in "helper".chars() {
+        key(&mut app, KeyCode::Char(c));
+    }
+    assert_eq!(focused_pid(&app), 3);
+    let pids = |app: &App| {
+        let data = &app.reading.as_ref().unwrap().data;
+        app.visible
+            .iter()
+            .map(|row| data.processes[row.index].pid)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(pids(&app), [1, 2, 3]);
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(focused_pid(&app), 2);
+    assert_eq!(pids(&app), [1, 2, 4]);
+
+    let mut replacement = processes();
+    replacement[1].birth_id = Some("new generation".into());
+    app.observe(reading(now + Duration::from_secs(1), None, replacement));
+    assert_eq!(pids(&app), [1, 2, 3, 4]);
+    key(&mut app, KeyCode::Right);
+    assert_eq!(focused_pid(&app), 3);
+    key(&mut app, KeyCode::Enter);
+    assert!(
+        app.command_target()
+            .is_some_and(|target| target.process.pid == 3)
+    );
+    key(&mut app, KeyCode::Esc);
+    key(&mut app, KeyCode::Char('t'));
+    assert_eq!(focused_pid(&app), 3);
+}
+
+#[test]
+fn tree_rejects_newer_parents_and_breaks_cycles_without_dropping_rows() {
+    let (mut a, b, mut c) = (
+        process(1, "a", 0.0),
+        process(2, "b", 0.0),
+        process(3, "c", 0.0),
+    );
+    a.ppid = Some(2);
+    c.ppid = Some(1);
+    a.start_time = Some(20);
+    c.start_time = Some(10);
+    let mut app = App::default();
+    app.observe(reading(Instant::now(), None, vec![a, b, c]));
+    key(&mut app, KeyCode::Char('t'));
+    let data = &app.reading.as_ref().unwrap().data;
+    let rows: Vec<_> = app
+        .visible
+        .iter()
+        .map(|row| (data.processes[row.index].pid, row.depth))
+        .collect();
+    assert_eq!(rows, [(3, 0), (1, 0), (2, 1)]);
 }
 
 #[test]
@@ -392,6 +471,64 @@ fn braille(c: char) -> bool {
 }
 
 #[test]
+fn host_summary_and_cpu_page_work_without_changing_the_phone_overview() {
+    let now = Instant::now();
+    let sample = |seconds, supplement| {
+        let mut reading = reading(now + Duration::from_secs(seconds), Some(25.0), vec![]);
+        reading.host = super::host::Host {
+            name: Some("build-host".into()),
+            uptime: Some(Duration::from_secs(25 * 3600)),
+            load: Some([0.4, 1.2, 3.0]),
+        };
+        reading.supplement = supplement;
+        reading
+    };
+    let mut app = App::default();
+    app.observe(sample(0, None));
+    let wide = draw(&app, 110, 30);
+    assert!(wide[0].contains("build-host") && wide[0].contains("Up 1d 01h"));
+    assert!(wide[0].contains("Load 0.40 1.20 3.00"));
+    assert!(!draw(&app, 24, 9)[0].contains("build-host"));
+
+    key(&mut app, KeyCode::Char('g'));
+    let narrow = draw(&app, 24, 9);
+    assert!(narrow[0].contains("build-host"));
+    assert!(
+        narrow
+            .iter()
+            .any(|line| line.contains("Load 0.40 1.20 3.00"))
+    );
+    assert!(narrow.iter().any(|line| line.starts_with("CPU")));
+    assert!(narrow.iter().any(|line| line.starts_with("RAM")));
+
+    key(&mut app, KeyCode::Char('c'));
+    app.observe(sample(
+        1,
+        Some(Supplement::Cpus(
+            (0..16)
+                .map(|n| (format!("cpu{n}"), Some(if n == 15 { 100.0 } else { 12.5 })))
+                .collect(),
+        )),
+    ));
+    let (narrow, end) = draw_with_scroll(&app, 24, 9);
+    assert!(narrow[1].contains("Logical CPUs"));
+    assert!(
+        narrow
+            .iter()
+            .any(|row| row.starts_with("cpu0") && row.contains("12.5%"))
+    );
+    assert!(app.scroll(KeyEvent::new(KeyCode::End, KeyModifiers::NONE), end));
+    assert!(
+        draw(&app, 24, 9)
+            .iter()
+            .any(|row| row.starts_with("cpu15") && row.contains("100.0%"))
+    );
+    assert_eq!(draw_with_scroll(&app, 110, 30).1, 0);
+    key(&mut app, KeyCode::Esc);
+    assert!(app.graphs());
+}
+
+#[test]
 fn expanded_charts_fill_from_baseline_and_show_current_and_peak_readings() {
     let mut app = App::default();
     let start = Instant::now();
@@ -417,15 +554,17 @@ fn expanded_charts_fill_from_baseline_and_show_current_and_peak_readings() {
         wide[2].starts_with("100% ┤") && columns(2) == "⢸ ",
         "{wide:?}"
     );
-    assert!(
-        wide[15].starts_with(" 50% ┤") && columns(15) == "⢸ ",
-        "{wide:?}"
-    );
-    assert!(wide[15].contains("· · ·"));
-    assert!(
-        wide[27].starts_with("  0% ┤") && columns(27) == "⢸⢀",
-        "{wide:?}"
-    );
+    let middle = wide
+        .iter()
+        .position(|row| row.starts_with(" 50% ┤"))
+        .unwrap();
+    assert_eq!(columns(middle), "⢸ ", "{wide:?}");
+    assert!(wide[middle].contains("· · ·"));
+    let bottom = wide
+        .iter()
+        .position(|row| row.starts_with("  0% ┤"))
+        .unwrap();
+    assert_eq!(columns(bottom), "⢸⢀", "{wide:?}");
 }
 
 #[test]

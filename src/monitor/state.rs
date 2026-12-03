@@ -6,7 +6,9 @@ use stop::collector::Collection;
 use stop::model::{ProcessIdentity, ProcessInfo, SortKey};
 
 use super::activity::{Activity, Device, DeviceKey, Rates, Resource};
+use super::host::Host;
 use super::storage::{Filesystems, Swap};
+use super::tree::{Branch, Row, Tree};
 
 pub(super) const PERIOD: Duration = Duration::from_secs(1);
 pub(super) const HISTORY_SECS: usize = 60;
@@ -16,12 +18,14 @@ pub(super) struct Reading {
     pub at: Instant,
     pub data: Collection,
     pub activity: Activity,
+    pub host: Host,
     pub supplement: Option<Supplement>,
 }
 
 pub(super) struct Inventory {
     pub at: Instant,
     pub data: Collection,
+    pub host: Host,
     pub supplement: Option<Supplement>,
 }
 
@@ -29,6 +33,7 @@ pub(super) enum Supplement {
     Command(CommandReading),
     Filesystems(Filesystems),
     Swap(Option<Swap>),
+    Cpus(Vec<(String, Option<f32>)>),
 }
 
 pub(super) struct CommandReading {
@@ -154,7 +159,7 @@ impl Identity {
         })
     }
 
-    fn matches(&self, data: &Collection, process: &ProcessInfo) -> bool {
+    pub(super) fn matches(&self, data: &Collection, process: &ProcessInfo) -> bool {
         data.metadata.scope_id.as_deref() == Some(self.scope.as_str())
             && process.pid == self.process.pid
             && process.birth_id.as_deref() == Some(self.process.birth_id.as_str())
@@ -179,6 +184,7 @@ enum Focus {
     #[default]
     Overview,
     Graphs,
+    Cpus(usize),
     Activity(ActivityFocus),
     Filesystems {
         disk: ActivityFocus,
@@ -203,7 +209,8 @@ struct Search {
 
 pub(super) struct App {
     pub reading: Option<Inventory>,
-    pub visible: Vec<usize>,
+    pub visible: Vec<Row>,
+    pub tree: Tree,
     pub sort: SortKey,
     pub filter: String,
     pub stale: bool,
@@ -221,6 +228,7 @@ impl Default for App {
         Self {
             reading: None,
             visible: Vec::new(),
+            tree: Tree::default(),
             sort: SortKey::Cpu,
             filter: String::new(),
             stale: false,
@@ -254,6 +262,7 @@ impl App {
             at,
             data,
             activity,
+            host,
             supplement,
         } = reading;
         if let Focus::Filesystems { cursor, .. } = &mut self.focus
@@ -273,6 +282,7 @@ impl App {
         self.reading = Some(Inventory {
             at,
             data,
+            host,
             supplement,
         });
         self.rebuild(selection);
@@ -352,8 +362,8 @@ impl App {
 
     fn selection(&self) -> Option<Identity> {
         let data = &self.reading.as_ref()?.data;
-        let index = self.visible.get(self.cursor?)?;
-        Identity::new(data, &data.processes[*index])
+        let row = self.visible.get(self.cursor?)?;
+        Identity::new(data, &data.processes[row.index])
     }
 
     fn rebuild(&mut self, selection: Option<Identity>) {
@@ -364,19 +374,31 @@ impl App {
         self.sort.sort_processes(&mut data.processes);
         let filter = self.filter.to_lowercase();
         self.visible.clear();
-        self.visible.extend(
-            data.processes
-                .iter()
-                .enumerate()
-                .filter(|(_, p)| filter.is_empty() || p.name.to_lowercase().contains(&filter))
-                .map(|(i, _)| i),
-        );
-        if self.cursor.is_some() {
+        if self.tree.enabled {
+            self.tree.project(data, &filter, &mut self.visible);
+        } else {
+            self.visible.extend(
+                data.processes
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| filter.is_empty() || p.name.to_lowercase().contains(&filter))
+                    .map(|(index, _)| Row::flat(index)),
+            );
+        }
+        if self.cursor.is_none() && self.tree.enabled && !filter.is_empty() {
+            // Start on the match, not the ancestor shown for context.
+            self.cursor = self.visible.iter().position(|row| {
+                data.processes[row.index]
+                    .name
+                    .to_lowercase()
+                    .contains(&filter)
+            });
+        } else if self.cursor.is_some() {
             self.cursor = selection
                 .and_then(|id| {
                     self.visible
                         .iter()
-                        .position(|&i| id.matches(data, &data.processes[i]))
+                        .position(|row| id.matches(data, &data.processes[row.index]))
                 })
                 .or_else(|| {
                     // This is a screen position, not continuity of an unverified process.
@@ -399,6 +421,13 @@ impl App {
 
     pub fn graphs(&self) -> bool {
         matches!(self.focus, Focus::Graphs)
+    }
+
+    pub fn cpu_offset(&self) -> Option<usize> {
+        match self.focus {
+            Focus::Cpus(offset) => Some(offset),
+            _ => None,
+        }
     }
 
     pub fn filesystem_cursor(&self) -> Option<usize> {
@@ -446,6 +475,7 @@ impl App {
             match &mut self.focus {
                 Focus::Process(_) => &mut self.detail_offset,
                 Focus::Filesystems { cursor, .. } => cursor,
+                Focus::Cpus(offset) => offset,
                 _ => return false,
             }
         };
@@ -487,6 +517,43 @@ impl App {
     fn filter_changed(&mut self) {
         self.cursor = None;
         self.rebuild(None);
+    }
+
+    fn tree_key(&mut self, key: KeyCode) -> bool {
+        let Some(data) = self.reading.as_ref().map(|r| &r.data) else {
+            return false;
+        };
+        let Some(row) = self.visible.get(self.cursor()).copied() else {
+            return false;
+        };
+        let process = &data.processes[row.index];
+        if key == KeyCode::Left
+            && row.branch == Branch::Open
+            && self.filter.is_empty()
+            && let Some(id) = Identity::new(data, process)
+        {
+            self.tree.close(id.clone());
+            self.move_to(self.cursor());
+            self.rebuild(Some(id));
+            return true;
+        }
+        match (key, row.branch) {
+            (KeyCode::Right, Branch::Open) => self.move_to(self.cursor() + 1),
+            (KeyCode::Right, Branch::Closed) => {
+                let selection = Identity::new(data, process);
+                self.tree.open(process.pid);
+                self.move_to(self.cursor());
+                self.rebuild(selection);
+            }
+            (KeyCode::Left, _) => {
+                let Some(parent) = row.parent else {
+                    return false;
+                };
+                self.move_to(parent);
+            }
+            _ => return false,
+        }
+        true
     }
 
     pub fn key(&mut self, key: KeyEvent) -> bool {
@@ -533,6 +600,14 @@ impl App {
             return true;
         }
         match (&self.focus, key.code) {
+            (Focus::Graphs, KeyCode::Char('c')) => {
+                self.focus = Focus::Cpus(0);
+                return true;
+            }
+            (Focus::Cpus(_), KeyCode::Esc | KeyCode::Char('b' | 'c' | 'g')) => {
+                self.focus = Focus::Graphs;
+                return true;
+            }
             (Focus::Filesystems { .. }, KeyCode::Esc | KeyCode::Char('b' | 'd' | 'f')) => {
                 if let Focus::Filesystems { disk, .. } = std::mem::take(&mut self.focus) {
                     self.focus = Focus::Activity(disk);
@@ -578,6 +653,15 @@ impl App {
                 self.filter_changed();
             }
             KeyCode::Char('g') => self.focus = Focus::Graphs,
+            KeyCode::Char('t') => {
+                self.move_to(self.cursor());
+                let selected = self.selection();
+                self.tree.toggle();
+                self.rebuild(selected);
+            }
+            KeyCode::Left | KeyCode::Right if self.tree.enabled => {
+                return self.tree_key(key.code);
+            }
             KeyCode::Char('s') => {
                 let selection = self.selection();
                 self.sort = match self.sort {
@@ -595,10 +679,10 @@ impl App {
                 let Some(data) = self.reading.as_ref().map(|r| &r.data) else {
                     return false;
                 };
-                let Some(&index) = self.visible.get(self.cursor()) else {
+                let Some(row) = self.visible.get(self.cursor()) else {
                     return false;
                 };
-                let process = &data.processes[index];
+                let process = &data.processes[row.index];
                 let target = match Identity::new(data, process) {
                     Some(id) => Target::Live(id),
                     None => Target::Frozen(Box::new(process.clone())),

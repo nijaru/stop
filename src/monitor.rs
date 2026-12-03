@@ -1,10 +1,12 @@
 //! The live dashboard owns terminal state; a single worker owns CPU baselines.
 
 mod activity;
+mod host;
 mod state;
 mod storage;
 #[cfg(test)]
 mod tests;
+mod tree;
 mod view;
 
 use std::io::{self, IsTerminal, Stdout};
@@ -34,6 +36,7 @@ enum ViewRequest {
     Command(Identity),
     Filesystems,
     Swap,
+    Cpus,
 }
 
 pub fn run(cancel: &Cancellation) -> Result<(), StopError> {
@@ -80,6 +83,7 @@ fn collect(
     });
     let mut traffic = activity::Sampler::default();
     let mut capacity: Option<(Instant, Filesystems)> = None;
+    let hostname = sysinfo::System::host_name().filter(|name| !name.is_empty());
     let mut next = Instant::now();
     loop {
         let at = Instant::now();
@@ -110,6 +114,21 @@ fn collect(
                 Some(Supplement::Filesystems(reading.clone()))
             }
             ViewRequest::Swap => Some(Supplement::Swap(storage::swap())),
+            ViewRequest::Cpus => Some(Supplement::Cpus(
+                sampler
+                    .cpus()
+                    .iter()
+                    .map(|cpu| {
+                        (
+                            cpu.name().to_owned(),
+                            data.system.cpu_percent.and_then(|_| {
+                                let value = cpu.cpu_usage();
+                                ((0.0..=100.0).contains(&value)).then_some(value)
+                            }),
+                        )
+                    })
+                    .collect(),
+            )),
         };
         if !matches!(supplement, Some(Supplement::Filesystems(_))) {
             capacity = None;
@@ -120,6 +139,7 @@ fn collect(
             at,
             data,
             activity,
+            host: host::Host::sample(hostname.clone()),
             supplement,
         });
         next += PERIOD;
@@ -205,6 +225,8 @@ fn interact(
                         } else {
                             *view = if app.filesystem_cursor().is_some() {
                                 ViewRequest::Filesystems
+                            } else if app.cpu_offset().is_some() {
+                                ViewRequest::Cpus
                             } else if app.graphs() {
                                 ViewRequest::Swap
                             } else {

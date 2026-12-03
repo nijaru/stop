@@ -104,6 +104,11 @@ impl Sampler {
             .map(|at| at + sysinfo::MINIMUM_CPU_UPDATE_INTERVAL)
     }
 
+    /// Logical CPU records from the same sysinfo refresh as the system total.
+    pub fn cpus(&self) -> &[sysinfo::Cpu] {
+        self.sys.cpus()
+    }
+
     pub fn sample(&mut self) -> Result<Collection, StopError> {
         let start = Instant::now();
         let collection_started_at = Utc::now().to_rfc3339();
