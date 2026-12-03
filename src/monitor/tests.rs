@@ -40,6 +40,7 @@ fn reading(at: Instant, cpu: Option<f32>, processes: Vec<ProcessInfo>) -> Readin
         at,
         activity: Default::default(),
         host: Default::default(),
+        graphics: super::gpu::Reading::Unavailable,
         supplement: None,
         data: Collection {
             target: TargetObservation::NotObserved,
@@ -526,6 +527,102 @@ fn host_summary_and_cpu_page_work_without_changing_the_phone_overview() {
     assert_eq!(draw_with_scroll(&app, 110, 30).1, 0);
     key(&mut app, KeyCode::Esc);
     assert!(app.graphs());
+}
+
+#[test]
+fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
+    use super::gpu::{Gpu, Memory, Reading as GpuReading};
+
+    let mut app = App::default();
+    let now = Instant::now();
+    let procs = || (1..=20).map(|pid| process(pid, "worker", 20.0)).collect();
+    let mut sample = reading(now, Some(25.0), procs());
+    sample.host.name = Some("gpu-host".into());
+    sample.graphics = GpuReading::Devices(vec![
+        Gpu {
+            name: "NVIDIA GeForce RTX 4090".into(),
+            busy: Some(0),
+            memory: Memory::Dedicated {
+                used: 22 << 30,
+                total: 24 << 30,
+            },
+        },
+        Gpu {
+            name: "Apple M3 Max".into(),
+            busy: None,
+            memory: Memory::Shared,
+        },
+    ]);
+    app.observe(sample);
+    let narrow_overview = draw(&app, 24, 9);
+    assert!(
+        narrow_overview
+            .iter()
+            .any(|line| line.starts_with("GPU 1 0%")
+                && line.contains("VRAM 91%")
+                && line.contains("[v]"))
+    );
+    assert_eq!(
+        narrow_overview
+            .iter()
+            .filter(|row| row.contains("worker"))
+            .count(),
+        2
+    );
+    let regular_overview = draw(&app, 32, 16).join("\n");
+    for label in ["GPU 1 0%", "VRAM", "Disk", "Net", "worker"] {
+        assert!(regular_overview.contains(label), "{regular_overview}");
+    }
+    let portrait = draw(&app, 45, 37);
+    assert!(portrait[0].contains("gpu-host"));
+    assert_eq!(
+        portrait
+            .iter()
+            .filter(|row| row.starts_with("100% ┤"))
+            .count(),
+        2
+    );
+    for prefix in ["GPU 1 0%", "Disk", "Net"] {
+        assert!(
+            portrait.iter().any(|row| row.starts_with(prefix)),
+            "{portrait:?}"
+        );
+    }
+    assert_eq!(
+        portrait.iter().filter(|row| row.contains("worker")).count(),
+        18
+    );
+    let wide = draw(&app, 110, 30);
+    assert_eq!(wide.iter().filter(|row| row.contains("worker")).count(), 19);
+    assert!(
+        wide.iter()
+            .any(|row| row.starts_with("GPU 1 0%") && row.contains("[v]"))
+    );
+    key(&mut app, KeyCode::Char('g'));
+    key(&mut app, KeyCode::Char('v'));
+    let narrow = draw(&app, 24, 9).join("\n");
+    assert!(narrow.contains("RTX 4090") && narrow.contains("GPU usage 0%"));
+    assert!(narrow.contains("VRAM 22.0 / 24.0 GiB"), "{narrow}");
+    assert!(narrow.contains("GPU usage —") && narrow.contains("Shared system memory"));
+    let (_, end) = draw_with_scroll(&app, 24, 4);
+    assert!(end > 0);
+    assert!(app.scroll(KeyEvent::new(KeyCode::End, KeyModifiers::NONE), end));
+    assert!(
+        draw(&app, 24, 4)
+            .iter()
+            .any(|row| row.contains("Shared system memory"))
+    );
+    key(&mut app, KeyCode::Esc);
+    assert!(app.graphs());
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(focused_pid(&app), 1);
+    app.observe(reading(now + Duration::from_secs(1), Some(25.0), procs()));
+    let without = draw(&app, 24, 9);
+    assert_eq!(
+        without.iter().filter(|row| row.contains("worker")).count(),
+        3
+    );
+    assert!(!without.iter().any(|row| row.starts_with("GPU")));
 }
 
 #[test]

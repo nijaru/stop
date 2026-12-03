@@ -1,7 +1,10 @@
 //! The live dashboard owns terminal state; a single worker owns CPU baselines.
 
 mod activity;
+mod gpu;
 mod host;
+#[cfg(target_os = "macos")]
+mod io_kit;
 mod state;
 mod storage;
 #[cfg(test)]
@@ -83,6 +86,7 @@ fn collect(
     });
     let mut traffic = activity::Sampler::default();
     let mut capacity: Option<(Instant, Filesystems)> = None;
+    let mut gpu = gpu::Sampler::default();
     let hostname = sysinfo::System::host_name().filter(|name| !name.is_empty());
     let mut next = Instant::now();
     loop {
@@ -133,13 +137,16 @@ fn collect(
         if !matches!(supplement, Some(Supplement::Filesystems(_))) {
             capacity = None;
         }
+        let graphics = gpu.sample();
+        let host = host::Host::sample(hostname.clone());
         *latest
             .lock()
             .map_err(|_| io::Error::other("dashboard reading lock poisoned"))? = Some(Reading {
             at,
             data,
             activity,
-            host: host::Host::sample(hostname.clone()),
+            host,
+            graphics,
             supplement,
         });
         next += PERIOD;
