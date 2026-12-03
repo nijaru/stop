@@ -21,7 +21,8 @@ pub(super) enum SystemChart {
 
 pub(super) fn expanded(frame: &mut Frame, area: Rect, app: &App, color: bool) {
     let (charts_area, readout) = top(area, area.height - 1);
-    charts(frame, charts_area, app, color);
+    let plots = super::host::split(frame, charts_area, app.reading.as_ref().map(|r| &r.host));
+    charts(frame, plots, app, color);
     let label = match app.reading.as_ref().and_then(|r| r.supplement.as_ref()) {
         Some(Supplement::Swap(Some(swap))) if swap.total == 0 => "Swap: none allocated".into(),
         Some(Supplement::Swap(Some(swap))) => {

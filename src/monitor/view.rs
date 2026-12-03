@@ -12,9 +12,12 @@ use super::activity::Resource;
 use super::state::{ActivitySeries, App, Detail};
 
 mod activity;
+mod cpus;
 mod detail;
 mod filesystems;
 mod graph;
+mod host;
+use super::tree::{Branch, Row};
 use graph::{SystemChart, charts, system};
 
 const MIN_WIDTH: u16 = 24;
@@ -35,6 +38,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
     let detail = app.detail();
     let series = app.activity_series();
     let filesystem_cursor = app.filesystem_cursor();
+    let cpu_offset = app.cpu_offset();
     let short_view = area.height >= 4 && !app.graphs() && series.is_none();
     if area.width < MIN_WIDTH || (area.height < MIN_HEIGHT && !short_view) {
         let searching = app.searching() && area.width >= MIN_WIDTH && area.height > 0;
@@ -55,6 +59,8 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
         let (rows, footer) = top(area, area.height - 1);
         let end = if let Some(cursor) = filesystem_cursor {
             filesystems::render(frame, rows, app, cursor)
+        } else if let Some(offset) = cpu_offset {
+            cpus::render(frame, rows, app, offset, color)
         } else if let Some(detail) = detail {
             detail::render(frame, rows, detail, app)
         } else {
@@ -67,7 +73,9 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
     let (header, body) = top(area, 1);
     let (body, footer) = top(body, body.height - 1);
     let wide = body.width >= 96 && body.height >= 19;
-    let mode = if filesystem_cursor.is_some() {
+    let mode = if cpu_offset.is_some() {
+        "CPU"
+    } else if filesystem_cursor.is_some() {
         "Filesystems"
     } else if let Some(series) = series {
         series.resource().name()
@@ -85,7 +93,20 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
     } else {
         "live · 1s"
     };
-    let caption = if let Some(name) = app.activity_name() {
+    let host = app.reading.as_ref().map(|reading| &reading.host);
+    let caption = if (mode == "overview" && wide || app.graphs())
+        && let Some(host) = host
+    {
+        let width = usize::from(header.width).saturating_sub(status.width() + 1);
+        if app.graphs() {
+            host.name.as_deref().map_or_else(
+                || "stop / graphs".into(),
+                |name| fit(&safe(name), width).trim_end().into(),
+            )
+        } else {
+            host::overview(host, width)
+        }
+    } else if let Some(name) = app.activity_name() {
         let name = safe(name);
         let heading = format!("{mode} / {name}");
         let width = usize::from(area.width);
@@ -105,6 +126,8 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
 
     let end = if let Some(cursor) = filesystem_cursor {
         filesystems::render(frame, body, app, cursor)
+    } else if let Some(offset) = cpu_offset {
+        cpus::render(frame, body, app, offset, color)
     } else if let Some(series) = series {
         activity::focused(frame, body, app, series, color);
         0
@@ -240,16 +263,18 @@ fn processes(frame: &mut Frame, area: Rect, app: &App) {
     let (heading, rows) = top(area, 1);
     let data = app.reading.as_ref().map(|r| &r.data);
     let count = app.visible.len();
-    let displayed = if app.filter.is_empty() {
+    let label = if app.tree.enabled {
+        "Tree"
+    } else {
+        "Processes"
+    };
+    let displayed = if app.filter.is_empty() && !app.tree.enabled {
         data.map_or_else(
-            || "Processes".into(),
-            |d| format!("Processes {}", d.total_processes),
+            || label.into(),
+            |d| format!("{label} {}", d.total_processes),
         )
     } else {
-        format!(
-            "Processes {count}/{}",
-            data.map_or(0, |d| d.total_processes)
-        )
+        format!("{label} {count}/{}", data.map_or(0, |d| d.total_processes))
     };
     let sort = match app.sort {
         SortKey::Cpu => "CPU ↓",
@@ -279,7 +304,7 @@ fn processes(frame: &mut Frame, area: Rect, app: &App) {
         .enumerate()
         .skip(offset)
         .take(height)
-        .map(|(rank, &index)| cols.row(Some(&data.processes[index]), rank == selected))
+        .map(|(rank, row)| cols.row(Some((&data.processes[row.index], *row)), rank == selected))
         .collect();
     frame.render_widget(Paragraph::new(lines), rows);
 }
@@ -322,8 +347,26 @@ impl Columns {
         }
     }
 
-    fn row(&self, process: Option<&ProcessInfo>, selected: bool) -> Line<'static> {
-        let name = process.map_or("NAME".into(), |p| safe(&p.name));
+    fn row(&self, record: Option<(&ProcessInfo, Row)>, selected: bool) -> Line<'static> {
+        let process = record.map(|(process, _)| process);
+        let name = record.map_or("NAME".into(), |(p, row)| {
+            if row.depth == 0 && row.branch == Branch::Leaf {
+                return safe(&p.name);
+            }
+            let depth = row.depth * 2;
+            let indent = depth.min(self.name.saturating_sub(10).max(1));
+            let branch = match row.branch {
+                Branch::Leaf => '·',
+                Branch::Open => '▾',
+                Branch::Closed => '▸',
+            };
+            let guide = if depth > indent {
+                format!("…{}", " ".repeat(indent - 1))
+            } else {
+                " ".repeat(indent)
+            };
+            format!("{guide}{branch} {}", safe(&p.name))
+        });
         let cpu = process.map_or("CPU%".into(), |p| cpu_value(p.cpu_percent));
         let rss = process.map_or("RAM".into(), |p| {
             p.rss_bytes.map_or("—".into(), compact_bytes)
@@ -410,6 +453,8 @@ fn key_guide(frame: &mut Frame, area: Rect, offset: usize) -> usize {
         ("Home/End", "First/last row"),
         ("Enter", "Inspect process"),
         ("s", "CPU / RAM / PID"),
+        ("t", "Toggle tree"),
+        ("←/→", "Fold/open"),
         ("/", "Filter by name"),
         ("Esc", "Clear filter"),
         ("", "While typing a filter"),
@@ -418,6 +463,7 @@ fn key_guide(frame: &mut Frame, area: Rect, offset: usize) -> usize {
         ("Esc", "Cancel edit"),
         ("", "Focused views"),
         ("g", "CPU/RAM + swap"),
+        ("c", "Graphs: CPUs"),
         ("d / n", "Disk / network"),
         ("f", "Disk: capacity"),
         ("↑↓ / jk", "Select device"),
@@ -511,8 +557,10 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool) {
         )]
     } else if detail {
         vec![Line::styled("↑↓ scroll  b back  ? q", MUTED)]
+    } else if app.cpu_offset().is_some() {
+        vec![Line::styled("↑↓ scroll  b graphs ? q", MUTED)]
     } else if app.graphs() {
-        vec![Line::styled("Esc/b back  ? help  q", MUTED)]
+        vec![Line::styled("c CPUs  b back  ? q", MUTED)]
     } else if !app.filter.is_empty() {
         let hint = if width < 32 {
             "Esc clear  ?"
@@ -522,13 +570,18 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool) {
         let label = fit(&format!("/{}", safe(&app.filter)), width - hint.width() - 1);
         title(frame, area, &label, hint, BOLD);
         return;
-    } else if width < 32 {
-        vec![Line::styled("↑↓ / ↵ d/n g s ? help q", MUTED)]
-    } else if width < 64 {
-        vec![Line::styled("↑↓ /find ↵info d/n g s ? help q", MUTED)]
+    } else if app.tree.enabled {
+        vec![Line::styled("←→ fold  t list / s ? q", MUTED)]
+    } else if width < 38 {
+        vec![Line::styled("↑↓ / ↵ d/n g t ? help q", MUTED)]
+    } else if width < 72 {
+        vec![Line::styled(
+            "↑↓ /find ↵info t tree d/n g s ? help q",
+            MUTED,
+        )]
     } else {
         vec![Line::styled(
-            "↑↓/jk /filter ↵info s sort  d disk n net g graphs ? help q quit",
+            "↑↓/jk /filter ↵info s sort t tree d disk n net g graphs ? help q quit",
             MUTED,
         )]
     };

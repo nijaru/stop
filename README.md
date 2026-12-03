@@ -42,8 +42,10 @@ look up keys without leaving the current view.
 | `/` | Filter by name as you type; ↑ / ↓ moves through matches, Enter keeps the filter, Esc cancels |
 | Esc (in the overview) | Clear the applied filter |
 | `s` | Cycle CPU, RAM, and PID sorting |
+| `t` | Toggle the process tree; ← folds a branch or goes to its parent, → opens it or goes to its first child |
 | Enter | Inspect the selected process and its command; ↑ / ↓ scrolls |
-| `g` | Expand the CPU and RAM graphs and show swap usage |
+| `g` | Expand CPU and RAM history and show host details and swap |
+| `c` in graphs | Show current usage by logical CPU; ↑ / ↓ scrolls |
 | `d` / `n` | Open disk or network activity; ↑ / ↓ selects a device, `a` shows all |
 | `f` in disk activity | Show filesystem capacity; ↑ / ↓ selects a mount |
 | Esc or `b` | Go back (from capacity, return to disk activity) |
@@ -54,7 +56,12 @@ The CPU and RAM graphs show the last minute, with newer data to the right.
 They use a fixed 0–100% scale and keep peaks when space is tight. A faint
 track marks missing readings; a filled dot at the baseline is a measured
 zero or very low usage. Wider charts show current usage and the minute's
-peak alongside the history.
+peak alongside the history. The graph view shows the host name, uptime, and
+load averages over 1, 5, and 15 minutes. Wide overviews also show this summary.
+
+The process tree uses parent relationships from the current snapshot.
+Sorting ranks siblings; filtering keeps matching processes and their
+ancestors, temporarily opening folded branches.
 
 Disk and network show bytes per second. Each pair of directions shares
 a scale that follows the last minute’s peak. Device lists put the busiest
