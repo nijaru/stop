@@ -15,6 +15,7 @@ mod activity;
 mod cpus;
 mod detail;
 mod filesystems;
+mod gpu;
 mod graph;
 mod host;
 use super::tree::{Branch, Row};
@@ -39,6 +40,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
     let series = app.activity_series();
     let filesystem_cursor = app.filesystem_cursor();
     let cpu_offset = app.cpu_offset();
+    let gpu_offset = app.gpu_offset();
     let short_view = area.height >= 4 && !app.graphs() && series.is_none();
     if area.width < MIN_WIDTH || (area.height < MIN_HEIGHT && !short_view) {
         let searching = app.searching() && area.width >= MIN_WIDTH && area.height > 0;
@@ -61,6 +63,8 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
             filesystems::render(frame, rows, app, cursor)
         } else if let Some(offset) = cpu_offset {
             cpus::render(frame, rows, app, offset, color)
+        } else if let Some(offset) = gpu_offset {
+            gpu::render(frame, rows, app, offset)
         } else if let Some(detail) = detail {
             detail::render(frame, rows, detail, app)
         } else {
@@ -73,7 +77,9 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
     let (header, body) = top(area, 1);
     let (body, footer) = top(body, body.height - 1);
     let wide = body.width >= 96 && body.height >= 19;
-    let mode = if cpu_offset.is_some() {
+    let mode = if gpu_offset.is_some() {
+        "GPU"
+    } else if cpu_offset.is_some() {
         "CPU"
     } else if filesystem_cursor.is_some() {
         "Filesystems"
@@ -106,6 +112,13 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
         } else {
             host::overview(host, width)
         }
+    } else if mode == "overview"
+        && area.width >= 40
+        && let Some(name) = host.and_then(|host| host.name.as_deref())
+    {
+        let width = usize::from(header.width) - status.width() - 1;
+        let label = format!("{} · 60s", safe(name));
+        fit(&label, width).trim_end().into()
     } else if let Some(name) = app.activity_name() {
         let name = safe(name);
         let heading = format!("{mode} / {name}");
@@ -128,6 +141,8 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
         filesystems::render(frame, body, app, cursor)
     } else if let Some(offset) = cpu_offset {
         cpus::render(frame, body, app, offset, color)
+    } else if let Some(offset) = gpu_offset {
+        gpu::render(frame, body, app, offset)
     } else if let Some(series) = series {
         activity::focused(frame, body, app, series, color);
         0
@@ -161,6 +176,11 @@ fn desktop(
     system(frame, cpu, app, SystemChart::Cpu, color);
 
     let (rail, gap, inventory) = across(lower, (lower.width / 3).clamp(36, 64), 3);
+    let graphics = gpu::busiest(app);
+    let (rail, gpu_row) = top(rail, rail.height - u16::from(graphics.is_some()));
+    if let Some(summary) = graphics {
+        gpu::overview(frame, gpu_row, summary, color);
+    }
     let (ram, traffic) = top(rail, (rail.height / 3).clamp(4, 9));
     let (disk, net) = top(traffic, traffic.height / 2);
     system(frame, ram, app, SystemChart::Ram, color);
@@ -208,25 +228,31 @@ fn stacked(frame: &mut Frame, body: Rect, app: &App, color: bool) {
 }
 
 fn stacked_chart_height(body: Rect) -> u16 {
-    // On tablets, spend surplus height on side-by-side graphs only after
-    // reserving room for the rate strip, headers, and ten processes.
+    // Spend surplus height on readable plots, not just more process rows.
+    // Narrow plots stack, so give them equal heights and room for the rate strip.
     if body.width >= 64 {
         body.height.saturating_sub(13).clamp(2, 8)
     } else {
-        2
+        body.height.saturating_sub(15).clamp(2, 12) / 2 * 2
     }
 }
 
-fn stacked_processes(frame: &mut Frame, area: Rect, app: &App, color: bool) {
+fn stacked_processes(frame: &mut Frame, mut area: Rect, app: &App, color: bool) {
+    let graphics = gpu::busiest(app);
+    if let Some(summary) = graphics {
+        let (row, rest) = top(area, 1);
+        gpu::overview(frame, row, summary, color);
+        area = rest;
+    }
     let summary_rows = if area.width >= 64 { 1 } else { 2 };
-    // Two headings plus at least three process rows after the rate summary.
-    if area.height >= summary_rows + 5 {
+    // Keep the I/O summary when at least two processes still fit on GPU hosts.
+    let minimum = if graphics.is_some() { 4 } else { 5 };
+    if area.height >= summary_rows + minimum {
         let (traffic, inventory) = top(area, summary_rows);
         activity::overview(frame, traffic, app, color);
-        processes(frame, inventory, app);
-    } else {
-        processes(frame, area, app);
+        area = inventory;
     }
+    processes(frame, area, app);
 }
 
 fn top(area: Rect, height: u16) -> (Rect, Rect) {
@@ -464,6 +490,7 @@ fn key_guide(frame: &mut Frame, area: Rect, offset: usize) -> usize {
         ("", "Focused views"),
         ("g", "CPU/RAM + swap"),
         ("c", "Graphs: CPUs"),
+        ("v", "GPU info"),
         ("d / n", "Disk / network"),
         ("f", "Disk: capacity"),
         ("↑↓ / jk", "Select device"),
@@ -559,8 +586,10 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool) {
         vec![Line::styled("↑↓ scroll  b back  ? q", MUTED)]
     } else if app.cpu_offset().is_some() {
         vec![Line::styled("↑↓ scroll  b graphs ? q", MUTED)]
+    } else if app.gpu_offset().is_some() {
+        vec![Line::styled("↑↓ scroll  b back  ? q", MUTED)]
     } else if app.graphs() {
-        vec![Line::styled("c CPUs  b back  ? q", MUTED)]
+        vec![Line::styled("c CPUs v GPU b back ? q", MUTED)]
     } else if !app.filter.is_empty() {
         let hint = if width < 32 {
             "Esc clear  ?"
@@ -574,14 +603,14 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool) {
         vec![Line::styled("←→ fold  t list / s ? q", MUTED)]
     } else if width < 38 {
         vec![Line::styled("↑↓ / ↵ d/n g t ? help q", MUTED)]
-    } else if width < 72 {
+    } else if width < 76 {
         vec![Line::styled(
             "↑↓ /find ↵info t tree d/n g s ? help q",
             MUTED,
         )]
     } else {
         vec![Line::styled(
-            "↑↓/jk /filter ↵info s sort t tree d disk n net g graphs ? help q quit",
+            "↑↓/jk /filter ↵info s sort t tree d disk n net g graphs v GPU ? help q quit",
             MUTED,
         )]
     };

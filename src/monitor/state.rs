@@ -6,6 +6,7 @@ use stop::collector::Collection;
 use stop::model::{ProcessIdentity, ProcessInfo, SortKey};
 
 use super::activity::{Activity, Device, DeviceKey, Rates, Resource};
+use super::gpu;
 use super::host::Host;
 use super::storage::{Filesystems, Swap};
 use super::tree::{Branch, Row, Tree};
@@ -19,6 +20,7 @@ pub(super) struct Reading {
     pub data: Collection,
     pub activity: Activity,
     pub host: Host,
+    pub graphics: gpu::Reading,
     pub supplement: Option<Supplement>,
 }
 
@@ -26,6 +28,7 @@ pub(super) struct Inventory {
     pub at: Instant,
     pub data: Collection,
     pub host: Host,
+    pub graphics: gpu::Reading,
     pub supplement: Option<Supplement>,
 }
 
@@ -185,6 +188,10 @@ enum Focus {
     Overview,
     Graphs,
     Cpus(usize),
+    Gpu {
+        offset: usize,
+        from_graphs: bool,
+    },
     Activity(ActivityFocus),
     Filesystems {
         disk: ActivityFocus,
@@ -263,6 +270,7 @@ impl App {
             data,
             activity,
             host,
+            graphics,
             supplement,
         } = reading;
         if let Focus::Filesystems { cursor, .. } = &mut self.focus
@@ -283,6 +291,7 @@ impl App {
             at,
             data,
             host,
+            graphics,
             supplement,
         });
         self.rebuild(selection);
@@ -430,6 +439,13 @@ impl App {
         }
     }
 
+    pub fn gpu_offset(&self) -> Option<usize> {
+        match self.focus {
+            Focus::Gpu { offset, .. } => Some(offset),
+            _ => None,
+        }
+    }
+
     pub fn filesystem_cursor(&self) -> Option<usize> {
         match self.focus {
             Focus::Filesystems { cursor, .. } => Some(cursor),
@@ -475,7 +491,7 @@ impl App {
             match &mut self.focus {
                 Focus::Process(_) => &mut self.detail_offset,
                 Focus::Filesystems { cursor, .. } => cursor,
-                Focus::Cpus(offset) => offset,
+                Focus::Cpus(offset) | Focus::Gpu { offset, .. } => offset,
                 _ => return false,
             }
         };
@@ -600,6 +616,21 @@ impl App {
             return true;
         }
         match (&self.focus, key.code) {
+            (Focus::Overview | Focus::Graphs, KeyCode::Char('v')) => {
+                self.focus = Focus::Gpu {
+                    offset: 0,
+                    from_graphs: self.graphs(),
+                };
+                return true;
+            }
+            (Focus::Gpu { from_graphs, .. }, KeyCode::Esc | KeyCode::Char('b' | 'v')) => {
+                self.focus = if *from_graphs {
+                    Focus::Graphs
+                } else {
+                    Focus::Overview
+                };
+                return true;
+            }
             (Focus::Graphs, KeyCode::Char('c')) => {
                 self.focus = Focus::Cpus(0);
                 return true;

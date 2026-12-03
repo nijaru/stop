@@ -30,8 +30,9 @@ cargo install stop-cli --locked
 ## Live dashboard
 
 Run `stop` in an interactive terminal. The overview fits in 24 columns
-by 9 rows, with CPU and RAM sparklines and three process rows at that minimum.
-If an on-screen keyboard leaves fewer rows, the dashboard gives that space
+by 9 rows, with CPU and RAM sparklines and three process rows at that minimum
+(two when the GPU summary is visible). Taller terminals make room for larger
+CPU and RAM plots. If an on-screen keyboard leaves fewer rows, the dashboard gives that space
 to the process list and filter. `stty size` prints rows first, then columns.
 Resizing does not reset the charts, filter, or selection. Press `?` to
 look up keys without leaving the current view.
@@ -46,6 +47,7 @@ look up keys without leaving the current view.
 | Enter | Inspect the selected process and its command; ↑ / ↓ scrolls |
 | `g` | Expand CPU and RAM history and show host details and swap |
 | `c` in graphs | Show current usage by logical CPU; ↑ / ↓ scrolls |
+| `v` | Show GPU utilization and memory information |
 | `d` / `n` | Open disk or network activity; ↑ / ↓ selects a device, `a` shows all |
 | `f` in disk activity | Show filesystem capacity; ↑ / ↓ selects a mount |
 | Esc or `b` | Go back (from capacity, return to disk activity) |
@@ -62,6 +64,13 @@ load averages over 1, 5, and 15 minutes. Wide overviews also show this summary.
 The process tree uses parent relationships from the current snapshot.
 Sorting ranks siblings; filtering keeps matching processes and their
 ancestors, temporarily opening folded branches.
+
+The GPU page shows current utilization for NVIDIA GPUs on Linux (when the
+NVIDIA driver exposes NVML) and Apple silicon GPUs on macOS (when the driver
+exposes an I/O Registry utilization counter). NVIDIA rows show dedicated VRAM
+used and total; Apple GPUs share system RAM. Missing readings show as a dash.
+On supported hosts the overview shows one GPU row. With multiple GPUs it
+shows the busiest device; press `v` to see them all.
 
 Disk and network show bytes per second. Each pair of directions shares
 a scale that follows the last minute’s peak. Device lists put the busiest

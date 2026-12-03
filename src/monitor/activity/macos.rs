@@ -2,98 +2,33 @@ use std::ffi::CStr;
 use std::mem::{MaybeUninit, size_of};
 use std::ptr::{NonNull, null_mut};
 
-use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString, CFType};
-use objc2_io_kit::{
-    IOIteratorIsValid, IOIteratorNext, IOObjectRelease, IORegistryEntryCreateCFProperty,
-    IORegistryEntryGetChildIterator, IORegistryEntryGetRegistryEntryID,
-    IOServiceGetMatchingServices, IOServiceMatching, io_object_t, kIOServicePlane,
-};
+use objc2_core_foundation::{CFDictionary, CFString};
+
+use crate::monitor::io_kit::{Entries, IoObject, dictionary_number};
 
 use super::{CounterReading, Counters, Id};
 
-struct IoObject(io_object_t);
-
-impl IoObject {
-    fn new(handle: io_object_t) -> Option<Self> {
-        (handle != 0).then(|| Self(handle))
-    }
-
-    fn property(&self, name: &'static str) -> Option<CFRetained<CFType>> {
-        let key = CFString::from_static_str(name);
-        // SAFETY: self owns an open registry entry, and key lives through the call.
-        unsafe { IORegistryEntryCreateCFProperty(self.0, Some(&key), None, 0) }
-    }
-
-    fn bsd_name(&self) -> Option<String> {
-        let mut children = 0;
-        // SAFETY: self is a live registry entry, the plane is NUL-terminated,
-        // and children is a writable slot for a returned iterator handle.
-        if unsafe {
-            IORegistryEntryGetChildIterator(
-                self.0,
-                kIOServicePlane.as_ptr().cast_mut().cast(),
-                &mut children,
-            )
-        } != libc::KERN_SUCCESS
-        {
-            return None;
-        }
-        let children = Self::new(children)?;
-        while let Some(media) = Self::new(IOIteratorNext(children.0)) {
-            if let Some(name) = media
-                .property("BSD Name")
-                .and_then(|name| name.downcast::<CFString>().ok())
-            {
-                return Some(name.to_string());
-            }
-        }
-        None
-    }
-}
-
-impl Drop for IoObject {
-    fn drop(&mut self) {
-        IOObjectRelease(self.0);
-    }
+fn bsd_name(driver: &IoObject) -> Option<String> {
+    driver.children()?.find_map(|media| {
+        let name = media.property("BSD Name")?.downcast::<CFString>().ok()?;
+        Some(name.to_string())
+    })
 }
 
 pub(super) fn disks() -> Option<CounterReading> {
-    // SAFETY: the service class is a NUL-terminated string. The returned
-    // matching dictionary is valid for a default-port registry query.
-    let matcher = unsafe { IOServiceMatching(c"IOBlockStorageDriver".as_ptr()) }?;
-    let mut iterator = 0;
-    // SAFETY: the matcher is transferred by the binding, and iterator is a
-    // writable slot for the handle owned by the caller on success.
-    if unsafe { IOServiceGetMatchingServices(0, Some(CFRetained::from(&matcher)), &mut iterator) }
-        != libc::KERN_SUCCESS
-    {
-        return None;
-    }
-    let iterator = IoObject::new(iterator)?;
+    let mut entries = Entries::matching(c"IOBlockStorageDriver")?;
     let mut rows = Vec::new();
-    while let Some(driver) = IoObject::new(IOIteratorNext(iterator.0)) {
+    for driver in entries.by_ref() {
         // Only drivers with a named media child represent attached disks; APFS
         // volumes and partitions are not independently summed with the driver.
-        let Some(name) = driver.bsd_name() else {
+        let Some(name) = bsd_name(&driver) else {
             continue;
         };
-        let mut id = 0;
-        // SAFETY: driver is a live registry entry and id is writable.
-        if unsafe { IORegistryEntryGetRegistryEntryID(driver.0, &mut id) } != libc::KERN_SUCCESS {
-            return None;
-        }
+        let id = driver.id()?;
         let stats = driver
             .property("Statistics")
             .and_then(|stats| stats.downcast::<CFDictionary>().ok());
-        let bytes = |key: &'static str| {
-            let key = CFString::from_static_str(key);
-            // SAFETY: IOBlockStorageDriver's Statistics property uses CF
-            // strings as keys and retains its Core Foundation values.
-            let stats = unsafe { stats.as_ref()?.cast_unchecked::<CFString, CFType>() };
-            let value = stats.get(&key)?;
-            let number = value.downcast_ref::<CFNumber>()?;
-            u64::try_from(number.as_i64()?).ok()
-        };
+        let bytes = |key| u64::try_from(dictionary_number(stats.as_deref()?, key)?).ok();
         rows.push(Counters {
             name,
             id: Id(id, None),
@@ -101,7 +36,7 @@ pub(super) fn disks() -> Option<CounterReading> {
             outgoing: bytes("Bytes (Write)"),
         });
     }
-    IOIteratorIsValid(iterator.0).then(|| CounterReading::complete(rows))
+    entries.valid().then(|| CounterReading::complete(rows))
 }
 
 struct InterfaceList(NonNull<libc::if_nameindex>);
