@@ -1,7 +1,7 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use stop::model::format_bytes_parts;
 use stop::output::safe;
@@ -9,7 +9,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::super::gpu::{Gpu, Memory, Reading};
 use super::super::state::App;
-use super::{BOLD, MUTED, activity::fit_name, title};
+use super::{BOLD, MUTED, activity::fit_name};
 
 pub(super) fn busiest(app: &App) -> Option<(usize, usize, &Gpu)> {
     let Reading::Devices(gpus) = &app.reading.as_ref()?.graphics else {
@@ -33,32 +33,60 @@ pub(super) fn overview(frame: &mut Frame, area: Rect, summary: (usize, usize, &G
     } else {
         "GPU".into()
     };
-    let busy = format!("{device} {}", usage(gpu.busy));
-    let mut label = busy.clone();
-    let width = usize::from(area.width) - 4; // room for the shortcut
-    if let Memory::Dedicated { used, total } = gpu.memory {
-        let exact = format!("{busy}  {}", vram(used, total));
-        if exact.width() <= width {
-            label = exact;
-        } else {
-            let compact = format!("{busy}  {}", compact_vram(used, total));
-            if compact.width() <= width {
-                label = compact;
+    const HINT: &str = "[v]";
+    const MIN_METER: usize = 5;
+    // Reserve four cells for the percentage so the meter does not shift at 10% or 100%.
+    let busy = format!("{device} {:<4}", usage(gpu.busy));
+    let room = usize::from(area.width).saturating_sub(busy.width() + HINT.len() + 1);
+    let memory = match gpu.memory {
+        Memory::Dedicated { used, total } if room > 1 => {
+            let available = room - 1;
+            let full = vram(used, total);
+            let compact = compact_vram(used, total);
+            // Shorten the units only if that makes room for a readable meter.
+            let compact_fits_meter = compact.width() + MIN_METER < available;
+            let full_fits_meter = full.width() + MIN_METER < available;
+            if full.width() <= available
+                && (gpu.busy.is_none() || full_fits_meter || !compact_fits_meter)
+            {
+                full
+            } else if compact.width() <= available {
+                compact
             } else {
                 let percent = u128::from(used) * 100 / u128::from(total);
-                let tight = format!("{busy} VRAM {percent}%");
-                if tight.width() <= width {
-                    label = tight;
+                let label = format!("VRAM {percent}%");
+                if label.width() <= available {
+                    label
+                } else {
+                    String::new()
                 }
             }
         }
-    }
+        _ => String::new(),
+    };
     let style = if color {
         Style::new().fg(Color::LightMagenta).patch(BOLD)
     } else {
         BOLD
     };
-    title(frame, area, &label, "[v]", style);
+    let room = room.saturating_sub(memory.width() + usize::from(!memory.is_empty()));
+    let mut line = vec![Span::styled(busy, style)];
+    if let Some(value) = gpu.busy.filter(|_| room > MIN_METER) {
+        let width = room - 1;
+        let filled = (width * usize::from(value) + 50) / 100;
+        line.push(Span::raw(" "));
+        line.push(Span::styled("█".repeat(filled), style));
+        line.push(Span::styled("·".repeat(width - filled), MUTED));
+    } else {
+        line.push(Span::raw(" ".repeat(room)));
+    }
+    if !memory.is_empty() {
+        line.push(Span::raw(" "));
+        line.push(Span::raw(memory));
+    }
+    line.push(Span::raw(" "));
+    line.push(Span::styled(HINT, MUTED));
+    frame.render_widget(Paragraph::new(Line::from(line)), area);
 }
 
 pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, offset: usize) -> usize {

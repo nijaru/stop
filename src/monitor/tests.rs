@@ -530,6 +530,35 @@ fn host_summary_and_cpu_page_work_without_changing_the_phone_overview() {
 }
 
 #[test]
+fn gpu_meter_uses_the_shared_memory_rows_spare_width_without_moving() {
+    use super::gpu::{Gpu, Memory, Reading as GpuReading};
+
+    let mut app = App::default();
+    let now = Instant::now();
+    let mut first_column = None;
+    for (tick, busy) in [Some(9), Some(25), Some(100), None].into_iter().enumerate() {
+        let mut sample = reading(now + Duration::from_secs(tick as u64), None, vec![]);
+        sample.graphics = GpuReading::Devices(vec![Gpu {
+            name: "Apple M3 Max".into(),
+            busy,
+            memory: Memory::Shared,
+        }]);
+        app.observe(sample);
+        let screen = draw(&app, 45, 37);
+        let row = screen.iter().find(|row| row.starts_with("GPU")).unwrap();
+        assert!(row.ends_with("[v]") && !row.contains("VRAM"), "{row}");
+        let meter = row.chars().position(|cell| matches!(cell, '█' | '·'));
+        if busy.is_some() {
+            assert!(meter.is_some());
+            assert_eq!(*first_column.get_or_insert(meter), meter);
+            assert_eq!(row.contains('·'), busy != Some(100), "{row}");
+        } else {
+            assert!(meter.is_none() && row.contains('—'), "{row}");
+        }
+    }
+}
+
+#[test]
 fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
     use super::gpu::{Gpu, Memory, Reading as GpuReading};
 
