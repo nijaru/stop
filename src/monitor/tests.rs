@@ -6,7 +6,10 @@ use stop::collector::{Collection, TargetObservation};
 use stop::model::{CollectionMetadata, ProcessInfo, SCHEMA_VERSION, SortKey, SystemMetrics};
 
 use super::activity::{Activity, Device, DeviceKey, Observation, Rates, Resource};
-use super::state::{ActivitySeries, App, Command, CommandReading, Detail, Metric, Reading};
+use super::state::{
+    ActivitySeries, App, Command, CommandReading, Detail, Metric, Reading, Supplement,
+};
+use super::storage::{Filesystem, Filesystems, Space, Swap};
 use super::view;
 
 fn process(pid: u32, name: &str, cpu: f32) -> ProcessInfo {
@@ -36,7 +39,7 @@ fn reading(at: Instant, cpu: Option<f32>, processes: Vec<ProcessInfo>) -> Readin
     Reading {
         at,
         activity: Default::default(),
-        command: None,
+        supplement: None,
         data: Collection {
             target: TargetObservation::NotObserved,
             metadata: CollectionMetadata {
@@ -155,7 +158,7 @@ fn process_command_wraps_and_scrolls_and_old_results_do_not_cross_selections() {
     key(&mut app, KeyCode::Enter);
     assert!(matches!(app.command(), Command::Loading));
     let mut updated = reading(now + Duration::from_secs(1), None, procs());
-    updated.command = Some(CommandReading {
+    updated.supplement = Some(Supplement::Command(CommandReading {
         target: app.command_target().unwrap().clone(),
         args: Some(vec![
             "python".into(),
@@ -165,7 +168,7 @@ fn process_command_wraps_and_scrolls_and_old_results_do_not_cross_selections() {
             "nonbreaking-".repeat(20),
             "last-argument".into(),
         ]),
-    });
+    }));
     app.observe(updated);
     let (first, end) = draw_with_scroll(&app, 32, 16);
     assert!(end > 0);
@@ -420,9 +423,38 @@ fn expanded_charts_fill_from_baseline_and_show_current_and_peak_readings() {
     );
     assert!(wide[15].contains("· · ·"));
     assert!(
-        wide[28].starts_with("  0% ┤") && columns(28) == "⢸⢀",
+        wide[27].starts_with("  0% ┤") && columns(27) == "⢸⢀",
         "{wide:?}"
     );
+}
+
+#[test]
+fn swap_is_readable_with_both_charts_at_the_phone_floor() {
+    let mut app = App::default();
+    let now = Instant::now();
+    let mut sample = reading(now, Some(22.0), vec![]);
+    sample.supplement = Some(Supplement::Swap(Some(Swap {
+        used: 256 << 20,
+        total: 4 << 30,
+    })));
+    app.observe(sample);
+    assert!(!draw(&app, 24, 9).join("\n").contains("Swap"));
+    key(&mut app, KeyCode::Char('g'));
+    let expanded = draw(&app, 24, 9).join("\n");
+    assert!(expanded.contains("Swap 256.0 MiB / 4.0 GiB"), "{expanded}");
+    assert!(expanded.contains("CPU") && expanded.contains("RAM"));
+    let mut sample = reading(now + Duration::from_secs(1), None, vec![]);
+    sample.supplement = Some(Supplement::Swap(Some(Swap { total: 0, used: 0 })));
+    app.observe(sample);
+    assert!(
+        draw(&app, 24, 9)
+            .join("\n")
+            .contains("Swap: none allocated")
+    );
+    let mut sample = reading(now + Duration::from_secs(2), None, vec![]);
+    sample.supplement = Some(Supplement::Swap(None));
+    app.observe(sample);
+    assert!(draw(&app, 24, 9).join("\n").contains("Swap unavailable"));
 }
 
 #[test]
@@ -550,6 +582,61 @@ fn activity_uses_same_history_in_overview_and_phone_focus() {
     assert!(disk.contains("disk0") && disk.contains("›All"));
     key(&mut app, KeyCode::Down);
     assert!(draw(&app, 24, 9).join("\n").contains("disk0 · 60s"));
+    key(&mut app, KeyCode::Esc);
+    assert!(draw(&app, 24, 9).join("\n").contains("Processes"));
+}
+
+#[test]
+fn filesystem_capacity_restores_disk_selection_and_keeps_the_mount_on_resize() {
+    let mut app = App::default();
+    let now = Instant::now();
+    let sample = |seconds, supplement| {
+        let mut sample = reading(now + Duration::from_secs(seconds), None, vec![]);
+        sample.activity.disk = Some(Observation::new(
+            vec![Device {
+                key: DeviceKey(1),
+                name: "disk0".into(),
+                rates: Rates::default(),
+            }],
+            false,
+        ));
+        sample.supplement = supplement;
+        sample
+    };
+    let filesystems = |mounts: [&str; 2]| {
+        Some(Supplement::Filesystems(Filesystems::Ready(
+            mounts
+                .into_iter()
+                .map(|mount| Filesystem {
+                    mount: mount.into(),
+                    space: Some(Space {
+                        available: 2 << 30,
+                        used_percent: Some(91),
+                    }),
+                })
+                .collect(),
+        )))
+    };
+    app.observe(sample(0, None));
+    key(&mut app, KeyCode::Char('d'));
+    key(&mut app, KeyCode::Down);
+    assert!(draw(&app, 24, 9).join("\n").contains("›disk0"));
+    key(&mut app, KeyCode::Char('f'));
+    assert!(draw(&app, 24, 9).join("\n").contains("Reading filesystems"));
+    app.observe(sample(1, filesystems(["/", "/System/Volumes/Data"])));
+    let (_, max) = draw_with_scroll(&app, 24, 9);
+    assert!(app.scroll(KeyEvent::new(KeyCode::End, KeyModifiers::NONE), max));
+    for (width, height, size) in [(24, 4, "2.0G"), (24, 9, "2.0G"), (110, 30, "2.0 GiB")] {
+        let rows = draw(&app, width, height).join("\n");
+        assert!(
+            rows.contains("/System/Volumes/Data") && rows.contains(size) && rows.contains("91%"),
+            "{rows}"
+        );
+    }
+    app.observe(sample(2, filesystems(["/System/Volumes/Data", "/"])));
+    assert!(draw(&app, 24, 9)[1].starts_with("/System/Volumes/Data"));
+    key(&mut app, KeyCode::Esc);
+    assert!(draw(&app, 24, 9).join("\n").contains("›disk0"));
     key(&mut app, KeyCode::Esc);
     assert!(draw(&app, 24, 9).join("\n").contains("Processes"));
 }

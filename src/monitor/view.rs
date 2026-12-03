@@ -13,6 +13,7 @@ use super::state::{ActivitySeries, App, Detail};
 
 mod activity;
 mod detail;
+mod filesystems;
 mod graph;
 use graph::{SystemChart, charts, system};
 
@@ -33,8 +34,9 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
     }
     let detail = app.detail();
     let series = app.activity_series();
-    let short_process_view = area.height >= 4 && !app.graphs() && series.is_none();
-    if area.width < MIN_WIDTH || (area.height < MIN_HEIGHT && !short_process_view) {
+    let filesystem_cursor = app.filesystem_cursor();
+    let short_view = area.height >= 4 && !app.graphs() && series.is_none();
+    if area.width < MIN_WIDTH || (area.height < MIN_HEIGHT && !short_view) {
         let searching = app.searching() && area.width >= MIN_WIDTH && area.height > 0;
         let (notice, input) = top(area, area.height - u16::from(searching));
         let message = if searching || area.height >= MIN_HEIGHT {
@@ -51,7 +53,9 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
     }
     if area.height < MIN_HEIGHT {
         let (rows, footer) = top(area, area.height - 1);
-        let end = if let Some(detail) = detail {
+        let end = if let Some(cursor) = filesystem_cursor {
+            filesystems::render(frame, rows, app, cursor)
+        } else if let Some(detail) = detail {
             detail::render(frame, rows, detail, app)
         } else {
             processes(frame, rows, app);
@@ -63,7 +67,9 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
     let (header, body) = top(area, 1);
     let (body, footer) = top(body, body.height - 1);
     let wide = body.width >= 96 && body.height >= 19;
-    let mode = if let Some(series) = series {
+    let mode = if filesystem_cursor.is_some() {
+        "Filesystems"
+    } else if let Some(series) = series {
         series.resource().name()
     } else if app.graphs() {
         "graphs"
@@ -97,11 +103,13 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
     };
     title(frame, header, &caption, status, BOLD);
 
-    let end = if let Some(series) = series {
+    let end = if let Some(cursor) = filesystem_cursor {
+        filesystems::render(frame, body, app, cursor)
+    } else if let Some(series) = series {
         activity::focused(frame, body, app, series, color);
         0
     } else if app.graphs() {
-        charts(frame, body, app, color);
+        graph::expanded(frame, body, app, color);
         0
     } else if wide {
         desktop(frame, body, app, detail, color)
@@ -409,12 +417,13 @@ fn key_guide(frame: &mut Frame, area: Rect, offset: usize) -> usize {
         ("Enter", "Apply filter"),
         ("Esc", "Cancel edit"),
         ("", "Focused views"),
-        ("g", "CPU/RAM graphs"),
+        ("g", "CPU/RAM + swap"),
         ("d / n", "Disk / network"),
+        ("f", "Disk: capacity"),
         ("↑↓ / jk", "Select device"),
         ("a", "All devices"),
         ("↑↓ / jk", "Scroll command"),
-        ("Esc / b", "To overview"),
+        ("Esc / b", "Go back"),
         ("", "Anywhere outside filter"),
         ("?", "Toggle help"),
         ("q", "Quit"),
@@ -480,7 +489,18 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool) {
         };
         title(frame, area, &label, hint, BOLD);
         return;
-    } else if app.active_resource().is_some() {
+    } else if app.filesystem_cursor().is_some() {
+        vec![Line::styled("↑↓ select  b I/O  ? q", MUTED)]
+    } else if app.active_resource() == Some(Resource::Disk) {
+        vec![Line::styled(
+            if width >= 43 {
+                "↑↓ select  a all  f capacity  b back  ? q"
+            } else {
+                "↑↓ a all f space b ? q"
+            },
+            MUTED,
+        )]
+    } else if app.active_resource() == Some(Resource::Network) {
         vec![Line::styled(
             if width >= 41 {
                 "↑↓ select  a all  d/n  b back  ? help  q"

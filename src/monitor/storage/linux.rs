@@ -1,0 +1,182 @@
+use std::ffi::OsStr;
+use std::fs::{self, OpenOptions};
+use std::mem::MaybeUninit;
+use std::os::fd::AsRawFd;
+use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt};
+
+use super::{Filesystem, Space, Swap};
+
+pub(in crate::monitor) fn filesystems() -> Option<Vec<Filesystem>> {
+    let mounts = fs::read("/proc/self/mountinfo").ok()?;
+    Some(
+        mounts
+            .split(|&b| b == b'\n')
+            .filter_map(filesystem)
+            .collect(),
+    )
+}
+
+fn filesystem(line: &[u8]) -> Option<Filesystem> {
+    let (id, mount, kind) = mount_fields(line)?;
+    // Only probe known local storage, including container roots. In
+    // particular, do not stat network, FUSE, autofs, or kernel mounts.
+    if !matches!(
+        kind,
+        b"apfs"
+            | b"bcachefs"
+            | b"btrfs"
+            | b"exfat"
+            | b"ext2"
+            | b"ext3"
+            | b"ext4"
+            | b"f2fs"
+            | b"hfs"
+            | b"hfsplus"
+            | b"jfs"
+            | b"msdos"
+            | b"ntfs3"
+            | b"overlay"
+            | b"reiserfs"
+            | b"udf"
+            | b"vfat"
+            | b"xfs"
+            | b"zfs"
+    ) {
+        return None;
+    }
+    let mount = unescape_mount(mount);
+    let path = OsStr::from_bytes(&mount);
+    Some(Filesystem {
+        mount: path.to_string_lossy().into_owned(),
+        space: mount_space(path, id).ok()?,
+    })
+}
+
+fn mount_fields(line: &[u8]) -> Option<(&str, &[u8], &[u8])> {
+    let mut fields = line.split(|&b| b == b' ');
+    let id = std::str::from_utf8(fields.next()?).ok()?;
+    let mount = fields.nth(3)?;
+    fields.find(|&field| field == b"-")?;
+    Some((id, mount, fields.next()?))
+}
+
+fn unescape_mount(path: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    if !path.contains(&b'\\') {
+        return path.into();
+    }
+    let mut bytes = Vec::with_capacity(path.len());
+    let mut rest = path;
+    while let Some((&byte, tail)) = rest.split_first() {
+        let escape = match tail.get(..3).filter(|_| byte == b'\\') {
+            Some(b"040") => Some(b' '),
+            Some(b"011") => Some(b'\t'),
+            Some(b"012") => Some(b'\n'),
+            Some(b"134") => Some(b'\\'),
+            _ => None,
+        };
+        bytes.push(escape.unwrap_or(byte));
+        rest = if escape.is_some() { &tail[3..] } else { tail };
+    }
+    bytes.into()
+}
+
+// The mount may have disappeared, been covered, or been a file bind mount.
+struct NotDirectoryMount;
+
+fn mount_space(path: &OsStr, id: &str) -> Result<Option<Space>, NotDirectoryMount> {
+    // Pin the mount before asking for capacity. Do not probe a replacement
+    // path: it might be a remote filesystem that we deliberately skip.
+    let fd = match OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(path)
+    {
+        Ok(fd) => fd,
+        Err(err) if matches!(err.raw_os_error(), Some(libc::ENOENT | libc::ENOTDIR)) => {
+            return Err(NotDirectoryMount);
+        }
+        Err(_) => return Ok(None),
+    };
+    let info = match fs::read_to_string(format!("/proc/self/fdinfo/{}", fd.as_raw_fd())) {
+        Ok(info) => info,
+        Err(_) => return Ok(None),
+    };
+    let Some(observed) = info.lines().find_map(|line| line.strip_prefix("mnt_id:")) else {
+        return Ok(None);
+    };
+    if observed.trim_ascii() != id {
+        return Err(NotDirectoryMount);
+    }
+    let mut stat = MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: fd is live and stat is writable for the native structure.
+    if unsafe { libc::fstatvfs(fd.as_raw_fd(), stat.as_mut_ptr()) } != 0 {
+        return Ok(None);
+    }
+    // SAFETY: fstatvfs succeeded and initialized the structure.
+    let stat = unsafe { stat.assume_init() };
+    // Native filesystem field widths vary across Linux targets.
+    #[allow(clippy::useless_conversion)]
+    let space = Space::from_blocks(
+        stat.f_frsize.into(),
+        stat.f_blocks.into(),
+        stat.f_bfree.into(),
+        stat.f_bavail.into(),
+    );
+    Ok(space)
+}
+
+pub(in crate::monitor) fn swap() -> Option<Swap> {
+    parse_swap(&fs::read_to_string("/proc/meminfo").ok()?)
+}
+
+fn parse_swap(info: &str) -> Option<Swap> {
+    let mut total = None;
+    let mut free = None;
+    for line in info.lines() {
+        let (number, dest) = if let Some(value) = line.strip_prefix("SwapTotal:") {
+            (value, &mut total)
+        } else if let Some(value) = line.strip_prefix("SwapFree:") {
+            (value, &mut free)
+        } else {
+            continue;
+        };
+        let mut fields = number.split_ascii_whitespace();
+        let kib = fields.next()?.parse::<u64>().ok()?;
+        if fields.next()? != "kB" {
+            return None;
+        }
+        *dest = Some(kib.checked_mul(1024)?);
+        if let (Some(total), Some(free)) = (total, free) {
+            return Some(Swap {
+                total,
+                used: total.checked_sub(free)?,
+            });
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mountinfo_keeps_the_visible_mount_path_and_id() {
+        let line = b"57 21 8:1 /subvol /media/a\\040b\\134c rw shared:2 - ext4 /dev/sda1 rw";
+        let (id, mount, kind) = mount_fields(line).unwrap();
+        assert_eq!(unescape_mount(mount).as_ref(), b"/media/a b\\c");
+        assert_eq!((id, kind), ("57", b"ext4".as_slice()));
+        let remote = b"57 21 0:39 / /mnt/dead rw - nfs4 remote:/data rw";
+        assert!(filesystem(remote).is_none());
+    }
+
+    #[test]
+    fn swap_distinguishes_zero_from_missing_or_invalid() {
+        let enabled = parse_swap("SwapFree:  3 kB\nSwapTotal: 4 kB\n").unwrap();
+        assert_eq!((enabled.used, enabled.total), (1024, 4096));
+        let disabled = parse_swap("SwapTotal: 0 kB\nSwapFree: 0 kB\n").unwrap();
+        assert_eq!((disabled.used, disabled.total), (0, 0));
+        assert!(parse_swap("SwapTotal: 0 kB\n").is_none());
+        assert!(parse_swap("SwapTotal: 0 kB\nSwapFree: 1 kB\n").is_none());
+    }
+}

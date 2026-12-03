@@ -43,9 +43,10 @@ look up keys without leaving the current view.
 | Esc (in the overview) | Clear the applied filter |
 | `s` | Cycle CPU, RAM, and PID sorting |
 | Enter | Inspect the selected process and its command; ↑ / ↓ scrolls |
-| `g` | Expand the CPU and RAM graphs |
+| `g` | Expand the CPU and RAM graphs and show swap usage |
 | `d` / `n` | Open disk or network activity; ↑ / ↓ selects a device, `a` shows all |
-| Esc or `b` | Return to the overview |
+| `f` in disk activity | Show filesystem capacity; ↑ / ↓ selects a mount |
+| Esc or `b` | Go back (from capacity, return to disk activity) |
 | `?` | Open or close the key guide; ↑ / ↓ scrolls, Esc returns to the current view |
 | `q` or Ctrl-C | Quit |
 
@@ -62,6 +63,14 @@ keeps it selected even if the order changes. Disk totals sum observed whole
 devices, not volumes or partitions. Network totals sum non-loopback
 interfaces; traffic through multiple layers, such as a VPN, can appear on
 more than one interface. Unavailable rates show as a dash, not zero.
+
+Filesystem capacity shows local mounts, fullest first. Free space is what an
+ordinary user can allocate; the used percentage excludes reserved blocks.
+APFS volumes can report shared container fullness, not just their own usage.
+The page never adds mount capacities together. It checks local mounts every
+five seconds while open. Linux skips network, FUSE, and other non-storage
+mounts; macOS uses cached mount statistics, which can lag. The `g` view shows
+used and allocated swap, not swap I/O.
 
 System CPU is across all cores; process CPU can exceed 100%. A process’s
 RAM is its resident set size (RSS): memory currently in physical RAM,

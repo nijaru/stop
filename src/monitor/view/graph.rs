@@ -6,8 +6,8 @@ use ratatui::widgets::Paragraph;
 use stop::model::{SystemMetrics, format_bytes_parts};
 use unicode_width::UnicodeWidthStr;
 
-use super::super::state::{App, HISTORY_SECS, Metric};
-use super::{BOLD, MUTED, across, title, top};
+use super::super::state::{App, HISTORY_SECS, Metric, Supplement};
+use super::{BOLD, MUTED, across, compact_bytes, title, top};
 
 const SCALE_WIDTH: u16 = 6;
 const SUMMARY_WIDTH: u16 = 17;
@@ -17,6 +17,29 @@ const TRACK: char = '┄';
 pub(super) enum SystemChart {
     Cpu,
     Ram,
+}
+
+pub(super) fn expanded(frame: &mut Frame, area: Rect, app: &App, color: bool) {
+    let (charts_area, readout) = top(area, area.height - 1);
+    charts(frame, charts_area, app, color);
+    let label = match app.reading.as_ref().and_then(|r| r.supplement.as_ref()) {
+        Some(Supplement::Swap(Some(swap))) if swap.total == 0 => "Swap: none allocated".into(),
+        Some(Supplement::Swap(Some(swap))) => {
+            let label = format!("Swap {}", usage(swap.used, swap.total));
+            if label.width() <= usize::from(area.width) {
+                label
+            } else {
+                format!(
+                    "Swap {} / {}",
+                    compact_bytes(swap.used),
+                    compact_bytes(swap.total)
+                )
+            }
+        }
+        Some(Supplement::Swap(None)) => "Swap unavailable".into(),
+        _ => "Swap collecting…".into(),
+    };
+    frame.render_widget(Paragraph::new(Span::styled(label, BOLD)), readout);
 }
 
 pub(super) fn charts(frame: &mut Frame, area: Rect, app: &App, color: bool) {
@@ -114,7 +137,7 @@ fn chart(frame: &mut Frame, area: Rect, app: &App, gauge: Gauge<'_>, color: bool
         let mut label = format!(
             "{name}  {}",
             if let Some(ram) = ram {
-                ram_usage(ram)
+                usage(ram.memory_used_bytes, ram.memory_total_bytes)
             } else {
                 percent(now)
             }
@@ -154,9 +177,9 @@ fn percent(value: Option<f32>) -> String {
     value.map_or_else(|| "—".into(), |v| format!("{v:.1}%"))
 }
 
-fn ram_usage(system: &SystemMetrics) -> String {
-    let (used, used_unit) = format_bytes_parts(system.memory_used_bytes);
-    let (total, total_unit) = format_bytes_parts(system.memory_total_bytes);
+fn usage(used: u64, total: u64) -> String {
+    let (used, used_unit) = format_bytes_parts(used);
+    let (total, total_unit) = format_bytes_parts(total);
     if used_unit == total_unit {
         format!("{used} / {total} {total_unit}")
     } else {
