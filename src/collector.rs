@@ -16,13 +16,28 @@ mod acquire;
 mod users;
 use users::UserNames;
 
-#[derive(Default)]
 pub struct Request {
     pub pid: Option<u32>,
     pub name: Option<String>,
     pub user: Option<String>,
     pub details: bool,
     pub cpu: bool,
+    /// Populate the `unavailable` explanation map. Report commands need it
+    /// for their output contract; the live dashboard never reads it.
+    pub report_unavailable: bool,
+}
+
+impl Default for Request {
+    fn default() -> Self {
+        Self {
+            pid: None,
+            name: None,
+            user: None,
+            details: false,
+            cpu: false,
+            report_unavailable: true,
+        }
+    }
 }
 
 impl Request {
@@ -47,6 +62,7 @@ impl Request {
             user: query.user.clone(),
             cpu,
             details: false,
+            report_unavailable: true,
         }
     }
 }
@@ -131,6 +147,7 @@ impl Sampler {
             total_processes,
             mut inaccessible_processes,
         } = acquire::acquire(&self.request, &mut self.users)?;
+        let annotate = self.request.report_unavailable;
         let mut next_baselines = HashMap::new();
         let mut processes = Vec::with_capacity(records.len());
         let mut target = TargetObservation::NotObserved;
@@ -161,19 +178,21 @@ impl Sampler {
                 inaccessible_processes += 1;
             }
             let mut unavailable = BTreeMap::new();
-            for (field, missing) in [
-                ("start_time", start_time.is_none()),
-                ("rss_bytes", rss_bytes.is_none()),
-                ("virtual_bytes", virtual_bytes.is_none()),
-                ("ppid", p.ppid.is_none()),
-                ("uid", p.uid.is_none()),
-            ] {
-                if missing {
-                    unavailable.insert(field.into(), "unknown".into());
+            if annotate {
+                for (field, missing) in [
+                    ("start_time", start_time.is_none()),
+                    ("rss_bytes", rss_bytes.is_none()),
+                    ("virtual_bytes", virtual_bytes.is_none()),
+                    ("ppid", p.ppid.is_none()),
+                    ("uid", p.uid.is_none()),
+                ] {
+                    if missing {
+                        unavailable.insert(field.into(), "unknown".into());
+                    }
                 }
-            }
-            if birth_id.is_none() {
-                unavailable.insert("birth_id".into(), "unknown".into());
+                if birth_id.is_none() {
+                    unavailable.insert("birth_id".into(), "unknown".into());
+                }
             }
             let cpu_percent = if self.request.cpu {
                 birth_id.as_ref().and_then(|birth| {
@@ -183,7 +202,7 @@ impl Sampler {
             } else {
                 None
             };
-            if cpu_percent.is_none() {
+            if annotate && cpu_percent.is_none() {
                 unavailable.insert(
                     "cpu_percent".into(),
                     if self.request.cpu {
@@ -220,32 +239,34 @@ impl Sampler {
             // Preserve the public treatment of ambiguous zero memory/I/O facts.
             let io_read_bytes = p.io_read_bytes.and_then(nonzero);
             let io_written_bytes = p.io_written_bytes.and_then(nonzero);
-            for (field, missing) in [
-                ("exe", exe.is_none()),
-                ("cwd", cwd.is_none()),
-                ("cmdline", cmdline.is_empty()),
-                ("threads", threads.is_none()),
-                ("io_read_bytes", io_read_bytes.is_none()),
-                ("io_written_bytes", io_written_bytes.is_none()),
-            ] {
-                if missing {
-                    unavailable.insert(
-                        field.into(),
-                        if self.request.details {
-                            if field == "threads" && cfg!(target_os = "macos") {
-                                "unsupported"
+            if annotate {
+                for (field, missing) in [
+                    ("exe", exe.is_none()),
+                    ("cwd", cwd.is_none()),
+                    ("cmdline", cmdline.is_empty()),
+                    ("threads", threads.is_none()),
+                    ("io_read_bytes", io_read_bytes.is_none()),
+                    ("io_written_bytes", io_written_bytes.is_none()),
+                ] {
+                    if missing {
+                        unavailable.insert(
+                            field.into(),
+                            if self.request.details {
+                                if field == "threads" && cfg!(target_os = "macos") {
+                                    "unsupported"
+                                } else {
+                                    "unknown"
+                                }
                             } else {
-                                "unknown"
+                                "not_requested"
                             }
-                        } else {
-                            "not_requested"
-                        }
-                        .into(),
-                    );
+                            .into(),
+                        );
+                    }
                 }
-            }
-            if user.is_none() {
-                unavailable.insert("user".into(), "unknown".into());
+                if user.is_none() {
+                    unavailable.insert("user".into(), "unknown".into());
+                }
             }
             let process = ProcessInfo {
                 pid: id,
@@ -392,6 +413,32 @@ fn state_name(status: ProcessStatus) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn unavailable_annotation_follows_the_request() {
+        let mut sampler = Sampler::new(Request {
+            report_unavailable: false,
+            ..Request::default()
+        });
+        let collection = sampler.sample().unwrap();
+        assert!(!collection.processes.is_empty());
+        assert!(
+            collection
+                .processes
+                .iter()
+                .all(|p| p.unavailable.is_empty())
+        );
+
+        let mut sampler = Sampler::new(Request::default());
+        let collection = sampler.sample().unwrap();
+        assert!(
+            collection
+                .processes
+                .iter()
+                .all(|p| !p.unavailable.is_empty())
+        );
+    }
+
     #[test]
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn command_line_requires_scope_and_birth_of_the_observed_process() {
