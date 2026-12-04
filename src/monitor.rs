@@ -82,6 +82,8 @@ fn collect(
 ) -> Result<(), StopError> {
     let mut sampler = Sampler::new(Request {
         cpu: true,
+        // The dashboard never reads unavailable annotations.
+        report_unavailable: false,
         ..Request::default()
     });
     let mut traffic = activity::Sampler::default();
