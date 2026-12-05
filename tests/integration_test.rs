@@ -1,10 +1,11 @@
 //! Integration tests: CLI behavior, JSON contracts, and exit codes.
 //!
-//! Exit codes under contract:
-//! 0 = success (at least one process returned)
-//! 1 = operational error
-//! 2 = no match
-//! 3 = ambiguous inspect target
+//! Exit codes under contract (mirrors main.rs and the README table):
+//! 0 = success (at least one process returned) or a consumer closed the pipe
+//! 1 = usage, invalid request, or operational error
+//! 2 = no match observed
+//! 3 = ambiguous `inspect`/`tree` target; candidates reported
+//! 130 = handled interruption
 
 use assert_cmd::Command;
 use serde_json::Value;
