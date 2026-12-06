@@ -604,13 +604,13 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
             .count(),
         2
     );
-    for (width, height) in [(24, 12), (32, 16), (45, 37)] {
+    for (width, height) in [(24, 12), (32, 16), (45, 37), (80, 16)] {
         let overview = draw(&app, width, height);
         let meter = overview
             .iter()
             .position(|row| row.starts_with("GPU 1 0%"))
             .unwrap();
-        // Dedicated VRAM no longer takes columns away from the phone's meter.
+        // Dedicated VRAM doesn't take columns away from the meter.
         let usage = &overview[meter];
         assert!(usage.ends_with("[v]") && !usage.contains("VRAM"), "{usage}");
         assert_eq!(
@@ -659,10 +659,19 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
     );
     let wide = draw(&app, 110, 30);
     assert_eq!(wide.iter().filter(|row| row.contains("worker")).count(), 19);
-    assert!(
-        wide.iter()
-            .any(|row| row.starts_with("GPU 1 0%") && row.contains("VRAM") && row.contains("[v]"))
-    );
+    for (height, split) in [(21, false), (22, true), (30, true)] {
+        let desktop = draw(&app, 110, height);
+        let meter = desktop
+            .iter()
+            .position(|row| row.starts_with("GPU 1 0%"))
+            .unwrap();
+        let row = desktop[meter].split_once('│').unwrap().0.trim_end();
+        assert!(row.ends_with("[v]"), "{row}");
+        assert_eq!(row.contains("VRAM"), !split, "{row}");
+        if split {
+            assert!(desktop[meter + 1].starts_with("VRAM 22.0 / 24.0 GiB"));
+        }
+    }
     key(&mut app, KeyCode::Char('g'));
     key(&mut app, KeyCode::Char('v'));
     let narrow = draw(&app, 24, 9).join("\n");

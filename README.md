@@ -70,8 +70,8 @@ NVIDIA driver exposes NVML) and Apple silicon GPUs on macOS (when the driver
 exposes an I/O Registry utilization counter). NVIDIA rows show dedicated VRAM
 used and total; Apple GPUs share system RAM. Missing readings show as a dash.
 On supported hosts the overview shows the busiest GPU, with a utilization
-bar when there is room. On narrow terminals with enough height, GPU memory
-gets its own line below the bar. Press `v` to see all devices.
+bar when there is room. GPU memory gets its own line below the bar when
+there's enough height. Press `v` to see all devices.
 
 Disk and network show bytes per second. Each pair of directions shares
 a scale that follows the last minute’s peak. Device lists put the busiest

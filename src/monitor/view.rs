@@ -176,12 +176,20 @@ fn desktop(
     system(frame, cpu, app, SystemChart::Cpu, color);
 
     let (rail, gap, inventory) = across(lower, (lower.width / 3).clamp(36, 64), 3);
+    const MIN_CHART_ROWS: u16 = 4;
     let graphics = gpu::busiest(app);
-    let (rail, gpu_row) = top(rail, rail.height - u16::from(graphics.is_some()));
+    // Give the GPU a second row only if RAM, disk, and network can each keep
+    // four rows. The process list beside them doesn't lose any rows.
+    let gpu_rows = if graphics.is_some() {
+        rail.height.saturating_sub(3 * MIN_CHART_ROWS).clamp(1, 2)
+    } else {
+        0
+    };
+    let (rail, gpu_area) = top(rail, rail.height - gpu_rows);
     if let Some(summary) = graphics {
-        gpu::overview(frame, gpu_row, summary, color);
+        gpu::overview(frame, gpu_area, summary, color);
     }
-    let (ram, traffic) = top(rail, (rail.height / 3).clamp(4, 9));
+    let (ram, traffic) = top(rail, (rail.height / 3).clamp(MIN_CHART_ROWS, 9));
     let (disk, net) = top(traffic, traffic.height / 2);
     system(frame, ram, app, SystemChart::Ram, color);
     activity::history(
@@ -244,9 +252,9 @@ fn stacked_processes(frame: &mut Frame, mut area: Rect, app: &App, color: bool) 
     // Keep the I/O summary when at least two processes still fit on GPU hosts.
     let minimum = if graphics.is_some() { 4 } else { 5 };
     if let Some(summary) = graphics {
-        // Give narrow screens a separate GPU memory row only if both the
-        // I/O summary and at least two processes still fit.
-        let rows = if area.width < 64 && area.height >= 2 + summary_rows + minimum {
+        // Separate GPU memory only if the I/O summary and at least two
+        // processes still fit.
+        let rows = if area.height >= 2 + summary_rows + minimum {
             2
         } else {
             1
