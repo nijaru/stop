@@ -6,8 +6,8 @@ use crate::collector::{self, Request};
 use crate::error::StopError;
 use crate::model::{CollectionMetadata, ProcessInfo};
 use crate::runtime::Cancellation;
+use crate::timestamp::now_utc;
 use crate::{output, ports};
-use chrono::Utc;
 use serde::Serialize;
 use std::time::Instant;
 
@@ -48,14 +48,14 @@ pub fn run(
             cancel,
         )?;
         let scan_start = Instant::now();
-        let scan_started_at = Utc::now().to_rfc3339();
+        let scan_started_at = now_utc();
         let report = ports::inspect(port, &data.processes)?;
         let envelope = PortInspectReport {
             schema_version: crate::model::SCHEMA_VERSION,
             scope_id: &data.metadata.scope_id,
             process_collection: &data.metadata,
             scan_started_at,
-            scanned_at: Utc::now().to_rfc3339(),
+            scanned_at: now_utc(),
             scan_duration_ms: collector::millis(scan_start.elapsed()),
             report: &report,
         };

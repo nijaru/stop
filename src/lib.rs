@@ -13,6 +13,7 @@ pub mod ports;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod process_args;
 pub mod runtime;
+mod timestamp;
 
 pub use cli::{Cli, Command};
 pub use error::StopError;

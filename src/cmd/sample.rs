@@ -1,6 +1,5 @@
 //! Finite, scoped sampling. Scheduling skips missed slots instead of catching up.
 
-use chrono::Utc;
 use std::time::{Duration, Instant};
 
 use super::Outcome;
@@ -10,6 +9,7 @@ use crate::error::StopError;
 use crate::model::{ProcessIdentity, ProcessInfo, SamplePoint, SampleReport, Snapshot, SortKey};
 use crate::output;
 use crate::runtime::Cancellation;
+use crate::timestamp::now_utc;
 
 struct Schedule {
     next: Instant,
@@ -81,7 +81,7 @@ pub fn run(
 ) -> Result<Outcome, StopError> {
     let period = args.period();
     let interval_ms = collector::millis(period);
-    let started_at = Utc::now().to_rfc3339();
+    let started_at = now_utc();
     let mut sampler = Sampler::new(Request::query(&args.query, true));
     let mut pin = PinnedTarget::default();
     let mut failure = {
