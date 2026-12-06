@@ -604,12 +604,18 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
     }
     let portrait = draw(&app, 45, 37);
     assert!(portrait[0].contains("gpu-host"));
-    assert_eq!(
-        portrait
-            .iter()
-            .filter(|row| row.starts_with("100% ┤"))
-            .count(),
-        2
+    // Phone charts stay compact; the surplus height goes to the process list.
+    assert!(
+        portrait.iter().any(|row| row.starts_with("CPU")),
+        "{portrait:?}"
+    );
+    assert!(
+        portrait.iter().any(|row| row.starts_with("RAM")),
+        "{portrait:?}"
+    );
+    assert!(
+        !portrait.iter().any(|row| row.contains("100% ┤")),
+        "{portrait:?}"
     );
     for prefix in ["GPU 1 0%", "Disk", "Net"] {
         assert!(
@@ -617,9 +623,16 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
             "{portrait:?}"
         );
     }
+    // The second GPU line names the device when the meter already shows VRAM.
+    assert!(
+        portrait
+            .iter()
+            .any(|row| row.contains("NVIDIA GeForce RTX 4090")),
+        "{portrait:?}"
+    );
     assert_eq!(
         portrait.iter().filter(|row| row.contains("worker")).count(),
-        18
+        20
     );
     let wide = draw(&app, 110, 30);
     assert_eq!(wide.iter().filter(|row| row.contains("worker")).count(), 19);
