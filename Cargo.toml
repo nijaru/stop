@@ -1,6 +1,6 @@
 [package]
 name = "stop-cli"
-version = "0.1.3"
+version = "0.1.4"
 rust-version = "1.95"
 edition = "2024"
 authors = ["Nick <nick@nijaru.com>"]
