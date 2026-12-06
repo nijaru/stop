@@ -19,7 +19,7 @@ mod gpu;
 mod graph;
 mod host;
 use super::tree::{Branch, Row};
-use graph::{SystemChart, charts, system};
+use graph::{INLINE_LABEL_WIDTH, SystemChart, charts, system};
 
 const MIN_WIDTH: u16 = 24;
 const MIN_HEIGHT: u16 = 9;
@@ -130,7 +130,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
         }
     } else if mode == "GPU" {
         "GPU · 60s".into()
-    } else if mode == "overview" && !wide && stacked_chart_height(body) == 2 {
+    } else if mode == "overview" && !wide {
         "stop · 60s".into()
     } else if area.width >= 30 {
         format!("stop / {mode}")
@@ -175,15 +175,17 @@ fn desktop(
     color: bool,
 ) -> usize {
     let (primary, lower) = top(body, (body.height / 4).clamp(6, 10));
-    if let Some(summary) = gpu::busiest(app) {
+    if let Some(summary @ (_, _, device)) = gpu::busiest(app) {
         let (cpu, _, right) = across(primary, (primary.width - 4) / 3, 2);
         let (ram, _, gpu_area) = across(right, (right.width - 2) / 2, 2);
         // Line up the plot baselines; the GPU has a memory readout underneath.
         let (cpu, _) = top(cpu, cpu.height - 1);
         let (ram, _) = top(ram, ram.height - 1);
-        system(frame, cpu, app, SystemChart::Cpu, color, None);
-        system(frame, ram, app, SystemChart::Ram, color, None);
-        gpu::overview(frame, gpu_area, app, summary, color, None);
+        let (gpu_chart, memory) = top(gpu_area, gpu_area.height - 1);
+        system(frame, cpu, app, SystemChart::Cpu, color, INLINE_LABEL_WIDTH);
+        system(frame, ram, app, SystemChart::Ram, color, INLINE_LABEL_WIDTH);
+        gpu::overview(frame, gpu_chart, app, summary, color, INLINE_LABEL_WIDTH);
+        gpu::memory(frame, memory, device);
     } else {
         charts(frame, primary, app, color);
     }
@@ -222,50 +224,48 @@ fn desktop(
 }
 
 fn stacked(frame: &mut Frame, body: Rect, app: &App, color: bool) {
-    let (graphs, mut area) = top(body, stacked_chart_height(body));
     let graphics = gpu::busiest(app);
-    // Stacked plots share both ends of the time axis, including the space
-    // the GPU needs for its live reading and shortcut.
-    let columns = graphics.map(|(_, count, _)| gpu::compact_columns(count));
-    if graphs.height == 2 || graphs.width < 64 {
-        let (cpu, ram) = top(graphs, graphs.height / 2);
-        system(frame, cpu, app, SystemChart::Cpu, color, columns);
-        system(frame, ram, app, SystemChart::Ram, color, columns);
-    } else {
-        charts(frame, graphs, app, color);
-    }
-
-    let summary_rows = if area.width >= 64 { 1 } else { 2 };
-    // Keep the I/O summary when at least two processes still fit on GPU hosts.
+    let summary_rows = if body.width >= 64 { 1 } else { 2 };
+    // Keep the I/O summary and two process rows before expanding the plots
+    // on GPU hosts. On other hosts keep one more process row.
     let minimum = if graphics.is_some() { 4 } else { 5 };
-    if let Some(summary) = graphics {
-        // Keep the live value and history on one line; give memory its own
-        // row only when the I/O summary and two processes still fit.
-        let rows = area
-            .height
-            .saturating_sub(summary_rows + minimum)
-            .clamp(1, 2);
-        let (row, rest) = top(area, rows);
-        gpu::overview(frame, row, app, summary, color, columns);
+    let chart_count = 2 + u16::from(graphics.is_some());
+    let reserved = summary_rows + minimum;
+    let budget = body
+        .height
+        .saturating_sub(reserved + u16::from(graphics.is_some()));
+    // Use the same presentation for all three charts. At the height floor
+    // only the inline form fits; elsewhere give the histories full rows.
+    let rows = if budget >= 3 * chart_count + 4 {
+        3
+    } else if budget >= 2 * chart_count {
+        2
+    } else {
+        1
+    };
+    let label = graphics.map_or(INLINE_LABEL_WIDTH, |(_, count, _)| {
+        gpu::inline_label_width(count)
+    });
+    let (cpu, rest) = top(body, rows);
+    let (ram, mut area) = top(rest, rows);
+    system(frame, cpu, app, SystemChart::Cpu, color, label);
+    system(frame, ram, app, SystemChart::Ram, color, label);
+    if let Some(summary @ (_, _, device)) = graphics {
+        let (chart, rest) = top(area, rows);
+        gpu::overview(frame, chart, app, summary, color, label);
         area = rest;
+        if area.height > reserved {
+            let (memory, rest) = top(area, 1);
+            gpu::memory(frame, memory, device);
+            area = rest;
+        }
     }
-    if area.height >= summary_rows + minimum {
+    if area.height >= reserved {
         let (traffic, inventory) = top(area, summary_rows);
         activity::overview(frame, traffic, app, color);
         area = inventory;
     }
     processes(frame, area, app);
-}
-
-fn stacked_chart_height(body: Rect) -> u16 {
-    // Spend surplus height on readable plots, not just more process rows, but
-    // keep phone plots compact so the process list keeps its rows.
-    // Narrow plots stack, so give them equal heights and room for the rate strip.
-    if body.width >= 64 {
-        body.height.saturating_sub(13).clamp(2, 8)
-    } else {
-        body.height.saturating_sub(15).clamp(2, 6) / 2 * 2
-    }
 }
 
 fn top(area: Rect, height: u16) -> (Rect, Rect) {
@@ -615,12 +615,19 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool) {
     } else if app.tree.enabled {
         vec![Line::styled("←→ fold  t list / s ? q", MUTED)]
     } else if width < 38 {
-        vec![Line::styled("↑↓ / ↵ d/n g t ? help q", MUTED)]
+        let shortcuts = if gpu::busiest(app).is_some() {
+            "↑↓ / ↵ d/n g v GPU ? q"
+        } else {
+            "↑↓ / ↵ d/n g t ? help q"
+        };
+        vec![Line::styled(shortcuts, MUTED)]
     } else if width < 76 {
-        vec![Line::styled(
-            "↑↓ /find ↵info t tree d/n g s ? help q",
-            MUTED,
-        )]
+        let shortcuts = if gpu::busiest(app).is_some() {
+            "↑↓ /find ↵info t d/n g v GPU ? help q"
+        } else {
+            "↑↓ /find ↵info t tree d/n g s ? help q"
+        };
+        vec![Line::styled(shortcuts, MUTED)]
     } else {
         vec![Line::styled(
             "↑↓/jk /filter ↵info s sort t tree d disk n net g graphs v GPU ? help q quit",
