@@ -3,7 +3,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
-use chrono::Utc;
 use sysinfo::{MemoryRefreshKind, ProcessStatus, System};
 
 use crate::cli::QueryArgs;
@@ -11,6 +10,7 @@ use crate::error::StopError;
 use crate::identity;
 use crate::model::{CollectionMetadata, ProcessIdentity, ProcessInfo, SystemMetrics};
 use crate::runtime::Cancellation;
+use crate::timestamp::now_utc;
 
 mod acquire;
 mod users;
@@ -127,7 +127,7 @@ impl Sampler {
 
     pub fn sample(&mut self) -> Result<Collection, StopError> {
         let start = Instant::now();
-        let collection_started_at = Utc::now().to_rfc3339();
+        let collection_started_at = now_utc();
         self.sys
             .refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
         let cpu_at = Instant::now();
@@ -304,7 +304,7 @@ impl Sampler {
             metadata: CollectionMetadata {
                 schema_version: crate::model::SCHEMA_VERSION,
                 collection_started_at,
-                collected_at: Utc::now().to_rfc3339(),
+                collected_at: now_utc(),
                 collection_duration_ms: millis(start.elapsed()),
                 cpu_interval_ms: cpu_interval.filter(|_| self.request.cpu).map(millis),
                 scope_id: self.scope_id.clone(),

@@ -368,14 +368,12 @@ fn ambiguous_names_report_candidates_in_both_formats() {
                 .iter()
                 .find(|c| c["pid"] == *pid)
                 .expect("live child is a candidate");
-            let started =
-                chrono::DateTime::from_timestamp(candidate["start_time"].as_i64().unwrap(), 0)
-                    .unwrap();
+            let started = jiff::Timestamp::new(candidate["start_time"].as_i64().unwrap(), 0)
+                .unwrap()
+                .to_string();
+            let started = started.replace('T', " ").replace('Z', " +00:00");
             assert!(text.contains(&pid.to_string()));
-            assert!(
-                text.contains(&started.format("%Y-%m-%d %H:%M:%S +00:00").to_string()),
-                "{text}"
-            );
+            assert!(text.contains(&started), "{text}");
         }
     }
 }

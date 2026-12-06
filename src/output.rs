@@ -1,5 +1,6 @@
 //! Plain terminal reports and explicit JSON. Writers propagate early pipe closure.
 
+use jiff::{Timestamp, tz::TimeZone};
 use serde::Serialize;
 use std::io::{self, IsTerminal, Write};
 
@@ -181,11 +182,14 @@ fn append_visibility(out: &mut String, metadata: &CollectionMetadata) {
 }
 
 pub fn print_sample_point(point: &SamplePoint, cancel: &Cancellation) -> Result<(), StopError> {
-    let time = chrono::DateTime::parse_from_rfc3339(&point.snapshot.collection.collected_at)
+    let time = point
+        .snapshot
+        .collection
+        .collected_at
+        .parse::<Timestamp>()
         .expect("collection timestamps are RFC 3339")
-        .with_timezone(&chrono::Local)
-        .format("%Y-%m-%d %H:%M:%S%.3f")
-        .to_string();
+        .to_zoned_datetime(TimeZone::system());
+    let time = time.strftime("%Y-%m-%d %H:%M:%S%.3f");
     let mut out = format!("Sample {}/{}  {time}\n", point.index, point.requested_count);
     let empty_message = if point.target_status.as_deref() == Some("no_longer_observed") {
         "Selected process no longer found"
@@ -221,10 +225,10 @@ pub fn print_no_match(
 fn format_start_time(timestamp: Option<u64>) -> String {
     timestamp
         .and_then(|s| i64::try_from(s).ok())
-        .and_then(|s| chrono::DateTime::from_timestamp(s, 0))
+        .and_then(|s| Timestamp::new(s, 0).ok())
         .map(|time| {
-            time.with_timezone(&chrono::Local)
-                .format("%Y-%m-%d %H:%M:%S %:z")
+            time.to_zoned_datetime(TimeZone::system())
+                .strftime("%Y-%m-%d %H:%M:%S %:z")
                 .to_string()
         })
         .unwrap_or_else(|| "n/a".into())
