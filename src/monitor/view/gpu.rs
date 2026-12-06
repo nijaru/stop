@@ -1,7 +1,7 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use stop::model::format_bytes_parts;
 use stop::output::safe;
@@ -78,16 +78,21 @@ pub(super) fn overview(
     percent_plot(frame, plot, app, metric, accent, label_style);
 }
 
-pub(super) fn memory(frame: &mut Frame, area: Rect, gpu: &Gpu) {
+pub(super) fn memory(frame: &mut Frame, area: Rect, gpu: &Gpu, color: bool) {
     let width = usize::from(area.width);
-    let mut label = memory_label(&gpu.memory, width);
+    let mut label = memory_label(&gpu.memory, width, accent(color));
+    if matches!(gpu.memory, Memory::Shared) {
+        label = label.style(MUTED);
+    }
     let name = safe(&gpu.name);
     let room = width.saturating_sub(label.width() + 2);
     if !name.is_empty() && (name.width() <= room || room >= 8) {
-        label.push_str("  ");
-        label.push_str(fit_name(&name, room).trim_end());
+        let name = fit_name(&name, room);
+        label
+            .spans
+            .push(Span::styled(format!("  {}", name.trim_end()), MUTED));
     }
-    frame.render_widget(Paragraph::new(Line::raw(label)).style(MUTED), area);
+    frame.render_widget(Paragraph::new(label), area);
 }
 
 pub(super) fn render(
@@ -118,7 +123,7 @@ pub(super) fn render(
                     metric(Counter::Busy),
                 ));
                 lines.push((
-                    Line::raw(memory_label(&gpu.memory, width)),
+                    memory_label(&gpu.memory, width, Style::default()),
                     match gpu.memory {
                         Memory::Dedicated { .. } => metric(Counter::Vram),
                         _ => None,
@@ -170,28 +175,30 @@ fn usage(value: Option<u8>) -> String {
     value.map_or_else(|| "—".into(), |value| format!("{value}%"))
 }
 
-fn memory_label(memory: &Memory, width: usize) -> String {
-    match *memory {
+fn memory_label(memory: &Memory, width: usize, vram_style: Style) -> Line<'static> {
+    const LABEL: &str = "VRAM ";
+    let value = match *memory {
         Memory::Dedicated { used, total } => {
             let full = vram(used, total);
-            if full.width() <= width {
+            if LABEL.len() + full.width() <= width {
                 full
             } else {
                 compact_vram(used, total)
             }
         }
-        Memory::DedicatedUnknown => "VRAM —".into(),
-        Memory::Shared => "Shared system memory".into(),
-    }
+        Memory::DedicatedUnknown => "—".into(),
+        Memory::Shared => return Line::raw("Shared system memory"),
+    };
+    Line::from(vec![Span::styled(LABEL, vram_style), Span::raw(value)])
 }
 
 fn vram(used: u64, total: u64) -> String {
     let (used, used_unit) = format_bytes_parts(used);
     let (total, total_unit) = format_bytes_parts(total);
     if used_unit == total_unit {
-        format!("VRAM {used} / {total} {total_unit}")
+        format!("{used} / {total} {total_unit}")
     } else {
-        format!("VRAM {used} {used_unit} / {total} {total_unit}")
+        format!("{used} {used_unit} / {total} {total_unit}")
     }
 }
 
@@ -201,8 +208,8 @@ fn compact_vram(used: u64, total: u64) -> String {
     let used_suffix = used_unit.as_bytes()[0] as char;
     let total_suffix = total_unit.as_bytes()[0] as char;
     if used_unit == total_unit {
-        format!("VRAM {used}/{total}{total_suffix}")
+        format!("{used}/{total}{total_suffix}")
     } else {
-        format!("VRAM {used}{used_suffix}/{total}{total_suffix}")
+        format!("{used}{used_suffix}/{total}{total_suffix}")
     }
 }

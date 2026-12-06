@@ -185,7 +185,7 @@ fn desktop(
         system(frame, cpu, app, SystemChart::Cpu, color, INLINE_LABEL_WIDTH);
         system(frame, ram, app, SystemChart::Ram, color, INLINE_LABEL_WIDTH);
         gpu::overview(frame, gpu_chart, app, summary, color, INLINE_LABEL_WIDTH);
-        gpu::memory(frame, memory, device);
+        gpu::memory(frame, memory, device, color);
     } else {
         charts(frame, primary, app, color);
     }
@@ -256,7 +256,7 @@ fn stacked(frame: &mut Frame, body: Rect, app: &App, color: bool) {
         area = rest;
         if area.height > reserved {
             let (memory, rest) = top(area, 1);
-            gpu::memory(frame, memory, device);
+            gpu::memory(frame, memory, device, color);
             area = rest;
         }
     }
