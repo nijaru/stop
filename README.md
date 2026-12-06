@@ -1,9 +1,9 @@
 # stop
 
-**stop** is a live terminal monitor for CPU, RAM, disk, network, and processes.
-On a phone, it shows compact CPU and RAM histories above the process list,
-with disk and network rates when there’s room. On desktop, CPU spans the
-top and the other histories sit beside a taller process list.
+**stop** is a live terminal monitor for CPU, RAM, GPU, disk, network, and processes.
+On a phone, CPU, RAM, and supported GPU histories stack above the process list,
+with disk and network rates when there’s room. On desktop, the CPU, RAM, and GPU
+charts sit across the top, with disk and network histories beside the processes.
 
 Run it on the Linux or macOS machine you want to monitor. From a phone or
 tablet, connect to that machine over SSH; stop monitors the host, not the
@@ -14,17 +14,17 @@ device running your terminal app. Stop does not terminate processes.
 With Rust 1.95 or newer:
 
 ```bash
-git clone https://github.com/nijaru/stop.git
-cd stop
-cargo install --path .
+cargo install stop-cli --locked
 stop
 ```
 
-The crate is named `stop-cli`; the installed command is `stop`. The dashboard
-is in the current source. To install the older, reports-only release:
+The crate is named `stop-cli`; the installed command is `stop`. To install
+from the current source instead:
 
 ```bash
-cargo install stop-cli --locked
+git clone https://github.com/nijaru/stop.git
+cd stop
+cargo install --path .
 ```
 
 ## Live dashboard
