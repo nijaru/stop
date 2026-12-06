@@ -12,6 +12,24 @@ use super::{BOLD, MUTED, across, compact_bytes, title, top};
 const SCALE_WIDTH: u16 = 6;
 const SUMMARY_WIDTH: u16 = 17;
 const TRACK: char = '┄';
+pub(super) const INLINE_LABEL_WIDTH: u16 = 12;
+
+#[derive(Clone, Copy)]
+pub(super) struct PlotColumns {
+    pub left: u16,
+    pub right: u16,
+}
+
+impl PlotColumns {
+    pub fn in_area(self, area: Rect) -> Rect {
+        Rect::new(
+            area.x + self.left,
+            area.y,
+            area.width - self.left - self.right,
+            area.height,
+        )
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum SystemChart {
@@ -50,11 +68,18 @@ pub(super) fn charts(frame: &mut Frame, area: Rect, app: &App, color: bool) {
     } else {
         top(area, area.height / 2)
     };
-    system(frame, cpu, app, SystemChart::Cpu, color);
-    system(frame, ram, app, SystemChart::Ram, color);
+    system(frame, cpu, app, SystemChart::Cpu, color, None);
+    system(frame, ram, app, SystemChart::Ram, color, None);
 }
 
-pub(super) fn system(frame: &mut Frame, area: Rect, app: &App, kind: SystemChart, color: bool) {
+pub(super) fn system(
+    frame: &mut Frame,
+    area: Rect,
+    app: &App,
+    kind: SystemChart,
+    color: bool,
+    columns: Option<PlotColumns>,
+) {
     let reading = app.reading.as_ref().map(|r| &r.data.system);
     let memory = reading.filter(|m| m.memory_total_bytes > 0);
     let gauge = match kind {
@@ -75,7 +100,7 @@ pub(super) fn system(frame: &mut Frame, area: Rect, app: &App, kind: SystemChart
             highlight: Color::LightMagenta,
         },
     };
-    chart(frame, area, app, gauge, color);
+    chart(frame, area, app, gauge, color, columns);
 }
 
 struct Gauge<'a> {
@@ -87,7 +112,14 @@ struct Gauge<'a> {
     highlight: Color,
 }
 
-fn chart(frame: &mut Frame, area: Rect, app: &App, gauge: Gauge<'_>, color: bool) {
+fn chart(
+    frame: &mut Frame,
+    area: Rect,
+    app: &App,
+    gauge: Gauge<'_>,
+    color: bool,
+    columns: Option<PlotColumns>,
+) {
     let Gauge {
         name,
         metric,
@@ -108,10 +140,15 @@ fn chart(frame: &mut Frame, area: Rect, app: &App, gauge: Gauge<'_>, color: bool
         style
     };
     if area.height == 1 {
-        let (label, _, plot) = across(area, 11, 1);
+        let plot = columns
+            .unwrap_or(PlotColumns {
+                left: INLINE_LABEL_WIDTH,
+                right: 0,
+            })
+            .in_area(area);
         title(
             frame,
-            label,
+            area,
             &format!("{name} {}", percent(now)),
             "",
             style.patch(BOLD),
@@ -125,13 +162,17 @@ fn chart(frame: &mut Frame, area: Rect, app: &App, gauge: Gauge<'_>, color: bool
 
     // Leave at least 30 plot columns (60 dots after the scale) before using a
     // separate readout. It takes width, not rows from the process table.
-    let with_summary = area.height >= 7 && area.width >= SCALE_WIDTH + 30 + 1 + SUMMARY_WIDTH;
+    let with_summary =
+        columns.is_none() && area.height >= 7 && area.width >= SCALE_WIDTH + 30 + 1 + SUMMARY_WIDTH;
     let (panel, divider, summary) = if with_summary {
         across(area, area.width - SUMMARY_WIDTH - 1, 1)
     } else {
         across(area, area.width, 0)
     };
-    let (heading, graph) = top(panel, 1);
+    let (mut heading, graph) = top(panel, 1);
+    if let Some(columns) = columns {
+        heading.width -= columns.right;
+    }
     if with_summary {
         panel_title(frame, heading, name, &timeline, style);
     } else {
@@ -160,6 +201,7 @@ fn chart(frame: &mut Frame, area: Rect, app: &App, gauge: Gauge<'_>, color: bool
         title(frame, heading, &label, suffix, style.patch(BOLD));
     }
 
+    let graph = columns.map_or(graph, |columns| columns.in_area(graph));
     let peaks = percent_plot(frame, graph, app, Some(metric), style, bright);
     if with_summary {
         let peak = peaks.iter().flatten().copied().reduce(f32::max);

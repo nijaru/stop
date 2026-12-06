@@ -9,7 +9,28 @@ use unicode_width::UnicodeWidthStr;
 
 use super::super::gpu::{Counter, Gpu, Memory, Reading};
 use super::super::state::{App, HISTORY_SECS, Metric};
-use super::{BOLD, MUTED, activity::fit_name, graph::percent_plot, title, top};
+use super::{
+    BOLD, MUTED,
+    activity::fit_name,
+    graph::{INLINE_LABEL_WIDTH, PlotColumns, percent_plot},
+    title, top,
+};
+
+const HINT: &str = "[v]";
+
+pub(super) fn compact_columns(count: usize) -> PlotColumns {
+    // Reserve enough room for the widest device number and percent before the
+    // plot, and the key hint after it. Don't shift on changes in utilization.
+    let numbered = if count > 1 {
+        2 + count.ilog10() as u16
+    } else {
+        0
+    };
+    PlotColumns {
+        left: INLINE_LABEL_WIDTH.max(9 + numbered),
+        right: HINT.len() as u16 + 1,
+    }
+}
 
 pub(super) fn busiest(app: &App) -> Option<(usize, usize, &Gpu)> {
     let Reading::Devices(gpus) = app.graphics()? else {
@@ -32,6 +53,7 @@ pub(super) fn overview(
     app: &App,
     summary: (usize, usize, &Gpu),
     color: bool,
+    columns: Option<PlotColumns>,
 ) {
     let (index, count, gpu) = summary;
     let (heading, rest) = top(area, 1);
@@ -40,7 +62,6 @@ pub(super) fn overview(
     } else {
         "GPU".into()
     };
-    const HINT: &str = "[v]";
     let busy = format!("{device} {}", usage(gpu.busy));
     let accent = accent(color);
     let label_style = accent.patch(BOLD);
@@ -57,11 +78,10 @@ pub(super) fn overview(
         percent_plot(frame, plot, app, metric, accent, label_style);
         detail
     } else {
-        // Reserve four cells for usage so the sparkline doesn't shift at 10% or 100%.
-        let start = device.width() + 6;
         title(frame, heading, &busy, HINT, label_style);
-        let width = usize::from(area.width).saturating_sub(start + HINT.len() + 1);
-        let plot = Rect::new(area.x + start as u16, area.y, width as u16, 1);
+        let plot = columns
+            .unwrap_or_else(|| compact_columns(count))
+            .in_area(heading);
         percent_plot(frame, plot, app, metric, accent, label_style);
         rest
     };

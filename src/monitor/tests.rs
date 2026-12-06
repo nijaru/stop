@@ -546,7 +546,8 @@ fn gpu_sparkline_keeps_its_columns_when_usage_changes() {
             engines: vec![],
         }]);
         app.observe(sample);
-        let screen = draw(&app, 45, 16);
+        // Leave enough columns for one history bin per second.
+        let screen = draw(&app, 48, 16);
         let meter_row = screen
             .iter()
             .position(|row| row.starts_with("GPU"))
@@ -566,6 +567,55 @@ fn gpu_sparkline_keeps_its_columns_when_usage_changes() {
             // last cell. The missing newest sample leaves its right half blank.
             assert!(row.contains('—') && plot.ends_with('⡇'), "{row}");
         }
+    }
+}
+
+#[test]
+fn stacked_histories_put_the_same_samples_in_the_same_columns() {
+    use super::gpu::{Gpu, Memory, Reading as GpuReading};
+
+    let mut app = App::default();
+    let start = Instant::now();
+    for second in 0..=25 {
+        let mut sample = reading(start + Duration::from_secs(second), Some(50.0), vec![]);
+        sample.graphics = GpuReading::Devices(
+            (1..=10)
+                .map(|index| Gpu {
+                    id: Some(index.to_string()),
+                    name: "Adapter".into(),
+                    busy: Some(if index == 10 { 80 } else { 0 }),
+                    memory: Memory::Shared,
+                    engines: vec![],
+                })
+                .collect(),
+        );
+        app.observe(sample);
+    }
+    for (width, height) in [(24, 9), (32, 16), (45, 37)] {
+        let rows = draw(&app, width, height);
+        let index = |label| rows.iter().position(|row| row.starts_with(label)).unwrap();
+        let (cpu, ram, gpu) = (index("CPU"), index("RAM"), index("GPU 10"));
+        let columns = |rows: &[String]| {
+            let mut measured = vec![false; usize::from(width)];
+            for row in rows {
+                for (column, cell) in row.chars().enumerate() {
+                    measured[column] |= braille(cell);
+                }
+            }
+            measured
+        };
+        let gpu_columns = columns(&rows[gpu..=gpu]);
+        assert!(gpu_columns.iter().any(|&sample| sample));
+        assert_eq!(
+            columns(&rows[cpu..ram]),
+            gpu_columns,
+            "{width}×{height}: {rows:?}"
+        );
+        assert_eq!(
+            columns(&rows[ram..gpu]),
+            gpu_columns,
+            "{width}×{height}: {rows:?}"
+        );
     }
 }
 

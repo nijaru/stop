@@ -181,9 +181,9 @@ fn desktop(
         // Line up the plot baselines; the GPU has a memory readout underneath.
         let (cpu, _) = top(cpu, cpu.height - 1);
         let (ram, _) = top(ram, ram.height - 1);
-        system(frame, cpu, app, SystemChart::Cpu, color);
-        system(frame, ram, app, SystemChart::Ram, color);
-        gpu::overview(frame, gpu_area, app, summary, color);
+        system(frame, cpu, app, SystemChart::Cpu, color, None);
+        system(frame, ram, app, SystemChart::Ram, color, None);
+        gpu::overview(frame, gpu_area, app, summary, color, None);
     } else {
         charts(frame, primary, app, color);
     }
@@ -222,30 +222,19 @@ fn desktop(
 }
 
 fn stacked(frame: &mut Frame, body: Rect, app: &App, color: bool) {
-    let (graphs, lower) = top(body, stacked_chart_height(body));
-    if graphs.height == 2 {
-        let (cpu, ram) = top(graphs, 1);
-        system(frame, cpu, app, SystemChart::Cpu, color);
-        system(frame, ram, app, SystemChart::Ram, color);
+    let (graphs, mut area) = top(body, stacked_chart_height(body));
+    let graphics = gpu::busiest(app);
+    // Stacked plots share both ends of the time axis, including the space
+    // the GPU needs for its live reading and shortcut.
+    let columns = graphics.map(|(_, count, _)| gpu::compact_columns(count));
+    if graphs.height == 2 || graphs.width < 64 {
+        let (cpu, ram) = top(graphs, graphs.height / 2);
+        system(frame, cpu, app, SystemChart::Cpu, color, columns);
+        system(frame, ram, app, SystemChart::Ram, color, columns);
     } else {
         charts(frame, graphs, app, color);
     }
-    stacked_processes(frame, lower, app, color);
-}
 
-fn stacked_chart_height(body: Rect) -> u16 {
-    // Spend surplus height on readable plots, not just more process rows, but
-    // keep phone plots compact so the process list keeps its rows.
-    // Narrow plots stack, so give them equal heights and room for the rate strip.
-    if body.width >= 64 {
-        body.height.saturating_sub(13).clamp(2, 8)
-    } else {
-        body.height.saturating_sub(15).clamp(2, 6) / 2 * 2
-    }
-}
-
-fn stacked_processes(frame: &mut Frame, mut area: Rect, app: &App, color: bool) {
-    let graphics = gpu::busiest(app);
     let summary_rows = if area.width >= 64 { 1 } else { 2 };
     // Keep the I/O summary when at least two processes still fit on GPU hosts.
     let minimum = if graphics.is_some() { 4 } else { 5 };
@@ -257,7 +246,7 @@ fn stacked_processes(frame: &mut Frame, mut area: Rect, app: &App, color: bool) 
             .saturating_sub(summary_rows + minimum)
             .clamp(1, 2);
         let (row, rest) = top(area, rows);
-        gpu::overview(frame, row, app, summary, color);
+        gpu::overview(frame, row, app, summary, color, columns);
         area = rest;
     }
     if area.height >= summary_rows + minimum {
@@ -266,6 +255,17 @@ fn stacked_processes(frame: &mut Frame, mut area: Rect, app: &App, color: bool) 
         area = inventory;
     }
     processes(frame, area, app);
+}
+
+fn stacked_chart_height(body: Rect) -> u16 {
+    // Spend surplus height on readable plots, not just more process rows, but
+    // keep phone plots compact so the process list keeps its rows.
+    // Narrow plots stack, so give them equal heights and room for the rate strip.
+    if body.width >= 64 {
+        body.height.saturating_sub(13).clamp(2, 8)
+    } else {
+        body.height.saturating_sub(15).clamp(2, 6) / 2 * 2
+    }
 }
 
 fn top(area: Rect, height: u16) -> (Rect, Rect) {
