@@ -26,14 +26,9 @@ pub(super) fn busiest(app: &App) -> Option<(usize, usize, &Gpu)> {
     Some((index + 1, gpus.len(), device))
 }
 
-pub(super) fn overview(
-    frame: &mut Frame,
-    area: Rect,
-    summary: (usize, usize, &Gpu),
-    color: bool,
-    detail: bool,
-) {
+pub(super) fn overview(frame: &mut Frame, area: Rect, summary: (usize, usize, &Gpu), color: bool) {
     let (index, count, gpu) = summary;
+    let (meter, detail) = super::top(area, 1);
     let device = if count > 1 {
         format!("GPU {index}")
     } else {
@@ -45,7 +40,7 @@ pub(super) fn overview(
     let busy = format!("{device} {:<4}", usage(gpu.busy));
     let room = usize::from(area.width).saturating_sub(busy.width() + HINT.len() + 1);
     let memory = match gpu.memory {
-        Memory::Dedicated { used, total } if room > 1 => {
+        Memory::Dedicated { used, total } if detail.height == 0 && room > 1 => {
             let available = room - 1;
             let full = vram(used, total);
             let compact = compact_vram(used, total);
@@ -75,8 +70,7 @@ pub(super) fn overview(
     } else {
         BOLD
     };
-    let meter_showed_memory = !memory.is_empty();
-    let room = room.saturating_sub(memory.width() + usize::from(meter_showed_memory));
+    let room = room.saturating_sub(memory.width() + usize::from(!memory.is_empty()));
     let mut line = vec![Span::styled(busy, style)];
     if let Some(value) = gpu.busy.filter(|_| room > MIN_METER) {
         let width = room - 1;
@@ -93,44 +87,18 @@ pub(super) fn overview(
     }
     line.push(Span::raw(" "));
     line.push(Span::styled(HINT, MUTED));
-    let (meter, detail_row) = if detail && area.height >= 2 {
-        let (meter, detail) = super::top(area, 1);
-        (meter, Some(detail))
-    } else {
-        (area, None)
-    };
     frame.render_widget(Paragraph::new(Line::from(line)), meter);
-    if let Some(row) = detail_row {
-        // The meter line trades detail for width; the second line carries the
-        // device name and whatever memory detail the meter could not show.
-        let width = usize::from(row.width);
-        let mut suffix = String::new();
-        if !meter_showed_memory {
-            let memory = match gpu.memory {
-                Memory::Dedicated { used, total } => {
-                    let full = vram(used, total);
-                    if full.width() + 3 <= width {
-                        full
-                    } else {
-                        compact_vram(used, total)
-                    }
-                }
-                Memory::DedicatedUnknown => "VRAM —".into(),
-                Memory::Shared => "shared system memory".into(),
-            };
-            // The " · " separator takes three columns; drop memory when it cannot fit.
-            if memory.width() + 3 <= width {
-                suffix = format!(" · {memory}");
-            }
+    if detail.height > 0 {
+        // Give memory its own row and show the device name in the space left over.
+        let width = usize::from(detail.width);
+        let mut label = memory_label(&gpu.memory, width);
+        let name = safe(&gpu.name);
+        let room = width.saturating_sub(label.width() + 2);
+        if !name.is_empty() && (name.width() <= room || room >= 8) {
+            label.push_str("  ");
+            label.push_str(fit_name(&name, room).trim_end());
         }
-        let name = if count > 1 {
-            format!("GPU {index} {}", safe(&gpu.name))
-        } else {
-            safe(&gpu.name).to_owned()
-        };
-        let room = width.saturating_sub(suffix.width());
-        let label = format!("{}{suffix}", fit_name(&name, room).trim_end());
-        frame.render_widget(Paragraph::new(Line::raw(label)).style(MUTED), row);
+        frame.render_widget(Paragraph::new(Line::raw(label)).style(MUTED), detail);
     }
 }
 
@@ -155,19 +123,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, offset: usize) ->
                     BOLD,
                 ));
                 lines.push(Line::raw(format!("GPU usage {}", usage(gpu.busy))));
-                let memory = match gpu.memory {
-                    Memory::Dedicated { used, total } => {
-                        let label = vram(used, total);
-                        if label.width() <= width {
-                            label
-                        } else {
-                            compact_vram(used, total)
-                        }
-                    }
-                    Memory::DedicatedUnknown => "VRAM —".into(),
-                    Memory::Shared => "Shared system memory".into(),
-                };
-                lines.push(Line::raw(memory));
+                lines.push(Line::raw(memory_label(&gpu.memory, width)));
             }
         }
         Some(Reading::Devices(_)) => lines.push(Line::styled("No supported GPU found", MUTED)),
@@ -192,6 +148,21 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, offset: usize) ->
 
 fn usage(value: Option<u8>) -> String {
     value.map_or_else(|| "—".into(), |value| format!("{value}%"))
+}
+
+fn memory_label(memory: &Memory, width: usize) -> String {
+    match *memory {
+        Memory::Dedicated { used, total } => {
+            let full = vram(used, total);
+            if full.width() <= width {
+                full
+            } else {
+                compact_vram(used, total)
+            }
+        }
+        Memory::DedicatedUnknown => "VRAM —".into(),
+        Memory::Shared => "Shared system memory".into(),
+    }
 }
 
 fn vram(used: u64, total: u64) -> String {

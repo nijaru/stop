@@ -545,8 +545,14 @@ fn gpu_meter_uses_the_shared_memory_rows_spare_width_without_moving() {
         }]);
         app.observe(sample);
         let screen = draw(&app, 45, 37);
-        let row = screen.iter().find(|row| row.starts_with("GPU")).unwrap();
+        let meter_row = screen
+            .iter()
+            .position(|row| row.starts_with("GPU"))
+            .unwrap();
+        let row = &screen[meter_row];
         assert!(row.ends_with("[v]") && !row.contains("VRAM"), "{row}");
+        let memory = &screen[meter_row + 1];
+        assert!(memory.starts_with("Shared system memory") && memory.contains("Apple M3 Max"));
         let meter = row.chars().position(|cell| matches!(cell, '█' | '·'));
         if busy.is_some() {
             assert!(meter.is_some());
@@ -598,9 +604,27 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
             .count(),
         2
     );
-    let regular_overview = draw(&app, 32, 16).join("\n");
-    for label in ["GPU 1 0%", "VRAM", "Disk", "Net", "worker"] {
-        assert!(regular_overview.contains(label), "{regular_overview}");
+    for (width, height) in [(24, 12), (32, 16), (45, 37)] {
+        let overview = draw(&app, width, height);
+        let meter = overview
+            .iter()
+            .position(|row| row.starts_with("GPU 1 0%"))
+            .unwrap();
+        // Dedicated VRAM no longer takes columns away from the phone's meter.
+        let usage = &overview[meter];
+        assert!(usage.ends_with("[v]") && !usage.contains("VRAM"), "{usage}");
+        assert_eq!(
+            usage.chars().filter(|&cell| cell == '·').count(),
+            usize::from(width) - 15,
+            "{usage}"
+        );
+        assert!(overview[meter + 1].starts_with("VRAM 22.0 / 24.0 GiB"));
+        for label in ["Disk", "Net", "worker"] {
+            assert!(
+                overview.iter().any(|row| row.contains(label)),
+                "{overview:?}"
+            );
+        }
     }
     let portrait = draw(&app, 45, 37);
     assert!(portrait[0].contains("gpu-host"));
@@ -623,11 +647,10 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
             "{portrait:?}"
         );
     }
-    // The second GPU line names the device when the meter already shows VRAM.
     assert!(
         portrait
             .iter()
-            .any(|row| row.contains("NVIDIA GeForce RTX 4090")),
+            .any(|row| row.starts_with("VRAM") && row.ends_with("NVIDIA GeForce RTX 4090")),
         "{portrait:?}"
     );
     assert_eq!(
@@ -638,7 +661,7 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
     assert_eq!(wide.iter().filter(|row| row.contains("worker")).count(), 19);
     assert!(
         wide.iter()
-            .any(|row| row.starts_with("GPU 1 0%") && row.contains("[v]"))
+            .any(|row| row.starts_with("GPU 1 0%") && row.contains("VRAM") && row.contains("[v]"))
     );
     key(&mut app, KeyCode::Char('g'));
     key(&mut app, KeyCode::Char('v'));
