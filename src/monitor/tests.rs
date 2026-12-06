@@ -530,6 +530,53 @@ fn host_summary_and_cpu_page_work_without_changing_the_phone_overview() {
 }
 
 #[test]
+fn vram_label_shares_the_gpu_color_without_tinting_the_value() {
+    use ratatui::style::{Color, Modifier};
+
+    use super::gpu::{Gpu, Memory, Reading as GpuReading};
+
+    let mut app = App::default();
+    let mut sample = reading(Instant::now(), Some(0.0), vec![]);
+    sample.graphics = GpuReading::Devices(vec![Gpu {
+        id: Some("gpu".into()),
+        name: "Adapter".into(),
+        busy: Some(0),
+        memory: Memory::Dedicated {
+            used: 22 << 30,
+            total: 24 << 30,
+        },
+        engines: vec![],
+    }]);
+    app.observe(sample);
+    let mut terminal = Terminal::new(TestBackend::new(45, 37)).unwrap();
+    for (color, accent) in [(true, Color::LightGreen), (false, Color::Reset)] {
+        terminal
+            .draw(|frame| {
+                view::render(frame, &app, color);
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let row_starting_with = |a, b| {
+            (0..37)
+                .find(|&y| buffer[(0, y)].symbol() == a && buffer[(1, y)].symbol() == b)
+                .unwrap()
+        };
+        let gpu = row_starting_with("G", "P");
+        let vram = row_starting_with("V", "R");
+        assert_eq!(buffer[(0, gpu)].fg, accent);
+        assert!((0..4).all(|x| buffer[(x, vram)].fg == accent));
+        let value = &buffer[(5, vram)];
+        assert_eq!(value.symbol(), "2");
+        assert_eq!(value.fg, Color::Reset);
+        assert!(!value.modifier.contains(Modifier::DIM));
+        let name = &buffer[(22, vram)];
+        assert_eq!(name.symbol(), "A");
+        assert_eq!(name.fg, Color::Reset);
+        assert!(name.modifier.contains(Modifier::DIM));
+    }
+}
+
+#[test]
 fn gpu_sparkline_keeps_its_columns_when_usage_changes() {
     use super::gpu::{Gpu, Memory, Reading as GpuReading};
 
