@@ -385,11 +385,11 @@ fn both_graphs_and_process_rows_fit_on_a_phone_sized_terminal() {
     let screen = draw(&app, 32, 16);
     assert!(screen[0].contains("60s"), "{screen:?}");
     assert!(
-        screen[1].starts_with("CPU 80.0%") && screen[1].ends_with(braille),
+        screen[1].starts_with("CPU  80.0%") && screen[2].ends_with(braille),
         "{screen:?}"
     );
     assert!(
-        screen[2].starts_with("RAM 75.0%") && screen[2].ends_with(braille),
+        screen[3].starts_with("RAM  12.0 / 16.0 GiB") && screen[4].ends_with(braille),
         "{screen:?}"
     );
     let rows = |screen: &[String]| {
@@ -398,9 +398,9 @@ fn both_graphs_and_process_rows_fit_on_a_phone_sized_terminal() {
             .filter(|line| line.contains("background"))
             .count()
     };
-    assert_eq!(rows(&screen), 8);
+    assert_eq!(rows(&screen), 6);
     assert!(screen[15].contains("? help q"));
-    assert_eq!(rows(&draw(&app, 30, 13)), 5);
+    assert_eq!(rows(&draw(&app, 30, 13)), 3);
     let compact = draw(&app, 24, 9);
     assert!(compact[8].contains("? help q"));
     assert!(
@@ -547,19 +547,19 @@ fn gpu_sparkline_keeps_its_columns_when_usage_changes() {
         }]);
         app.observe(sample);
         // Leave enough columns for one history bin per second.
-        let screen = draw(&app, 48, 16);
+        let screen = draw(&app, 48, 12);
         let meter_row = screen
             .iter()
             .position(|row| row.starts_with("GPU"))
             .unwrap();
         let row = &screen[meter_row];
-        assert!(row.ends_with("[v]") && !row.contains("VRAM"), "{row}");
+        assert!(screen.last().unwrap().contains("v GPU") && !row.contains("VRAM"));
         let memory = &screen[meter_row + 1];
         assert!(memory.starts_with("Shared system memory") && memory.contains("Apple M3 Max"));
         let first = row.chars().position(|cell| cell == '┄' || braille(cell));
         assert!(first.is_some() && row.contains(braille), "{row}");
         assert_eq!(*first_column.get_or_insert(first), first);
-        let plot = row.strip_suffix("[v]").unwrap().trim_end();
+        let plot = row;
         if busy.is_some() {
             assert!(plot.ends_with(braille), "{plot}");
         } else {
@@ -591,7 +591,13 @@ fn stacked_histories_put_the_same_samples_in_the_same_columns() {
         );
         app.observe(sample);
     }
-    for (width, height) in [(24, 9), (32, 16), (45, 37)] {
+    for (width, height, full_width) in [
+        (24, 9, false),
+        (24, 12, false),
+        (32, 16, true),
+        (45, 37, true),
+        (80, 14, true),
+    ] {
         let rows = draw(&app, width, height);
         let index = |label| rows.iter().position(|row| row.starts_with(label)).unwrap();
         let (cpu, ram, gpu) = (index("CPU"), index("RAM"), index("GPU 10"));
@@ -604,8 +610,23 @@ fn stacked_histories_put_the_same_samples_in_the_same_columns() {
             }
             measured
         };
-        let gpu_columns = columns(&rows[gpu..=gpu]);
-        assert!(gpu_columns.iter().any(|&sample| sample));
+        let plot_height = ram - cpu;
+        assert_eq!(gpu - ram, plot_height);
+        let gpu_columns = columns(&rows[gpu..gpu + plot_height]);
+        assert_eq!(gpu_columns.last(), Some(&true));
+        for heading in [cpu, ram, gpu] {
+            if full_width {
+                assert!(!rows[heading].contains(braille));
+                let baseline = &rows[heading + plot_height - 1];
+                assert!(
+                    baseline.starts_with('┄') && baseline.ends_with(braille),
+                    "{baseline}"
+                );
+            } else {
+                assert_eq!(plot_height, 1);
+                assert!(rows[heading].ends_with(braille));
+            }
+        }
         assert_eq!(
             columns(&rows[cpu..ram]),
             gpu_columns,
@@ -696,9 +717,7 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
     assert!(
         narrow_overview
             .iter()
-            .any(|line| line.starts_with("GPU 1 0%")
-                && line.contains(braille)
-                && line.ends_with("[v]"))
+            .any(|line| line.starts_with("GPU 1 0%") && line.ends_with(braille))
     );
     assert_eq!(
         narrow_overview
@@ -709,17 +728,16 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
     );
     for (width, height) in [(24, 12), (32, 16), (45, 37), (80, 16)] {
         let overview = draw(&app, width, height);
-        let meter = overview
+        let gpu = overview
             .iter()
-            .position(|row| row.starts_with("GPU 1 0%"))
+            .position(|row| row.starts_with("GPU 1"))
             .unwrap();
-        // The current percentage and sparkline share the whole row, including portrait.
-        let usage = &overview[meter];
-        assert!(
-            usage.ends_with("[v]") && usage.contains(braille) && !usage.contains("VRAM"),
-            "{usage}"
-        );
-        assert!(overview[meter + 1].starts_with("VRAM 22.0 / 24.0 GiB"));
+        let memory = overview
+            .iter()
+            .position(|row| row.starts_with("VRAM 22.0 / 24.0 GiB"))
+            .unwrap();
+        assert!(memory > gpu);
+        assert!(overview.last().unwrap().contains("v GPU"));
         for label in ["Disk", "Net", "worker"] {
             assert!(
                 overview.iter().any(|row| row.contains(label)),
@@ -742,7 +760,7 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
         !portrait.iter().any(|row| row.contains("100% ┤")),
         "{portrait:?}"
     );
-    for prefix in ["GPU 1 0%", "Disk", "Net"] {
+    for prefix in ["GPU 1  0%", "Disk", "Net"] {
         assert!(
             portrait.iter().any(|row| row.starts_with(prefix)),
             "{portrait:?}"
@@ -768,8 +786,8 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
         assert!(
             desktop[1].starts_with("CPU")
                 && desktop[1].contains("RAM")
-                && desktop[1].contains("GPU 1 0%")
-                && desktop[1].ends_with("[v]")
+                && desktop[1].contains("GPU 1  0%")
+                && desktop[1].ends_with("60s → now")
         );
         assert!(
             desktop

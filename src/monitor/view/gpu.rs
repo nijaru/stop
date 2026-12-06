@@ -10,26 +10,21 @@ use unicode_width::UnicodeWidthStr;
 use super::super::gpu::{Counter, Gpu, Memory, Reading};
 use super::super::state::{App, HISTORY_SECS, Metric};
 use super::{
-    BOLD, MUTED,
+    BOLD, MUTED, across,
     activity::fit_name,
-    graph::{INLINE_LABEL_WIDTH, PlotColumns, percent_plot},
+    graph::{INLINE_LABEL_WIDTH, percent_plot},
     title, top,
 };
 
-const HINT: &str = "[v]";
-
-pub(super) fn compact_columns(count: usize) -> PlotColumns {
-    // Reserve enough room for the widest device number and percent before the
-    // plot, and the key hint after it. Don't shift on changes in utilization.
+pub(super) fn inline_label_width(count: usize) -> u16 {
+    // Allow the widest device number and percentage without moving the plot
+    // when a different GPU is busiest.
     let numbered = if count > 1 {
         2 + count.ilog10() as u16
     } else {
         0
     };
-    PlotColumns {
-        left: INLINE_LABEL_WIDTH.max(9 + numbered),
-        right: HINT.len() as u16 + 1,
-    }
+    INLINE_LABEL_WIDTH.max(9 + numbered)
 }
 
 pub(super) fn busiest(app: &App) -> Option<(usize, usize, &Gpu)> {
@@ -53,49 +48,46 @@ pub(super) fn overview(
     app: &App,
     summary: (usize, usize, &Gpu),
     color: bool,
-    columns: Option<PlotColumns>,
+    inline_label_width: u16,
 ) {
     let (index, count, gpu) = summary;
-    let (heading, rest) = top(area, 1);
     let device = if count > 1 {
         format!("GPU {index}")
     } else {
         "GPU".into()
     };
-    let busy = format!("{device} {}", usage(gpu.busy));
     let accent = accent(color);
     let label_style = accent.patch(BOLD);
     let metric = gpu.id.as_deref().map(|id| Metric::Gpu(id, Counter::Busy));
-    let detail = if rest.height >= 2 {
+    let value = usage(gpu.busy);
+    let plot = if area.height == 1 {
+        let (label, _, plot) = across(area, inline_label_width, 0);
+        title(frame, label, &format!("{device} {value}"), "", label_style);
+        plot
+    } else {
+        let (heading, plot) = top(area, 1);
         title(
             frame,
             heading,
-            &busy,
-            &format!("{HISTORY_SECS}s → now {HINT}"),
+            &format!("{device}  {value}"),
+            &format!("{HISTORY_SECS}s → now"),
             label_style,
         );
-        let (plot, detail) = top(rest, rest.height - 1);
-        percent_plot(frame, plot, app, metric, accent, label_style);
-        detail
-    } else {
-        title(frame, heading, &busy, HINT, label_style);
-        let plot = columns
-            .unwrap_or_else(|| compact_columns(count))
-            .in_area(heading);
-        percent_plot(frame, plot, app, metric, accent, label_style);
-        rest
+        plot
     };
-    if detail.height > 0 {
-        let width = usize::from(detail.width);
-        let mut label = memory_label(&gpu.memory, width);
-        let name = safe(&gpu.name);
-        let room = width.saturating_sub(label.width() + 2);
-        if !name.is_empty() && (name.width() <= room || room >= 8) {
-            label.push_str("  ");
-            label.push_str(fit_name(&name, room).trim_end());
-        }
-        frame.render_widget(Paragraph::new(Line::raw(label)).style(MUTED), detail);
+    percent_plot(frame, plot, app, metric, accent, label_style);
+}
+
+pub(super) fn memory(frame: &mut Frame, area: Rect, gpu: &Gpu) {
+    let width = usize::from(area.width);
+    let mut label = memory_label(&gpu.memory, width);
+    let name = safe(&gpu.name);
+    let room = width.saturating_sub(label.width() + 2);
+    if !name.is_empty() && (name.width() <= room || room >= 8) {
+        label.push_str("  ");
+        label.push_str(fit_name(&name, room).trim_end());
     }
+    frame.render_widget(Paragraph::new(Line::raw(label)).style(MUTED), area);
 }
 
 pub(super) fn render(

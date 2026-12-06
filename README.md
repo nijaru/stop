@@ -31,8 +31,8 @@ cargo install stop-cli --locked
 
 Run `stop` in an interactive terminal. The overview fits in 24 columns
 by 9 rows, with CPU and RAM sparklines and three process rows at that minimum
-(two when the GPU summary is visible). Taller terminals make room for larger
-CPU and RAM plots. If an on-screen keyboard leaves fewer rows, the dashboard gives that space
+(two when the GPU summary is visible). Taller terminals give CPU, RAM, and GPU
+their own headings and full-width histories when stacked. If an on-screen keyboard leaves fewer rows, the dashboard gives that space
 to the process list and filter. `stty size` prints rows first, then columns.
 Resizing does not reset the charts, filter, or selection. Press `?` to
 look up keys without leaving the current view.
@@ -66,10 +66,10 @@ Sorting ranks siblings; filtering keeps matching processes and their
 ancestors, temporarily opening folded branches.
 
 The overview shows current utilization and 60 seconds of history for the
-busiest GPU. On narrow terminals, the history is a sparkline beside the
-current percentage. On wide terminals it sits next to CPU and RAM, with disk
-and network histories beside the process list. GPU memory gets its own line
-when there's room.
+busiest GPU. On narrow terminals, CPU, RAM, and GPU stack with a shared time
+axis. When height is tight, all three switch to inline sparklines. On wide
+terminals the charts sit side by side, with disk and network histories beside
+the process list. GPU memory gets its own line when there's room.
 
 Press `v` to see each GPU separately. On Linux, NVML can report NVIDIA GPU
 utilization, dedicated VRAM, memory I/O, and video encoder and decoder
