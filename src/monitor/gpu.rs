@@ -33,10 +33,48 @@ pub(super) enum Reading {
     Devices(Vec<Gpu>),
 }
 
+impl Reading {
+    pub fn percent(&self, id: &str, counter: Counter) -> Option<f32> {
+        let Self::Devices(devices) = self else {
+            return None;
+        };
+        let gpu = devices.iter().find(|gpu| gpu.id.as_deref() == Some(id))?;
+        match counter {
+            Counter::Busy => gpu.busy.map(f32::from),
+            Counter::Vram => match gpu.memory {
+                Memory::Dedicated { used, total } => {
+                    Some((100.0 * used as f64 / total as f64) as f32)
+                }
+                _ => None,
+            },
+            Counter::Engine(name) => gpu
+                .engines
+                .iter()
+                .find(|engine| engine.name == name)
+                .map(|engine| f32::from(engine.busy)),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Counter {
+    Busy,
+    Vram,
+    Engine(&'static str),
+}
+
 pub(super) struct Gpu {
+    // History must not join readings by enumeration order or a display name.
+    pub id: Option<String>,
     pub name: String,
     pub busy: Option<u8>,
     pub memory: Memory,
+    pub engines: Vec<Engine>,
+}
+
+pub(super) struct Engine {
+    pub name: &'static str,
+    pub busy: u8,
 }
 
 // Each platform constructs only the kinds its devices report.
