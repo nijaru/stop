@@ -26,7 +26,13 @@ pub(super) fn busiest(app: &App) -> Option<(usize, usize, &Gpu)> {
     Some((index + 1, gpus.len(), device))
 }
 
-pub(super) fn overview(frame: &mut Frame, area: Rect, summary: (usize, usize, &Gpu), color: bool) {
+pub(super) fn overview(
+    frame: &mut Frame,
+    area: Rect,
+    summary: (usize, usize, &Gpu),
+    color: bool,
+    detail: bool,
+) {
     let (index, count, gpu) = summary;
     let device = if count > 1 {
         format!("GPU {index}")
@@ -69,7 +75,8 @@ pub(super) fn overview(frame: &mut Frame, area: Rect, summary: (usize, usize, &G
     } else {
         BOLD
     };
-    let room = room.saturating_sub(memory.width() + usize::from(!memory.is_empty()));
+    let meter_showed_memory = !memory.is_empty();
+    let room = room.saturating_sub(memory.width() + usize::from(meter_showed_memory));
     let mut line = vec![Span::styled(busy, style)];
     if let Some(value) = gpu.busy.filter(|_| room > MIN_METER) {
         let width = room - 1;
@@ -86,7 +93,45 @@ pub(super) fn overview(frame: &mut Frame, area: Rect, summary: (usize, usize, &G
     }
     line.push(Span::raw(" "));
     line.push(Span::styled(HINT, MUTED));
-    frame.render_widget(Paragraph::new(Line::from(line)), area);
+    let (meter, detail_row) = if detail && area.height >= 2 {
+        let (meter, detail) = super::top(area, 1);
+        (meter, Some(detail))
+    } else {
+        (area, None)
+    };
+    frame.render_widget(Paragraph::new(Line::from(line)), meter);
+    if let Some(row) = detail_row {
+        // The meter line trades detail for width; the second line carries the
+        // device name and whatever memory detail the meter could not show.
+        let width = usize::from(row.width);
+        let mut suffix = String::new();
+        if !meter_showed_memory {
+            let memory = match gpu.memory {
+                Memory::Dedicated { used, total } => {
+                    let full = vram(used, total);
+                    if full.width() + 3 <= width {
+                        full
+                    } else {
+                        compact_vram(used, total)
+                    }
+                }
+                Memory::DedicatedUnknown => "VRAM —".into(),
+                Memory::Shared => "shared system memory".into(),
+            };
+            // The " · " separator takes three columns; drop memory when it cannot fit.
+            if memory.width() + 3 <= width {
+                suffix = format!(" · {memory}");
+            }
+        }
+        let name = if count > 1 {
+            format!("GPU {index} {}", safe(&gpu.name))
+        } else {
+            safe(&gpu.name).to_owned()
+        };
+        let room = width.saturating_sub(suffix.width());
+        let label = format!("{}{suffix}", fit_name(&name, room).trim_end());
+        frame.render_widget(Paragraph::new(Line::raw(label)).style(MUTED), row);
+    }
 }
 
 pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, offset: usize) -> usize {

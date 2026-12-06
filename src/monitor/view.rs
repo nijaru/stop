@@ -179,7 +179,7 @@ fn desktop(
     let graphics = gpu::busiest(app);
     let (rail, gpu_row) = top(rail, rail.height - u16::from(graphics.is_some()));
     if let Some(summary) = graphics {
-        gpu::overview(frame, gpu_row, summary, color);
+        gpu::overview(frame, gpu_row, summary, color, false);
     }
     let (ram, traffic) = top(rail, (rail.height / 3).clamp(4, 9));
     let (disk, net) = top(traffic, traffic.height / 2);
@@ -228,25 +228,36 @@ fn stacked(frame: &mut Frame, body: Rect, app: &App, color: bool) {
 }
 
 fn stacked_chart_height(body: Rect) -> u16 {
-    // Spend surplus height on readable plots, not just more process rows.
+    // Spend surplus height on readable plots, not just more process rows, but
+    // keep phone plots compact so the process list keeps its rows.
     // Narrow plots stack, so give them equal heights and room for the rate strip.
     if body.width >= 64 {
         body.height.saturating_sub(13).clamp(2, 8)
     } else {
-        body.height.saturating_sub(15).clamp(2, 12) / 2 * 2
+        body.height.saturating_sub(15).clamp(2, 6) / 2 * 2
     }
 }
 
 fn stacked_processes(frame: &mut Frame, mut area: Rect, app: &App, color: bool) {
     let graphics = gpu::busiest(app);
-    if let Some(summary) = graphics {
-        let (row, rest) = top(area, 1);
-        gpu::overview(frame, row, summary, color);
-        area = rest;
-    }
     let summary_rows = if area.width >= 64 { 1 } else { 2 };
     // Keep the I/O summary when at least two processes still fit on GPU hosts.
     let minimum = if graphics.is_some() { 4 } else { 5 };
+    // Phones get a second GPU line with the device name and memory topology,
+    // but only when the process list still keeps its minimum rows. The desktop
+    // rail keeps its single summary row.
+    let gpu_rows =
+        if graphics.is_some() && area.width < 64 && area.height >= 2 + summary_rows + minimum {
+            2
+        } else {
+            1
+        };
+    if let Some(summary) = graphics {
+        let rows = gpu_rows.max(1);
+        let (row, rest) = top(area, rows);
+        gpu::overview(frame, row, summary, color, rows == 2);
+        area = rest;
+    }
     if area.height >= summary_rows + minimum {
         let (traffic, inventory) = top(area, summary_rows);
         activity::overview(frame, traffic, app, color);
