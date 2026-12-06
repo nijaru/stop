@@ -179,7 +179,7 @@ fn desktop(
     let graphics = gpu::busiest(app);
     let (rail, gpu_row) = top(rail, rail.height - u16::from(graphics.is_some()));
     if let Some(summary) = graphics {
-        gpu::overview(frame, gpu_row, summary, color, false);
+        gpu::overview(frame, gpu_row, summary, color);
     }
     let (ram, traffic) = top(rail, (rail.height / 3).clamp(4, 9));
     let (disk, net) = top(traffic, traffic.height / 2);
@@ -243,19 +243,16 @@ fn stacked_processes(frame: &mut Frame, mut area: Rect, app: &App, color: bool) 
     let summary_rows = if area.width >= 64 { 1 } else { 2 };
     // Keep the I/O summary when at least two processes still fit on GPU hosts.
     let minimum = if graphics.is_some() { 4 } else { 5 };
-    // Phones get a second GPU line with the device name and memory topology,
-    // but only when the process list still keeps its minimum rows. The desktop
-    // rail keeps its single summary row.
-    let gpu_rows =
-        if graphics.is_some() && area.width < 64 && area.height >= 2 + summary_rows + minimum {
+    if let Some(summary) = graphics {
+        // Give narrow screens a separate GPU memory row only if both the
+        // I/O summary and at least two processes still fit.
+        let rows = if area.width < 64 && area.height >= 2 + summary_rows + minimum {
             2
         } else {
             1
         };
-    if let Some(summary) = graphics {
-        let rows = gpu_rows.max(1);
         let (row, rest) = top(area, rows);
-        gpu::overview(frame, row, summary, color, rows == 2);
+        gpu::overview(frame, row, summary, color);
         area = rest;
     }
     if area.height >= summary_rows + minimum {
