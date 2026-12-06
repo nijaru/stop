@@ -28,7 +28,6 @@ pub(super) struct Inventory {
     pub at: Instant,
     pub data: Collection,
     pub host: Host,
-    pub graphics: gpu::Reading,
     pub supplement: Option<Supplement>,
 }
 
@@ -51,9 +50,10 @@ pub(super) enum Command<'a> {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Metric {
+pub(super) enum Metric<'a> {
     Cpu,
     Ram,
+    Gpu(&'a str, gpu::Counter),
     Incoming(ActivitySeries),
     Outgoing(ActivitySeries),
 }
@@ -89,11 +89,12 @@ struct Point {
     at: Instant,
     cpu: Option<f32>,
     ram: Option<f32>,
+    graphics: gpu::Reading,
     activity: Activity,
 }
 
 impl History {
-    fn push(&mut self, at: Instant, data: &Collection, activity: Activity) {
+    fn push(&mut self, at: Instant, data: &Collection, activity: Activity, graphics: gpu::Reading) {
         while self
             .0
             .front()
@@ -106,11 +107,12 @@ impl History {
             at,
             cpu: system.cpu_percent,
             ram: (system.memory_total_bytes > 0).then_some(system.memory_used_percent),
+            graphics,
             activity,
         });
     }
 
-    fn peaks(&self, metric: Metric, count: usize) -> Vec<Option<f32>> {
+    fn peaks(&self, metric: Metric<'_>, count: usize) -> Vec<Option<f32>> {
         let mut bins: Vec<Option<f32>> = vec![None; count];
         let Some(latest) = self.0.back().filter(|_| count > 0) else {
             return bins;
@@ -125,6 +127,7 @@ impl History {
             let value = match metric {
                 Metric::Cpu => point.cpu,
                 Metric::Ram => point.ram,
+                Metric::Gpu(id, counter) => point.graphics.percent(id, counter),
                 Metric::Incoming(series) => series
                     .rates(&point.activity)
                     .incoming
@@ -286,15 +289,18 @@ impl App {
             }
             *cursor = (*cursor).min(next.len().saturating_sub(1));
         }
-        self.history.push(at, &data, activity);
+        self.history.push(at, &data, activity, graphics);
         self.reading = Some(Inventory {
             at,
             data,
             host,
-            graphics,
             supplement,
         });
         self.rebuild(selection);
+    }
+
+    pub fn graphics(&self) -> Option<&gpu::Reading> {
+        self.history.0.back().map(|point| &point.graphics)
     }
 
     pub fn activity(&self) -> Option<&Activity> {
@@ -420,7 +426,7 @@ impl App {
         }
     }
 
-    pub fn peaks(&self, metric: Metric, count: usize) -> Vec<Option<f32>> {
+    pub fn peaks(&self, metric: Metric<'_>, count: usize) -> Vec<Option<f32>> {
         self.history.peaks(metric, count)
     }
 

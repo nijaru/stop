@@ -47,7 +47,7 @@ look up keys without leaving the current view.
 | Enter | Inspect the selected process and its command; ↑ / ↓ scrolls |
 | `g` | Expand CPU and RAM history and show host details and swap |
 | `c` in graphs | Show current usage by logical CPU; ↑ / ↓ scrolls |
-| `v` | Show GPU utilization and memory information |
+| `v` | Show history, memory, and available engine counters for each GPU |
 | `d` / `n` | Open disk or network activity; ↑ / ↓ selects a device, `a` shows all |
 | `f` in disk activity | Show filesystem capacity; ↑ / ↓ selects a mount |
 | Esc or `b` | Go back (from capacity, return to disk activity) |
@@ -65,13 +65,18 @@ The process tree uses parent relationships from the current snapshot.
 Sorting ranks siblings; filtering keeps matching processes and their
 ancestors, temporarily opening folded branches.
 
-The GPU page shows current utilization for NVIDIA GPUs on Linux (when the
-NVIDIA driver exposes NVML) and Apple silicon GPUs on macOS (when the driver
-exposes an I/O Registry utilization counter). NVIDIA rows show dedicated VRAM
-used and total; Apple GPUs share system RAM. Missing readings show as a dash.
-On supported hosts the overview shows the busiest GPU, with a utilization
-bar when there is room. GPU memory gets its own line below the bar when
-there's enough height. Press `v` to see all devices.
+The overview shows current utilization and 60 seconds of history for the
+busiest GPU. On narrow terminals, the history is a sparkline beside the
+current percentage. On wide terminals it sits next to CPU and RAM, with disk
+and network histories beside the process list. GPU memory gets its own line
+when there's room.
+
+Press `v` to see each GPU separately. On Linux, NVML can report NVIDIA GPU
+utilization, dedicated VRAM, memory I/O, and video encoder and decoder
+utilization. On Apple silicon, the I/O Registry can report device, renderer,
+and tiler utilization; those GPUs share system RAM. The page charts the
+counters each driver exposes, not individual GPU cores. Missing device
+readings show as a dash.
 
 Disk and network show bytes per second. Each pair of directions shares
 a scale that follows the last minute’s peak. Device lists put the busiest

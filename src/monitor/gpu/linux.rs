@@ -1,6 +1,6 @@
 use nvml_wrapper::{Nvml, error::NvmlError};
 
-use super::{Gpu, Memory, Reading, percent};
+use super::{Engine, Gpu, Memory, Reading, percent};
 
 #[derive(Default)]
 pub(super) struct Sampler(Option<Result<Nvml, NvmlError>>);
@@ -22,10 +22,34 @@ impl Sampler {
                         .and_then(|gpu| gpu.name().ok())
                         .filter(|name| !name.is_empty())
                         .unwrap_or_else(|| format!("NVIDIA GPU {index}"));
-                    let busy = device
+                    let rates = device.as_ref().and_then(|gpu| gpu.utilization_rates().ok());
+                    let busy = rates
                         .as_ref()
-                        .and_then(|gpu| gpu.utilization_rates().ok())
                         .and_then(|rates| percent(i64::from(rates.gpu)));
+                    let id = device
+                        .as_ref()
+                        .and_then(|gpu| gpu.uuid().ok())
+                        .filter(|id| !id.is_empty());
+                    let (encoder, decoder) = device.as_ref().map_or((None, None), |gpu| {
+                        (
+                            gpu.encoder_utilization().ok().map(|info| info.utilization),
+                            gpu.decoder_utilization().ok().map(|info| info.utilization),
+                        )
+                    });
+                    let engines = [
+                        // NVML reports time spent accessing memory, not VRAM occupancy.
+                        ("Memory I/O", rates.map(|rates| rates.memory)),
+                        ("Encoder", encoder),
+                        ("Decoder", decoder),
+                    ]
+                    .into_iter()
+                    .filter_map(|(name, value)| {
+                        Some(Engine {
+                            name,
+                            busy: percent(i64::from(value?))?,
+                        })
+                    })
+                    .collect();
                     let memory = device
                         .and_then(|gpu| gpu.memory_info().ok())
                         .filter(|mem| mem.total != 0 && mem.used <= mem.total)
@@ -33,7 +57,13 @@ impl Sampler {
                             used: mem.used,
                             total: mem.total,
                         });
-                    Gpu { name, busy, memory }
+                    Gpu {
+                        id,
+                        name,
+                        busy,
+                        memory,
+                        engines,
+                    }
                 })
                 .collect(),
         )

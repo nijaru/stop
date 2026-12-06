@@ -80,7 +80,7 @@ pub(super) fn system(frame: &mut Frame, area: Rect, app: &App, kind: SystemChart
 
 struct Gauge<'a> {
     name: &'static str,
-    metric: Metric,
+    metric: Metric<'a>,
     now: Option<f32>,
     ram: Option<&'a SystemMetrics>,
     accent: Color,
@@ -160,18 +160,30 @@ fn chart(frame: &mut Frame, area: Rect, app: &App, gauge: Gauge<'_>, color: bool
         title(frame, heading, &label, suffix, style.patch(BOLD));
     }
 
-    let scaled = graph.height >= 5;
-    let (axis, _, plot) = across(graph, if scaled { SCALE_WIDTH } else { 0 }, 0);
-    let columns = usize::from(plot.width) * 2;
-    let peaks = app.peaks(metric, columns.min(HISTORY_SECS));
-    paint(frame, plot, &peaks, style, bright, scaled);
-    if scaled {
-        scale(frame, axis);
-    }
+    let peaks = percent_plot(frame, graph, app, Some(metric), style, bright);
     if with_summary {
         let peak = peaks.iter().flatten().copied().reduce(f32::max);
         readout(frame, divider, summary, now, peak, ram, style);
     }
+}
+
+pub(super) fn percent_plot(
+    frame: &mut Frame,
+    area: Rect,
+    app: &App,
+    metric: Option<Metric<'_>>,
+    accent: Style,
+    highlight: Style,
+) -> Vec<Option<f32>> {
+    let scaled = area.height >= 5;
+    let (axis, _, plot) = across(area, if scaled { SCALE_WIDTH } else { 0 }, 0);
+    let bins = (usize::from(plot.width) * 2).min(HISTORY_SECS);
+    let peaks = metric.map_or_else(|| vec![None; bins], |metric| app.peaks(metric, bins));
+    paint(frame, plot, &peaks, accent, highlight, scaled);
+    if scaled {
+        scale(frame, axis);
+    }
+    peaks
 }
 
 fn percent(value: Option<f32>) -> String {

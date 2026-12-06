@@ -64,7 +64,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
         } else if let Some(offset) = cpu_offset {
             cpus::render(frame, rows, app, offset, color)
         } else if let Some(offset) = gpu_offset {
-            gpu::render(frame, rows, app, offset)
+            gpu::render(frame, rows, app, offset, color)
         } else if let Some(detail) = detail {
             detail::render(frame, rows, detail, app)
         } else {
@@ -128,6 +128,8 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
         } else {
             activity::fit_name(&name, width).trim_end().to_owned()
         }
+    } else if mode == "GPU" {
+        "GPU · 60s".into()
     } else if mode == "overview" && !wide && stacked_chart_height(body) == 2 {
         "stop · 60s".into()
     } else if area.width >= 30 {
@@ -142,7 +144,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
     } else if let Some(offset) = cpu_offset {
         cpus::render(frame, body, app, offset, color)
     } else if let Some(offset) = gpu_offset {
-        gpu::render(frame, body, app, offset)
+        gpu::render(frame, body, app, offset, color)
     } else if let Some(series) = series {
         activity::focused(frame, body, app, series, color);
         0
@@ -172,26 +174,22 @@ fn desktop(
     detail: Option<Detail<'_>>,
     color: bool,
 ) -> usize {
-    let (cpu, lower) = top(body, (body.height / 4).clamp(6, 10));
-    system(frame, cpu, app, SystemChart::Cpu, color);
+    let (primary, lower) = top(body, (body.height / 4).clamp(6, 10));
+    if let Some(summary) = gpu::busiest(app) {
+        let (cpu, _, right) = across(primary, (primary.width - 4) / 3, 2);
+        let (ram, _, gpu_area) = across(right, (right.width - 2) / 2, 2);
+        // Line up the plot baselines; the GPU has a memory readout underneath.
+        let (cpu, _) = top(cpu, cpu.height - 1);
+        let (ram, _) = top(ram, ram.height - 1);
+        system(frame, cpu, app, SystemChart::Cpu, color);
+        system(frame, ram, app, SystemChart::Ram, color);
+        gpu::overview(frame, gpu_area, app, summary, color);
+    } else {
+        charts(frame, primary, app, color);
+    }
 
     let (rail, gap, inventory) = across(lower, (lower.width / 3).clamp(36, 64), 3);
-    const MIN_CHART_ROWS: u16 = 4;
-    let graphics = gpu::busiest(app);
-    // Give the GPU a second row only if RAM, disk, and network can each keep
-    // four rows. The process list beside them doesn't lose any rows.
-    let gpu_rows = if graphics.is_some() {
-        rail.height.saturating_sub(3 * MIN_CHART_ROWS).clamp(1, 2)
-    } else {
-        0
-    };
-    let (rail, gpu_area) = top(rail, rail.height - gpu_rows);
-    if let Some(summary) = graphics {
-        gpu::overview(frame, gpu_area, summary, color);
-    }
-    let (ram, traffic) = top(rail, (rail.height / 3).clamp(MIN_CHART_ROWS, 9));
-    let (disk, net) = top(traffic, traffic.height / 2);
-    system(frame, ram, app, SystemChart::Ram, color);
+    let (disk, net) = top(rail, rail.height / 2);
     activity::history(
         frame,
         disk,
@@ -252,15 +250,14 @@ fn stacked_processes(frame: &mut Frame, mut area: Rect, app: &App, color: bool) 
     // Keep the I/O summary when at least two processes still fit on GPU hosts.
     let minimum = if graphics.is_some() { 4 } else { 5 };
     if let Some(summary) = graphics {
-        // Separate GPU memory only if the I/O summary and at least two
-        // processes still fit.
-        let rows = if area.height >= 2 + summary_rows + minimum {
-            2
-        } else {
-            1
-        };
+        // Keep the live value and history on one line; give memory its own
+        // row only when the I/O summary and two processes still fit.
+        let rows = area
+            .height
+            .saturating_sub(summary_rows + minimum)
+            .clamp(1, 2);
         let (row, rest) = top(area, rows);
-        gpu::overview(frame, row, summary, color);
+        gpu::overview(frame, row, app, summary, color);
         area = rest;
     }
     if area.height >= summary_rows + minimum {
@@ -506,7 +503,7 @@ fn key_guide(frame: &mut Frame, area: Rect, offset: usize) -> usize {
         ("", "Focused views"),
         ("g", "CPU/RAM + swap"),
         ("c", "Graphs: CPUs"),
-        ("v", "GPU info"),
+        ("v", "GPUs and engines"),
         ("d / n", "Disk / network"),
         ("f", "Disk: capacity"),
         ("↑↓ / jk", "Select device"),

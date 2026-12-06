@@ -530,7 +530,7 @@ fn host_summary_and_cpu_page_work_without_changing_the_phone_overview() {
 }
 
 #[test]
-fn gpu_meter_uses_the_shared_memory_rows_spare_width_without_moving() {
+fn gpu_sparkline_keeps_its_columns_when_usage_changes() {
     use super::gpu::{Gpu, Memory, Reading as GpuReading};
 
     let mut app = App::default();
@@ -539,12 +539,14 @@ fn gpu_meter_uses_the_shared_memory_rows_spare_width_without_moving() {
     for (tick, busy) in [Some(9), Some(25), Some(100), None].into_iter().enumerate() {
         let mut sample = reading(now + Duration::from_secs(tick as u64), None, vec![]);
         sample.graphics = GpuReading::Devices(vec![Gpu {
+            id: Some("apple".into()),
             name: "Apple M3 Max".into(),
             busy,
             memory: Memory::Shared,
+            engines: vec![],
         }]);
         app.observe(sample);
-        let screen = draw(&app, 45, 37);
+        let screen = draw(&app, 45, 16);
         let meter_row = screen
             .iter()
             .position(|row| row.starts_with("GPU"))
@@ -553,20 +555,67 @@ fn gpu_meter_uses_the_shared_memory_rows_spare_width_without_moving() {
         assert!(row.ends_with("[v]") && !row.contains("VRAM"), "{row}");
         let memory = &screen[meter_row + 1];
         assert!(memory.starts_with("Shared system memory") && memory.contains("Apple M3 Max"));
-        let meter = row.chars().position(|cell| matches!(cell, '█' | '·'));
+        let first = row.chars().position(|cell| cell == '┄' || braille(cell));
+        assert!(first.is_some() && row.contains(braille), "{row}");
+        assert_eq!(*first_column.get_or_insert(first), first);
+        let plot = row.strip_suffix("[v]").unwrap().trim_end();
         if busy.is_some() {
-            assert!(meter.is_some());
-            assert_eq!(*first_column.get_or_insert(meter), meter);
-            assert_eq!(row.contains('·'), busy != Some(100), "{row}");
+            assert!(plot.ends_with(braille), "{plot}");
         } else {
-            assert!(meter.is_none() && row.contains('—'), "{row}");
+            // The preceding 100% sample still fills the left half of the
+            // last cell. The missing newest sample leaves its right half blank.
+            assert!(row.contains('—') && plot.ends_with('⡇'), "{row}");
         }
     }
 }
 
 #[test]
+fn gpu_history_joins_only_the_same_adapter_and_keeps_missing_samples() {
+    use super::gpu::{Counter, Engine, Gpu, Memory, Reading as GpuReading};
+
+    let mut app = App::default();
+    let now = Instant::now();
+    let gpu = |id: Option<&str>, busy, encoder: Option<u8>| Gpu {
+        id: id.map(str::to_owned),
+        name: "Same model".into(),
+        busy: Some(busy),
+        memory: Memory::Dedicated { used: 1, total: 4 },
+        engines: encoder
+            .into_iter()
+            .map(|busy| Engine {
+                name: "Encoder",
+                busy,
+            })
+            .collect(),
+    };
+    for (tick, devices) in [
+        vec![gpu(Some("a"), 10, Some(0)), gpu(Some("b"), 90, None)],
+        vec![gpu(Some("b"), 20, None), gpu(Some("a"), 70, Some(40))],
+        vec![gpu(None, 100, Some(100)), gpu(Some("b"), 50, None)],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut sample = reading(now + Duration::from_secs(tick as u64), None, vec![]);
+        sample.graphics = GpuReading::Devices(devices);
+        app.observe(sample);
+    }
+    let recent = |id, counter| app.peaks(Metric::Gpu(id, counter), 60)[57..].to_vec();
+    assert_eq!(recent("a", Counter::Busy), [Some(10.0), Some(70.0), None]);
+    assert_eq!(
+        recent("b", Counter::Busy),
+        [Some(90.0), Some(20.0), Some(50.0)]
+    );
+    assert_eq!(recent("a", Counter::Vram), [Some(25.0), Some(25.0), None]);
+    assert_eq!(
+        recent("a", Counter::Engine("Encoder")),
+        [Some(0.0), Some(40.0), None]
+    );
+}
+
+#[test]
 fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
-    use super::gpu::{Gpu, Memory, Reading as GpuReading};
+    use super::gpu::{Engine, Gpu, Memory, Reading as GpuReading};
 
     let mut app = App::default();
     let now = Instant::now();
@@ -575,17 +624,21 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
     sample.host.name = Some("gpu-host".into());
     sample.graphics = GpuReading::Devices(vec![
         Gpu {
+            id: Some("nvidia".into()),
             name: "NVIDIA GeForce RTX 4090".into(),
             busy: Some(0),
             memory: Memory::Dedicated {
                 used: 22 << 30,
                 total: 24 << 30,
             },
+            engines: vec![],
         },
         Gpu {
+            id: Some("apple".into()),
             name: "Apple M3 Max".into(),
             busy: None,
             memory: Memory::Shared,
+            engines: vec![],
         },
     ]);
     app.observe(sample);
@@ -594,8 +647,8 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
         narrow_overview
             .iter()
             .any(|line| line.starts_with("GPU 1 0%")
-                && line.contains("VRAM 91%")
-                && line.contains("[v]"))
+                && line.contains(braille)
+                && line.ends_with("[v]"))
     );
     assert_eq!(
         narrow_overview
@@ -610,12 +663,10 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
             .iter()
             .position(|row| row.starts_with("GPU 1 0%"))
             .unwrap();
-        // Dedicated VRAM doesn't take columns away from the meter.
+        // The current percentage and sparkline share the whole row, including portrait.
         let usage = &overview[meter];
-        assert!(usage.ends_with("[v]") && !usage.contains("VRAM"), "{usage}");
-        assert_eq!(
-            usage.chars().filter(|&cell| cell == '·').count(),
-            usize::from(width) - 15,
+        assert!(
+            usage.ends_with("[v]") && usage.contains(braille) && !usage.contains("VRAM"),
             "{usage}"
         );
         assert!(overview[meter + 1].starts_with("VRAM 22.0 / 24.0 GiB"));
@@ -659,18 +710,22 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
     );
     let wide = draw(&app, 110, 30);
     assert_eq!(wide.iter().filter(|row| row.contains("worker")).count(), 19);
-    for (height, split) in [(21, false), (22, true), (30, true)] {
+    // The three panels share plot rows even with a memory readout under the GPU.
+    assert_eq!(wide[2].matches("100% ┤").count(), 3);
+    assert_eq!(wide[6].matches("  0% ┤").count(), 3);
+    for height in [21, 30] {
         let desktop = draw(&app, 110, height);
-        let meter = desktop
-            .iter()
-            .position(|row| row.starts_with("GPU 1 0%"))
-            .unwrap();
-        let row = desktop[meter].split_once('│').unwrap().0.trim_end();
-        assert!(row.ends_with("[v]"), "{row}");
-        assert_eq!(row.contains("VRAM"), !split, "{row}");
-        if split {
-            assert!(desktop[meter + 1].starts_with("VRAM 22.0 / 24.0 GiB"));
-        }
+        assert!(
+            desktop[1].starts_with("CPU")
+                && desktop[1].contains("RAM")
+                && desktop[1].contains("GPU 1 0%")
+                && desktop[1].ends_with("[v]")
+        );
+        assert!(
+            desktop
+                .iter()
+                .any(|row| row.contains("VRAM 22.0 / 24.0 GiB"))
+        );
     }
     key(&mut app, KeyCode::Char('g'));
     key(&mut app, KeyCode::Char('v'));
@@ -678,19 +733,54 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
     assert!(narrow.contains("RTX 4090") && narrow.contains("GPU usage 0%"));
     assert!(narrow.contains("VRAM 22.0 / 24.0 GiB"), "{narrow}");
     assert!(narrow.contains("GPU usage —") && narrow.contains("Shared system memory"));
+    let mut sample = reading(now + Duration::from_secs(1), Some(25.0), procs());
+    sample.graphics = GpuReading::Devices(vec![Gpu {
+        id: Some("nvidia".into()),
+        name: "NVIDIA GeForce RTX 4090".into(),
+        busy: Some(60),
+        memory: Memory::Dedicated {
+            used: 22 << 30,
+            total: 24 << 30,
+        },
+        engines: vec![
+            Engine {
+                name: "Encoder",
+                busy: 0,
+            },
+            Engine {
+                name: "Decoder",
+                busy: 73,
+            },
+        ],
+    }]);
+    app.observe(sample);
+    let detail = draw(&app, 45, 12);
+    for label in [
+        "GPU usage 60%",
+        "VRAM 22.0 / 24.0 GiB",
+        "Encoder 0%",
+        "Decoder 73%",
+    ] {
+        assert!(
+            detail
+                .iter()
+                .any(|row| row.starts_with(label) && row.contains(braille)),
+            "{detail:?}"
+        );
+    }
     let (_, end) = draw_with_scroll(&app, 24, 4);
     assert!(end > 0);
     assert!(app.scroll(KeyEvent::new(KeyCode::End, KeyModifiers::NONE), end));
     assert!(
         draw(&app, 24, 4)
             .iter()
-            .any(|row| row.contains("Shared system memory"))
+            .any(|row| row.contains("Decoder 73%"))
     );
     key(&mut app, KeyCode::Esc);
     assert!(app.graphs());
     key(&mut app, KeyCode::Esc);
     assert_eq!(focused_pid(&app), 1);
-    app.observe(reading(now + Duration::from_secs(1), Some(25.0), procs()));
+    app.observe(reading(now + Duration::from_secs(2), Some(25.0), procs()));
     let without = draw(&app, 24, 9);
     assert_eq!(
         without.iter().filter(|row| row.contains("worker")).count(),
@@ -803,10 +893,7 @@ fn widening_keeps_the_filter_and_process_details() {
     assert!(portrait.contains("Process 14") && !portrait.contains("CPU  25"));
     let wide = draw(&app, 110, 30);
     assert!(wide[1].starts_with("CPU ─") && wide[3].contains("25.0%"));
-    assert!(
-        wide.iter()
-            .any(|line| line.starts_with("RAM ") && line.contains("12.0 / 16.0 GiB"))
-    );
+    assert!(wide[1].contains("RAM ") && wide.iter().any(|line| line.contains("12.0 GiB used")));
     assert!(
         wide.iter()
             .any(|line| line.contains("Processes 1/2") && line.contains("Process 14"))
@@ -1032,7 +1119,7 @@ fn selected_device_survives_reranking_and_does_not_follow_a_reused_name() {
 }
 
 #[test]
-fn desktop_keeps_process_rows_beside_ram_disk_and_network() {
+fn desktop_keeps_process_rows_below_cpu_and_ram_and_beside_disk_and_network() {
     let mut app = App::default();
     let procs = (1..=40).map(|pid| process(pid, "worker", 10.0)).collect();
     app.observe(reading(Instant::now(), Some(80.0), procs));
@@ -1040,18 +1127,17 @@ fn desktop_keeps_process_rows_beside_ram_disk_and_network() {
     assert!(desktop[1].starts_with("CPU") && desktop[1].contains("60s → now"));
     let rows = desktop.iter().filter(|row| row.contains("worker")).count();
     assert!(rows >= 18, "only {rows} process rows");
+    assert!(desktop[1].contains("RAM"));
     assert!(
         desktop
             .iter()
-            .any(|row| row.starts_with("RAM") && row.contains("Processes"))
+            .any(|row| row.starts_with("Disk") && row.contains("Processes"))
     );
-    for name in ["Disk", "Network"] {
-        assert!(
-            desktop
-                .iter()
-                .any(|row| row.starts_with(name) && row.contains("worker"))
-        );
-    }
+    assert!(
+        desktop
+            .iter()
+            .any(|row| row.starts_with("Network") && row.contains("worker"))
+    );
     // A short, wide terminal and a taller tablet both have room for the same
     // metrics, but should not squeeze them into two unusably short columns.
     for (width, height) in [(110, 14), (64, 24), (95, 21), (96, 21)] {
