@@ -130,6 +130,42 @@ fn tree_filter_finds_a_folded_child_and_folds_do_not_survive_pid_reuse() {
 }
 
 #[test]
+fn a_committed_filter_projects_new_rankings_and_keeps_selection() {
+    let mut app = App::default();
+    app.observe(reading(
+        Instant::now(),
+        None,
+        vec![
+            process(40, "job-big", 3.0),
+            process(5, "job-hot", 9.0),
+            process(20, "other", 12.0),
+        ],
+    ));
+    key(&mut app, KeyCode::Char('/'));
+    for c in "job".chars() {
+        key(&mut app, KeyCode::Char(c));
+    }
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Down);
+    assert_eq!(focused_pid(&app), 40);
+
+    key(&mut app, KeyCode::Char('s'));
+    assert_eq!(app.sort, SortKey::Mem);
+    assert_eq!(app.cursor(), 0);
+    assert_eq!(focused_pid(&app), 40);
+    key(&mut app, KeyCode::Char('t'));
+    assert_eq!(focused_pid(&app), 40);
+    key(&mut app, KeyCode::Char('t'));
+    assert_eq!(focused_pid(&app), 40);
+
+    key(&mut app, KeyCode::Char('s'));
+    assert_eq!(app.sort, SortKey::Pid);
+    assert_eq!(app.cursor(), 1);
+    assert_eq!(focused_pid(&app), 40);
+    assert_eq!(app.visible.len(), 2);
+}
+
+#[test]
 fn tree_rejects_newer_parents_and_breaks_cycles_without_dropping_rows() {
     let (mut a, b, mut c) = (
         process(1, "a", 0.0),
@@ -615,6 +651,8 @@ fn gpu_sparkline_keeps_its_columns_when_usage_changes() {
             assert!(row.contains('—') && plot.ends_with('⡇'), "{row}");
         }
     }
+    let desktop = draw(&app, 110, 30);
+    assert!(desktop[6].contains("Shared RAM  Apple M3 Max"));
 }
 
 #[test]
@@ -824,17 +862,18 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
         20
     );
     let wide = draw(&app, 110, 30);
-    assert_eq!(wide.iter().filter(|row| row.contains("worker")).count(), 19);
-    // The three panels share plot rows even with a memory readout under the GPU.
+    assert_eq!(wide.iter().filter(|row| row.contains("worker")).count(), 18);
+    // The three panels share plot rows and a line of readouts beneath them.
     assert_eq!(wide[2].matches("100% ┤").count(), 3);
-    assert_eq!(wide[6].matches("  0% ┤").count(), 3);
+    assert_eq!(wide[5].matches("  0% ┤").count(), 3);
+    assert!(wide[6].contains("Peak") && wide[6].contains("12.0 / 16.0 GiB"));
     for height in [21, 30] {
         let desktop = draw(&app, 110, height);
         assert!(
-            desktop[1].starts_with("CPU")
+            desktop[1].starts_with("╭─CPU")
                 && desktop[1].contains("RAM")
                 && desktop[1].contains("GPU 1  0%")
-                && desktop[1].ends_with("60s → now")
+                && desktop[1].matches("60s → now").count() == 3
         );
         assert!(
             desktop
@@ -1007,8 +1046,9 @@ fn widening_keeps_the_filter_and_process_details() {
     let portrait = draw(&app, 32, 16).join("\n");
     assert!(portrait.contains("Process 14") && !portrait.contains("CPU  25"));
     let wide = draw(&app, 110, 30);
-    assert!(wide[1].starts_with("CPU ─") && wide[3].contains("25.0%"));
-    assert!(wide[1].contains("RAM ") && wide.iter().any(|line| line.contains("12.0 GiB used")));
+    assert!(wide[1].starts_with("╭─CPU  25.0%"));
+    assert!(wide[1].contains("RAM  75.0%"));
+    assert!(wide[6].contains("Peak 25.0%") && wide[6].contains("12.0 / 16.0 GiB"));
     assert!(
         wide.iter()
             .any(|line| line.contains("Processes 1/2") && line.contains("Process 14"))
@@ -1060,10 +1100,14 @@ fn activity_uses_same_history_in_overview_and_phone_focus() {
         Some(1_048_576.0)
     );
     let desktop = draw(&app, 110, 30);
-    assert!(desktop.iter().any(|row| row.starts_with("Disk · 60s")));
-    assert!(desktop.iter().any(|row| row.starts_with("Network · 60s")));
-    assert!(desktop.iter().any(|row| row.starts_with("Read 1.0 MiB/s")));
-    assert!(desktop.iter().any(|row| row.starts_with("RX 1.0 MiB/s")));
+    assert!(desktop.iter().any(|row| row.starts_with("╭─Disk · 60s")));
+    assert!(desktop.iter().any(|row| row.starts_with("╭─Network · 60s")));
+    assert!(
+        desktop
+            .iter()
+            .any(|row| row.starts_with("│ Read 1.0 MiB/s"))
+    );
+    assert!(desktop.iter().any(|row| row.starts_with("│ RX 1.0 MiB/s")));
     let mobile = draw(&app, 32, 16);
     assert!(
         mobile
@@ -1239,19 +1283,19 @@ fn desktop_keeps_process_rows_below_cpu_and_ram_and_beside_disk_and_network() {
     let procs = (1..=40).map(|pid| process(pid, "worker", 10.0)).collect();
     app.observe(reading(Instant::now(), Some(80.0), procs));
     let desktop = draw(&app, 110, 30);
-    assert!(desktop[1].starts_with("CPU") && desktop[1].contains("60s → now"));
+    assert!(desktop[1].starts_with("╭─CPU") && desktop[1].contains("60s → now"));
     let rows = desktop.iter().filter(|row| row.contains("worker")).count();
     assert!(rows >= 18, "only {rows} process rows");
-    assert!(desktop[1].contains("RAM"));
+    assert!(desktop[1].contains("╭─RAM"));
     assert!(
         desktop
             .iter()
-            .any(|row| row.starts_with("Disk") && row.contains("Processes"))
+            .any(|row| row.starts_with("╭─Disk") && row.contains("╭─Processes"))
     );
     assert!(
         desktop
             .iter()
-            .any(|row| row.starts_with("Network") && row.contains("worker"))
+            .any(|row| row.starts_with("╭─Network") && row.contains("worker"))
     );
     // A short, wide terminal and a taller tablet both have room for the same
     // metrics, but should not squeeze them into two unusably short columns.

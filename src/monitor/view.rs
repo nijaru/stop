@@ -2,7 +2,7 @@ use ratatui::Frame;
 use ratatui::layout::{Alignment, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Paragraph, Wrap};
 use stop::model::{ProcessInfo, SortKey, format_bytes_parts};
 use stop::output::safe;
 use unicode_segmentation::UnicodeSegmentation;
@@ -19,7 +19,7 @@ mod gpu;
 mod graph;
 mod host;
 use super::tree::{Branch, Row};
-use graph::{INLINE_LABEL_WIDTH, SystemChart, charts, system};
+use graph::{INLINE_LABEL_WIDTH, SystemChart, desktop_system, system};
 
 const MIN_WIDTH: u16 = 24;
 const MIN_HEIGHT: u16 = 9;
@@ -175,23 +175,33 @@ fn desktop(
     color: bool,
 ) -> usize {
     let (primary, lower) = top(body, (body.height / 4).clamp(6, 10));
-    if let Some(summary @ (_, _, device)) = gpu::busiest(app) {
-        let (cpu, _, right) = across(primary, (primary.width - 4) / 3, 2);
-        let (ram, _, gpu_area) = across(right, (right.width - 2) / 2, 2);
-        // Line up the plot baselines; the GPU has a memory readout underneath.
-        let (cpu, _) = top(cpu, cpu.height - 1);
-        let (ram, _) = top(ram, ram.height - 1);
-        let (gpu_chart, memory) = top(gpu_area, gpu_area.height - 1);
-        system(frame, cpu, app, SystemChart::Cpu, color, INLINE_LABEL_WIDTH);
-        system(frame, ram, app, SystemChart::Ram, color, INLINE_LABEL_WIDTH);
-        gpu::overview(frame, gpu_chart, app, summary, color, INLINE_LABEL_WIDTH);
-        gpu::memory(frame, memory, device, color);
+    let graphics = gpu::busiest(app);
+    let count = if graphics.is_some() { 3 } else { 2 };
+    let (cpu, _, rest) = across(primary, (primary.width - count + 1) / count, 1);
+    let (ram, gpu) = if let Some(summary) = graphics {
+        let (ram, _, gpu) = across(rest, (rest.width - 1) / 2, 1);
+        (ram, Some((gpu, summary)))
     } else {
-        charts(frame, primary, app, color);
+        (rest, None)
+    };
+    let cpu = desktop_panel(frame, cpu);
+    let ram = desktop_panel(frame, ram);
+    // Match the GPU's memory line, or leave four plot rows for the scale.
+    let footer = gpu.is_some() || cpu.height >= 6;
+    desktop_system(frame, cpu, app, SystemChart::Cpu, color, footer);
+    desktop_system(frame, ram, app, SystemChart::Ram, color, footer);
+    if let Some((area, summary @ (_, _, device))) = gpu {
+        let gpu_area = desktop_panel(frame, area);
+        let (chart, memory) = top(gpu_area, gpu_area.height - 1);
+        gpu::overview(frame, chart, app, summary, color, INLINE_LABEL_WIDTH);
+        gpu::memory(frame, memory, device, color);
     }
 
-    let (rail, gap, inventory) = across(lower, (lower.width / 3).clamp(36, 64), 3);
+    // Leave 36 columns inside the rail for side-by-side I/O directions.
+    let (rail, _, inventory) = across(lower, (lower.width / 3).clamp(40, 64), 1);
     let (disk, net) = top(rail, rail.height / 2);
+    let disk = desktop_panel(frame, disk);
+    let net = desktop_panel(frame, net);
     activity::history(
         frame,
         disk,
@@ -206,21 +216,30 @@ fn desktop(
         ActivitySeries::Total(Resource::Network),
         color,
     );
-    for row in gap.y..gap.bottom() {
-        frame.buffer_mut()[(gap.x + 1, row)]
-            .set_char('│')
-            .set_style(MUTED);
-    }
-
     if let Some(detail) = detail {
-        let detail_width = (inventory.width / 5 * 2).clamp(24, 44);
-        let (table, _, detail_area) = across(inventory, inventory.width - detail_width - 2, 2);
+        let detail_width = (inventory.width / 5 * 2).clamp(26, 44);
+        let (table, _, detail_area) = across(inventory, inventory.width - detail_width - 1, 1);
+        let table = desktop_panel(frame, table);
+        let detail_area = desktop_panel(frame, detail_area);
         processes(frame, table, app);
         detail::render(frame, detail_area, detail, app)
     } else {
+        let inventory = desktop_panel(frame, inventory);
         processes(frame, inventory, app);
         0
     }
+}
+
+fn desktop_panel(frame: &mut Frame, area: Rect) -> Rect {
+    frame.render_widget(
+        Block::bordered()
+            .border_type(BorderType::Rounded)
+            .border_style(MUTED),
+        area,
+    );
+    // The view's existing heading occupies the top border, rather than
+    // spending another row on a title. Leave a cell at either corner.
+    Rect::new(area.x + 2, area.y, area.width - 4, area.height - 1)
 }
 
 fn stacked(frame: &mut Frame, body: Rect, app: &App, color: bool) {

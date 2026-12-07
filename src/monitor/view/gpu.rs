@@ -80,11 +80,18 @@ pub(super) fn overview(
 
 pub(super) fn memory(frame: &mut Frame, area: Rect, gpu: &Gpu, color: bool) {
     let width = usize::from(area.width);
+    let name = safe(&gpu.name);
     let mut label = memory_label(&gpu.memory, width, accent(color));
     if matches!(gpu.memory, Memory::Shared) {
+        let name_width = 2 + name.width();
+        if !name.is_empty()
+            && label.width() + name_width > width
+            && "Shared RAM".len() + name_width <= width
+        {
+            label = Line::raw("Shared RAM");
+        }
         label = label.style(MUTED);
     }
-    let name = safe(&gpu.name);
     let room = width.saturating_sub(label.width() + 2);
     if !name.is_empty() && (name.width() <= room || room >= 8) {
         let name = fit_name(&name, room);

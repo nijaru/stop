@@ -63,9 +63,53 @@ pub(super) fn system(
     color: bool,
     inline_label_width: u16,
 ) {
+    chart(
+        frame,
+        area,
+        app,
+        gauge(app, kind),
+        color,
+        inline_label_width,
+    );
+}
+
+pub(super) fn desktop_system(
+    frame: &mut Frame,
+    area: Rect,
+    app: &App,
+    kind: SystemChart,
+    color: bool,
+    footer: bool,
+) {
+    let gauge = gauge(app, kind);
+    let (heading, rest) = top(area, 1);
+    let (plot, stats) = top(rest, rest.height - u16::from(footer));
+    let (style, bright) = gauge.styles(color);
+    title(
+        frame,
+        heading,
+        &format!("{}  {}", gauge.name, percent(gauge.now)),
+        &format!("{HISTORY_SECS}s → now"),
+        style.patch(BOLD),
+    );
+    let peaks = percent_plot(frame, plot, app, Some(gauge.metric), style, bright);
+    if footer {
+        let label = match gauge.ram {
+            Some(ram) => usage(ram.memory_used_bytes, ram.memory_total_bytes),
+            None if matches!(kind, SystemChart::Ram) => "Memory unavailable".into(),
+            None => format!(
+                "Peak {}",
+                percent(peaks.into_iter().flatten().reduce(f32::max))
+            ),
+        };
+        frame.render_widget(Paragraph::new(Span::styled(label, MUTED)), stats);
+    }
+}
+
+fn gauge(app: &App, kind: SystemChart) -> Gauge<'_> {
     let reading = app.reading.as_ref().map(|r| &r.data.system);
     let memory = reading.filter(|m| m.memory_total_bytes > 0);
-    let gauge = match kind {
+    match kind {
         SystemChart::Cpu => Gauge {
             name: "CPU",
             metric: Metric::Cpu,
@@ -82,8 +126,7 @@ pub(super) fn system(
             accent: Color::Magenta,
             highlight: Color::LightMagenta,
         },
-    };
-    chart(frame, area, app, gauge, color, inline_label_width);
+    }
 }
 
 struct Gauge<'a> {
@@ -95,6 +138,19 @@ struct Gauge<'a> {
     highlight: Color,
 }
 
+impl Gauge<'_> {
+    fn styles(&self, color: bool) -> (Style, Style) {
+        let style = |accent| {
+            if color {
+                Style::new().fg(accent)
+            } else {
+                Style::new()
+            }
+        };
+        (style(self.accent), style(self.highlight))
+    }
+}
+
 fn chart(
     frame: &mut Frame,
     area: Rect,
@@ -103,25 +159,15 @@ fn chart(
     color: bool,
     inline_label_width: u16,
 ) {
+    let (style, bright) = gauge.styles(color);
     let Gauge {
         name,
         metric,
         now,
         ram,
-        accent,
-        highlight,
+        ..
     } = gauge;
     let now = now.filter(|v| v.is_finite());
-    let style = if color {
-        Style::new().fg(accent)
-    } else {
-        Style::new()
-    };
-    let bright = if color {
-        Style::new().fg(highlight)
-    } else {
-        style
-    };
     if area.height == 1 {
         let (label, _, plot) = across(area, inline_label_width, 0);
         title(
@@ -189,7 +235,7 @@ pub(super) fn percent_plot(
     accent: Style,
     highlight: Style,
 ) -> Vec<Option<f32>> {
-    let scaled = area.height >= 5;
+    let scaled = area.height >= 4;
     let (axis, _, plot) = across(area, if scaled { SCALE_WIDTH } else { 0 }, 0);
     let bins = (usize::from(plot.width) * 2).min(HISTORY_SECS);
     let peaks = metric.map_or_else(|| vec![None; bins], |metric| app.peaks(metric, bins));
@@ -201,7 +247,9 @@ pub(super) fn percent_plot(
 }
 
 fn percent(value: Option<f32>) -> String {
-    value.map_or_else(|| "—".into(), |v| format!("{v:.1}%"))
+    value
+        .filter(|v| v.is_finite())
+        .map_or_else(|| "—".into(), |v| format!("{v:.1}%"))
 }
 
 fn usage(used: u64, total: u64) -> String {
