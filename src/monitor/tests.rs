@@ -1357,6 +1357,124 @@ fn desktop_keeps_process_rows_below_cpu_and_ram_and_beside_disk_and_network() {
 }
 
 #[test]
+fn process_styles_mark_the_sort_and_selection_without_relying_on_color() {
+    use ratatui::buffer::Cell;
+    use ratatui::style::{Color, Modifier};
+
+    fn find<'a>(row: &'a [Cell], ascii: &str) -> Option<&'a Cell> {
+        row.windows(ascii.len())
+            .find(|cells| {
+                cells
+                    .iter()
+                    .zip(ascii.bytes())
+                    .all(|(cell, byte)| cell.symbol().as_bytes() == [byte])
+            })
+            .map(|cells| &cells[0])
+    }
+
+    let mut app = App::default();
+    app.observe(reading(
+        Instant::now(),
+        Some(50.0),
+        vec![
+            process(1, "busy-worker", 128.0),
+            process(2, "chosen 犬", 0.0),
+        ],
+    ));
+    key(&mut app, KeyCode::Down);
+    let mut terminal = Terminal::new(TestBackend::new(110, 30)).unwrap();
+    for color in [true, false] {
+        let mut painted = None;
+        terminal
+            .draw(|frame| {
+                view::render(frame, &app, color);
+                painted = Some(frame.buffer_mut().clone());
+            })
+            .unwrap();
+        let buffer = painted.unwrap();
+        let row = |text| {
+            buffer
+                .content()
+                .as_chunks::<110>()
+                .0
+                .iter()
+                .find(|row| find(row.as_slice(), text).is_some())
+                .unwrap()
+        };
+        let labels = row("CPU%");
+        let cpu = find(labels, "CPU%").unwrap();
+        assert!(cpu.modifier.contains(Modifier::BOLD));
+        assert!(
+            !find(labels, "RAM")
+                .unwrap()
+                .modifier
+                .contains(Modifier::BOLD)
+        );
+        assert_eq!(cpu.fg, if color { Color::Cyan } else { Color::Reset });
+        let busy = row("busy-worker");
+        assert_eq!(
+            find(busy, "128.0").unwrap().fg,
+            if color {
+                Color::LightCyan
+            } else {
+                Color::Reset
+            }
+        );
+        assert_eq!(
+            find(busy, "1.0M").unwrap().fg,
+            if color { Color::Magenta } else { Color::Reset }
+        );
+        let chosen = row("chosen");
+        let marker = chosen.iter().position(|cell| cell.symbol() == "›").unwrap();
+        let gap = marker
+            + chosen[marker..]
+                .iter()
+                .position(|cell| cell.symbol() == "│")
+                .unwrap()
+            - 1;
+        assert!(!chosen[gap].modifier.contains(Modifier::REVERSED));
+        assert!(
+            chosen[marker..gap].iter().all(|cell| {
+                cell.modifier.contains(Modifier::REVERSED) && cell.fg == Color::Reset
+            })
+        );
+    }
+
+    key(&mut app, KeyCode::Char('s'));
+    terminal
+        .draw(|frame| {
+            view::render(frame, &app, true);
+        })
+        .unwrap();
+    let ram = terminal
+        .backend()
+        .buffer()
+        .content()
+        .as_chunks::<110>()
+        .0
+        .iter()
+        .find(|row| find(row.as_slice(), "CPU%").is_some())
+        .and_then(|row| find(row, "RAM"))
+        .unwrap();
+    assert!(ram.modifier.contains(Modifier::BOLD));
+    assert_eq!(ram.fg, Color::Magenta);
+
+    let mut phone = Terminal::new(TestBackend::new(45, 37)).unwrap();
+    phone
+        .draw(|frame| {
+            view::render(frame, &app, true);
+        })
+        .unwrap();
+    let rows = phone.backend().buffer().content().as_chunks::<45>().0;
+    let phone_cpu = rows
+        .iter()
+        .find(|row| find(row.as_slice(), "busy-worker").is_some())
+        .and_then(|row| find(row, "128.0"))
+        .unwrap();
+    assert_eq!(phone_cpu.fg, Color::Reset);
+}
+
+#[test]
 fn process_names_cannot_inject_controls_or_push_numeric_cells_out() {
     let mut app = App::default();
     app.observe(reading(

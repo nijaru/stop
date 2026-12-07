@@ -1,0 +1,273 @@
+use ratatui::Frame;
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Position, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::widgets::Paragraph;
+use stop::model::{ProcessInfo, SortKey};
+use stop::output::safe;
+use unicode_width::UnicodeWidthStr;
+
+use super::super::state::App;
+use super::super::tree::{Branch, Row};
+use super::{BOLD, MUTED, clip, compact_bytes, cpu_value, title, top};
+
+// Only desktop callers enable row colors, to avoid the extra terminal
+// escape sequences while scrolling the narrow overview over SSH.
+pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) {
+    let (heading, rows) = top(area, 1);
+    let data = app.reading.as_ref().map(|r| &r.data);
+    let count = app.visible.len();
+    let label = if app.tree.enabled {
+        "Tree"
+    } else {
+        "Processes"
+    };
+    let displayed = if app.filter.is_empty() && !app.tree.enabled {
+        data.map_or_else(
+            || label.into(),
+            |d| format!("{label} {}", d.total_processes),
+        )
+    } else {
+        format!("{label} {count}/{}", data.map_or(0, |d| d.total_processes))
+    };
+    let sort = match app.sort {
+        SortKey::Cpu => "CPU ↓",
+        SortKey::Mem => "RAM ↓",
+        _ => "PID ↑",
+    };
+    title(frame, heading, &displayed, sort, BOLD);
+
+    let (labels, rows) = top(rows, 1);
+    let cols = Columns::new(area.width, app.sort);
+    cols.header(frame.buffer_mut(), labels.as_position(), app.sort, color);
+    let Some(data) = data else {
+        frame.render_widget(Paragraph::new("Collecting processes…"), rows);
+        return;
+    };
+    if count == 0 {
+        frame.render_widget(Paragraph::new("No matching processes"), rows);
+        return;
+    }
+    let selected = app.cursor();
+    let height = usize::from(rows.height);
+    let offset = selected
+        .saturating_sub(height / 2)
+        .min(count.saturating_sub(height));
+    let end = (offset + height).min(count);
+    let buf = frame.buffer_mut();
+    for (index, row) in app.visible[offset..end].iter().enumerate() {
+        let origin = Position::new(rows.x, rows.y + index as u16);
+        cols.row(
+            buf,
+            origin,
+            &data.processes[row.index],
+            *row,
+            offset + index == selected,
+            color,
+        );
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Column {
+    offset: u16,
+    width: u16,
+}
+
+impl Column {
+    fn left(self, buf: &mut Buffer, at: Position, value: &str, style: Style) {
+        let value = clip(value, usize::from(self.width)).0;
+        buf.set_stringn(
+            at.x + self.offset,
+            at.y,
+            value,
+            usize::from(self.width),
+            style,
+        );
+    }
+
+    fn right(self, buf: &mut Buffer, at: Position, value: &str, style: Style) {
+        let pad = usize::from(self.width).saturating_sub(value.width()) as u16;
+        buf.set_stringn(
+            at.x + self.offset + pad,
+            at.y,
+            value,
+            usize::from(self.width - pad),
+            style,
+        );
+    }
+}
+
+struct Columns {
+    width: u16,
+    name: Column,
+    cpu: Column,
+    pid: Option<Column>,
+    rss: Option<Column>,
+    user: Option<Column>,
+    ppid: Option<Column>,
+    state: Option<Column>,
+}
+
+impl Columns {
+    fn new(width: u16, sort: SortKey) -> Self {
+        const PID: u16 = 7; // Linux pid_max <= 2^22; macOS PIDs are smaller.
+        const CPU: u16 = 6;
+        const RSS: u16 = 7;
+        const USER: u16 = 13;
+        const STATE: u16 = 10;
+        // At phone widths, use the PID column only when it is the ranking key.
+        let pid = width >= 40 || sort == SortKey::Pid;
+        let rss = width >= 40 || sort != SortKey::Pid;
+        let user = width >= 56;
+        let ppid = width >= 76;
+        let state = width >= 96;
+        let name = width
+            - (1 + 1 + CPU)
+            - u16::from(pid) * (1 + PID)
+            - u16::from(rss) * (1 + RSS)
+            - u16::from(user) * (1 + USER)
+            - u16::from(ppid) * (1 + PID)
+            - u16::from(state) * (1 + STATE);
+        let mut offset = 1; // selection marker
+        let mut next = |width| {
+            let column = Column { offset, width };
+            offset += width + 1;
+            column
+        };
+        Self {
+            width,
+            pid: pid.then(|| next(PID)),
+            name: next(name),
+            cpu: next(CPU),
+            rss: rss.then(|| next(RSS)),
+            user: user.then(|| next(USER)),
+            ppid: ppid.then(|| next(PID)),
+            state: state.then(|| next(STATE)),
+        }
+    }
+
+    fn header(&self, buf: &mut Buffer, at: Position, sort: SortKey, color: bool) {
+        let heading = |key, accent| match sort == key {
+            true if color => BOLD.fg(accent),
+            true => BOLD,
+            false => MUTED,
+        };
+        if let Some(pid) = self.pid {
+            pid.right(buf, at, "PID", heading(SortKey::Pid, Color::Reset));
+        }
+        self.name.left(buf, at, "NAME", BOLD);
+        self.cpu
+            .right(buf, at, "CPU%", heading(SortKey::Cpu, Color::Cyan));
+        if let Some(rss) = self.rss {
+            rss.right(buf, at, "RAM", heading(SortKey::Mem, Color::Magenta));
+        }
+        if let Some(user) = self.user {
+            user.left(buf, at, "USER", MUTED);
+        }
+        if let Some(ppid) = self.ppid {
+            ppid.right(buf, at, "PPID", MUTED);
+        }
+        if let Some(state) = self.state {
+            state.left(buf, at, "STATE", MUTED);
+        }
+    }
+
+    fn row(
+        &self,
+        buf: &mut Buffer,
+        at: Position,
+        process: &ProcessInfo,
+        row: Row,
+        selected: bool,
+        color: bool,
+    ) {
+        let subtle = if color && !selected {
+            MUTED
+        } else {
+            Style::new()
+        };
+        let metric = |present: bool, accent| {
+            if !present {
+                subtle
+            } else if color && !selected {
+                Style::new().fg(accent)
+            } else {
+                Style::new()
+            }
+        };
+        if let Some(pid) = self.pid {
+            pid.right(buf, at, &process.pid.to_string(), subtle);
+        }
+        let name = display_name(process, row, usize::from(self.name.width));
+        self.name.left(buf, at, &name, Style::new());
+        let cpu = process.cpu_percent.filter(|v| v.is_finite() && *v > 0.0);
+        self.cpu.right(
+            buf,
+            at,
+            &cpu_value(process.cpu_percent),
+            metric(
+                cpu.is_some(),
+                if cpu.is_some_and(|v| v >= 100.0) {
+                    Color::LightCyan
+                } else {
+                    Color::Cyan
+                },
+            ),
+        );
+        if let Some(rss) = self.rss {
+            let value = process.rss_bytes.map(compact_bytes);
+            rss.right(
+                buf,
+                at,
+                value.as_deref().unwrap_or("—"),
+                metric(value.is_some(), Color::Magenta),
+            );
+        }
+        if let Some(user) = self.user {
+            let value = safe(
+                process
+                    .user
+                    .as_deref()
+                    .or(process.uid.as_deref())
+                    .unwrap_or("—"),
+            );
+            user.left(buf, at, &value, subtle);
+        }
+        if let Some(ppid) = self.ppid {
+            let value = process.ppid.map(|pid| pid.to_string());
+            ppid.right(buf, at, value.as_deref().unwrap_or("—"), subtle);
+        }
+        if let Some(state) = self.state {
+            state.left(buf, at, &process.state, subtle);
+        }
+        if selected {
+            buf[at].set_char('›');
+            // Style after setting multi-cell glyphs: Ratatui clears their trailing cells.
+            buf.set_style(
+                Rect::new(at.x, at.y, self.width, 1),
+                Style::new().add_modifier(Modifier::REVERSED),
+            );
+        }
+    }
+}
+
+fn display_name(process: &ProcessInfo, row: Row, width: usize) -> String {
+    let name = safe(&process.name);
+    if row.depth == 0 && row.branch == Branch::Leaf {
+        return name;
+    }
+    let depth = row.depth * 2;
+    let indent = depth.min(width.saturating_sub(10).max(1));
+    let branch = match row.branch {
+        Branch::Leaf => '·',
+        Branch::Open => '▾',
+        Branch::Closed => '▸',
+    };
+    let guide = if depth > indent {
+        format!("…{}", " ".repeat(indent - 1))
+    } else {
+        " ".repeat(indent)
+    };
+    format!("{guide}{branch} {name}")
+}

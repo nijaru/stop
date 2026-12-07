@@ -66,6 +66,10 @@ the busiest observed CPU in its group. For named CPUs and exact percentages,
 press `g`, then `c`. The graph view and the wide overview also show the host
 name, uptime, and 1-, 5-, and 15-minute load averages.
 
+The process table bolds the active sort column and inverts the selected
+row, even with `NO_COLOR`. On desktop, CPU and RAM values use the same
+colors as their charts.
+
 The process tree uses parent relationships from the current snapshot.
 Sorting ranks siblings; filtering keeps matching processes and their
 ancestors, temporarily opening folded branches.
