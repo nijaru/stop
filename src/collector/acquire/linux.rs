@@ -1,7 +1,7 @@
 //! Linux process facts without cached process records or task enumeration.
 
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, BufRead, BufReader, Read};
 use std::path::Path;
 use sysinfo::{ProcessStatus, Uid};
 
@@ -73,8 +73,16 @@ pub(super) fn acquire(request: &Request, users: &mut UserNames) -> Result<Acquis
         if request.pid.is_none() && !request.name_matches(&facts.name) {
             continue;
         }
-        if read_file(format!("/proc/{pid}/status"), &mut bytes).is_ok() {
-            let status = Status::parse(&bytes);
+        let status = fs::File::open(format!("/proc/{pid}/status")).and_then(|file| {
+            // Read only the prefix with IDs for inventory. Inspect reads as
+            // far as Threads as well; larger or incomplete records can refill.
+            Status::read(
+                BufReader::with_capacity(1024, file),
+                request.details,
+                &mut bytes,
+            )
+        });
+        if let Ok(status) = status {
             facts.uid = status.uid;
             // sysinfo uses the thread-group leader as a nonleader TID's parent,
             // not stat's process parent. Preserve that explicit-PID behavior.
@@ -100,7 +108,9 @@ pub(super) fn acquire(request: &Request, users: &mut UserNames) -> Result<Acquis
         }
         // sysinfo prefers statm over stat for memory. Preserve that source (and
         // its stat fallback on read failure), rather than assuming equal RSS.
-        if read_file(format!("/proc/{pid}/statm"), &mut bytes).is_ok() {
+        let statm = fs::File::open(format!("/proc/{pid}/statm"))
+            .and_then(|file| read_statm(file, &mut bytes));
+        if statm.is_ok() {
             let mut fields = bytes
                 .split(u8::is_ascii_whitespace)
                 .filter(|f| !f.is_empty());
@@ -180,9 +190,13 @@ struct Status {
 }
 
 impl Status {
-    fn parse(bytes: &[u8]) -> Self {
+    fn read(mut reader: impl BufRead, details: bool, line: &mut Vec<u8>) -> io::Result<Self> {
         let mut status = Self::default();
-        for line in bytes.split(|&b| b == b'\n') {
+        loop {
+            line.clear();
+            if reader.read_until(b'\n', line)? == 0 {
+                break;
+            }
             if let Some(value) = line.strip_prefix(b"Uid:") {
                 // The first ID is real, not effective/saved/filesystem UID.
                 status.uid = number(value.split(u8::is_ascii_whitespace).find(|f| !f.is_empty()))
@@ -190,14 +204,28 @@ impl Status {
                     .and_then(|v| Uid::try_from(v).ok());
             } else if let Some(value) = line.strip_prefix(b"Tgid:") {
                 status.tgid = number(Some(value.trim_ascii())).and_then(|v| u32::try_from(v).ok());
-            } else if let Some(value) = line.strip_prefix(b"Threads:") {
+            } else if details && let Some(value) = line.strip_prefix(b"Threads:") {
                 status.threads = number(Some(value.trim_ascii()))
                     .and_then(|v| u32::try_from(v).ok())
                     .filter(|&v| v > 0);
             }
+            if status.uid.is_some()
+                && status.tgid.is_some()
+                && (!details || status.threads.is_some())
+            {
+                break;
+            }
         }
-        status
+        Ok(status)
     }
+}
+
+fn read_statm(reader: impl Read, bytes: &mut Vec<u8>) -> io::Result<()> {
+    bytes.clear();
+    // statm is one line. Seven u64 values and their delimiters fit in one
+    // buffer read; don't make a second syscall just to confirm EOF.
+    BufReader::with_capacity(7 * 21, reader).read_until(b'\n', bytes)?;
+    Ok(())
 }
 
 fn read_file(path: impl AsRef<Path>, bytes: &mut Vec<u8>) -> io::Result<()> {
@@ -232,15 +260,32 @@ mod tests {
 
     #[test]
     fn status_reads_real_uid_tgid_and_total_threads_independently() {
-        let status =
-            Status::parse(b"Name:\tfoo\xff\nUid:\t123 456 789 99\nTgid:\t42\nThreads:\t7\n");
+        let mut bytes = Vec::new();
+        let record = b"Name:\tfoo\xff\nTgid:\t42\nUid:\t123 456 789 99\nThreads:\t7\n";
+        let mut inventory = record.as_slice();
+        let status = Status::read(&mut inventory, false, &mut bytes).unwrap();
+        assert_eq!(status.uid.unwrap().to_string(), "123");
+        assert_eq!(status.tgid, Some(42));
+        assert!(status.threads.is_none());
+        assert_eq!(inventory, b"Threads:\t7\n");
+
+        let status = Status::read(record.as_slice(), true, &mut bytes).unwrap();
         assert_eq!(status.uid.unwrap().to_string(), "123");
         assert_eq!(status.tgid, Some(42));
         assert_eq!(status.threads, Some(7));
-        let status = Status::parse(b"Uid:\tinvalid 42\nThreads:\t0\n");
+        let invalid = b"Uid:\tinvalid 42\nThreads:\t0\n";
+        let status = Status::read(invalid.as_slice(), true, &mut bytes).unwrap();
         assert!(status.uid.is_none());
         assert!(status.tgid.is_none());
         assert!(status.threads.is_none());
+    }
+
+    #[test]
+    fn statm_reads_the_whole_line_across_short_reads() {
+        let mut bytes = b"previous reading".to_vec();
+        let source = b"934 ".as_slice().chain(b"51 41 5 0 101 0\n".as_slice());
+        read_statm(source, &mut bytes).unwrap();
+        assert_eq!(bytes, b"934 51 41 5 0 101 0\n");
     }
 
     #[test]
