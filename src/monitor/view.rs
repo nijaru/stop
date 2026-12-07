@@ -1,9 +1,11 @@
+use std::borrow::Cow;
+
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Paragraph, Wrap};
-use stop::model::{ProcessInfo, SortKey, format_bytes_parts};
+use stop::model::format_bytes_parts;
 use stop::output::safe;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -18,7 +20,7 @@ mod filesystems;
 mod gpu;
 mod graph;
 mod host;
-use super::tree::{Branch, Row};
+mod processes;
 use graph::{INLINE_LABEL_WIDTH, SystemChart, desktop_system, system};
 
 const MIN_WIDTH: u16 = 24;
@@ -68,7 +70,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
         } else if let Some(detail) = detail {
             detail::render(frame, rows, detail, app)
         } else {
-            processes(frame, rows, app);
+            processes::render(frame, rows, app, false);
             0
         };
         controls(frame, footer, app, detail.is_some());
@@ -157,7 +159,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
         detail::render(frame, body, detail, app)
     } else {
         if app.searching() && body.height < 12 {
-            processes(frame, body, app);
+            processes::render(frame, body, app, false);
         } else {
             stacked(frame, body, app, color);
         }
@@ -221,11 +223,11 @@ fn desktop(
         let (table, _, detail_area) = across(inventory, inventory.width - detail_width - 1, 1);
         let table = desktop_panel(frame, table);
         let detail_area = desktop_panel(frame, detail_area);
-        processes(frame, table, app);
+        processes::render(frame, table, app, color);
         detail::render(frame, detail_area, detail, app)
     } else {
         let inventory = desktop_panel(frame, inventory);
-        processes(frame, inventory, app);
+        processes::render(frame, inventory, app, color);
         0
     }
 }
@@ -284,7 +286,7 @@ fn stacked(frame: &mut Frame, body: Rect, app: &App, color: bool) {
         activity::overview(frame, traffic, app, color);
         area = inventory;
     }
-    processes(frame, area, app);
+    processes::render(frame, area, app, false);
 }
 
 fn top(area: Rect, height: u16) -> (Rect, Rect) {
@@ -317,160 +319,6 @@ fn title(frame: &mut Frame, area: Rect, label: &str, suffix: &str, style: Style)
     frame.render_widget(Paragraph::new(Span::styled(label, style)), area);
 }
 
-fn processes(frame: &mut Frame, area: Rect, app: &App) {
-    let (heading, rows) = top(area, 1);
-    let data = app.reading.as_ref().map(|r| &r.data);
-    let count = app.visible.len();
-    let label = if app.tree.enabled {
-        "Tree"
-    } else {
-        "Processes"
-    };
-    let displayed = if app.filter.is_empty() && !app.tree.enabled {
-        data.map_or_else(
-            || label.into(),
-            |d| format!("{label} {}", d.total_processes),
-        )
-    } else {
-        format!("{label} {count}/{}", data.map_or(0, |d| d.total_processes))
-    };
-    let sort = match app.sort {
-        SortKey::Cpu => "CPU ↓",
-        SortKey::Mem => "RAM ↓",
-        _ => "PID ↑",
-    };
-    title(frame, heading, &displayed, sort, BOLD);
-    let (labels, rows) = top(rows, 1);
-    let cols = Columns::new(area.width, app.sort);
-    frame.render_widget(Paragraph::new(cols.row(None, false).style(MUTED)), labels);
-    let Some(data) = data else {
-        frame.render_widget(Paragraph::new("Collecting processes…"), rows);
-        return;
-    };
-    if count == 0 {
-        frame.render_widget(Paragraph::new("No matching processes"), rows);
-        return;
-    }
-    let selected = app.cursor();
-    let height = usize::from(rows.height);
-    let offset = selected
-        .saturating_sub(height / 2)
-        .min(count.saturating_sub(height));
-    let lines: Vec<_> = app
-        .visible
-        .iter()
-        .enumerate()
-        .skip(offset)
-        .take(height)
-        .map(|(rank, row)| cols.row(Some((&data.processes[row.index], *row)), rank == selected))
-        .collect();
-    frame.render_widget(Paragraph::new(lines), rows);
-}
-
-struct Columns {
-    name: usize,
-    pid: bool,
-    rss: bool,
-    user: bool,
-    ppid: bool,
-    state: bool,
-}
-
-impl Columns {
-    const PID: usize = 7; // Linux pid_max <= 2^22; macOS PIDs are smaller.
-    const CPU: usize = 6;
-    const RSS: usize = 7;
-    const USER: usize = 13;
-    const STATE: usize = 10;
-    fn new(width: u16, sort: SortKey) -> Self {
-        // At phone widths, use the PID column only when it is the ranking key.
-        let pid = width >= 40 || sort == SortKey::Pid;
-        let rss = width >= 40 || sort != SortKey::Pid;
-        let user = width >= 56;
-        let ppid = width >= 76;
-        let state = width >= 96;
-        Self {
-            name: usize::from(width)
-                - (1 + 1 + Self::CPU)
-                - usize::from(pid) * (1 + Self::PID)
-                - usize::from(rss) * (1 + Self::RSS)
-                - usize::from(user) * (1 + Self::USER)
-                - usize::from(ppid) * (1 + Self::PID)
-                - usize::from(state) * (1 + Self::STATE),
-            pid,
-            rss,
-            user,
-            ppid,
-            state,
-        }
-    }
-
-    fn row(&self, record: Option<(&ProcessInfo, Row)>, selected: bool) -> Line<'static> {
-        let process = record.map(|(process, _)| process);
-        let name = record.map_or("NAME".into(), |(p, row)| {
-            if row.depth == 0 && row.branch == Branch::Leaf {
-                return safe(&p.name);
-            }
-            let depth = row.depth * 2;
-            let indent = depth.min(self.name.saturating_sub(10).max(1));
-            let branch = match row.branch {
-                Branch::Leaf => '·',
-                Branch::Open => '▾',
-                Branch::Closed => '▸',
-            };
-            let guide = if depth > indent {
-                format!("…{}", " ".repeat(indent - 1))
-            } else {
-                " ".repeat(indent)
-            };
-            format!("{guide}{branch} {}", safe(&p.name))
-        });
-        let cpu = process.map_or("CPU%".into(), |p| cpu_value(p.cpu_percent));
-        let rss = process.map_or("RAM".into(), |p| {
-            p.rss_bytes.map_or("—".into(), compact_bytes)
-        });
-        let marker = if selected { '›' } else { ' ' };
-        let pid = if self.pid {
-            let pid = process.map_or("PID".into(), |p| p.pid.to_string());
-            format!("{pid:>width$} ", width = Self::PID)
-        } else {
-            String::new()
-        };
-        let mut line = format!(
-            "{marker}{pid}{} {cpu:>cw$}",
-            fit(&name, self.name),
-            cw = Self::CPU
-        );
-        if self.rss {
-            line.push_str(&format!(" {rss:>width$}", width = Self::RSS));
-        }
-        if self.user {
-            let user = process.map_or("USER".into(), |p| {
-                safe(p.user.as_deref().or(p.uid.as_deref()).unwrap_or("—"))
-            });
-            line.push(' ');
-            line.push_str(&fit(&user, Self::USER));
-        }
-        if self.ppid {
-            let ppid = process.map_or("PPID".into(), |p| {
-                p.ppid.map_or("—".into(), |pid| pid.to_string())
-            });
-            line.push_str(&format!(" {ppid:>pw$}", pw = Self::PID));
-        }
-        if self.state {
-            let state = process.map_or("STATE", |p| p.state.as_str());
-            line.push(' ');
-            line.push_str(&fit(state, Self::STATE));
-        }
-        let line = Line::raw(line);
-        if selected {
-            line.style(Style::new().add_modifier(Modifier::REVERSED))
-        } else {
-            line
-        }
-    }
-}
-
 fn cpu_value(value: Option<f32>) -> String {
     match value.filter(|n| n.is_finite()) {
         Some(value) if value < 1000.0 => format!("{value:.1}"),
@@ -485,20 +333,28 @@ fn compact_bytes(value: u64) -> String {
 }
 
 fn fit(value: &str, width: usize) -> String {
+    let (clipped, used) = clip(value, width);
+    format!("{clipped}{}", " ".repeat(width - used))
+}
+
+fn clip(value: &str, width: usize) -> (Cow<'_, str>, usize) {
     let display = value.width();
     if display <= width {
-        return format!("{value}{}", " ".repeat(width - display));
+        return (Cow::Borrowed(value), display);
     }
-    let mut clipped = String::new();
+    if width == 0 {
+        return (Cow::Borrowed(""), 0);
+    }
+    let mut end = 0;
     let mut available = width - 1;
-    for grapheme in value.graphemes(true) {
+    for (index, grapheme) in value.grapheme_indices(true) {
         let Some(remaining) = available.checked_sub(grapheme.width()) else {
             break;
         };
         available = remaining;
-        clipped.push_str(grapheme);
+        end = index + grapheme.len();
     }
-    format!("{clipped}…{}", " ".repeat(available))
+    (Cow::Owned(format!("{}…", &value[..end])), width - available)
 }
 
 fn key_guide(frame: &mut Frame, area: Rect, offset: usize) -> usize {
