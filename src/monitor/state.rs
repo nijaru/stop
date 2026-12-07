@@ -296,7 +296,7 @@ impl App {
             host,
             supplement,
         });
-        self.rebuild(selection);
+        self.rank_and_project(selection);
     }
 
     pub fn graphics(&self) -> Option<&gpu::Reading> {
@@ -381,12 +381,20 @@ impl App {
         Identity::new(data, &data.processes[row.index])
     }
 
-    fn rebuild(&mut self, selection: Option<Identity>) {
-        let Some(reading) = &mut self.reading else {
+    fn rank_and_project(&mut self, selection: Option<Identity>) {
+        if let Some(reading) = &mut self.reading {
+            self.sort.sort_processes(&mut reading.data.processes);
+        }
+        self.project(selection);
+    }
+
+    // Filtering and tree changes only project the last ranking. Reorder the
+    // inventory on a new observation or when the sort key itself changes.
+    fn project(&mut self, selection: Option<Identity>) {
+        let Some(reading) = &self.reading else {
             return;
         };
-        let data = &mut reading.data;
-        self.sort.sort_processes(&mut data.processes);
+        let data = &reading.data;
         let filter = self.filter.to_lowercase();
         self.visible.clear();
         if self.tree.enabled {
@@ -538,7 +546,7 @@ impl App {
 
     fn filter_changed(&mut self) {
         self.cursor = None;
-        self.rebuild(None);
+        self.project(None);
     }
 
     fn tree_key(&mut self, key: KeyCode) -> bool {
@@ -556,7 +564,7 @@ impl App {
         {
             self.tree.close(id.clone());
             self.move_to(self.cursor());
-            self.rebuild(Some(id));
+            self.project(Some(id));
             return true;
         }
         match (key, row.branch) {
@@ -565,7 +573,7 @@ impl App {
                 let selection = Identity::new(data, process);
                 self.tree.open(process.pid);
                 self.move_to(self.cursor());
-                self.rebuild(selection);
+                self.project(selection);
             }
             (KeyCode::Left, _) => {
                 let Some(parent) = row.parent else {
@@ -592,7 +600,7 @@ impl App {
                     if let Some(before) = self.before_search.take() {
                         self.filter = before.filter;
                         self.cursor = before.cursor;
-                        self.rebuild(before.selection);
+                        self.project(before.selection);
                     }
                 }
                 KeyCode::Up => self.move_to(self.cursor().saturating_sub(1)),
@@ -694,7 +702,7 @@ impl App {
                 self.move_to(self.cursor());
                 let selected = self.selection();
                 self.tree.toggle();
-                self.rebuild(selected);
+                self.project(selected);
             }
             KeyCode::Left | KeyCode::Right if self.tree.enabled => {
                 return self.tree_key(key.code);
@@ -706,7 +714,7 @@ impl App {
                     SortKey::Mem => SortKey::Pid,
                     _ => SortKey::Cpu,
                 };
-                self.rebuild(selection);
+                self.rank_and_project(selection);
             }
             KeyCode::Up | KeyCode::Char('k') => self.move_to(self.cursor().saturating_sub(1)),
             KeyCode::Down | KeyCode::Char('j') => self.move_to(self.cursor().saturating_add(1)),
