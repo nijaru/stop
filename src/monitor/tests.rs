@@ -7,7 +7,7 @@ use stop::model::{CollectionMetadata, ProcessInfo, SCHEMA_VERSION, SortKey, Syst
 
 use super::activity::{Activity, Device, DeviceKey, Observation, Rates, Resource};
 use super::state::{
-    ActivitySeries, App, Command, CommandReading, Detail, Metric, Reading, Supplement,
+    ActivitySeries, App, Command, CommandReading, CpuReadings, Detail, Metric, Reading, Supplement,
 };
 use super::storage::{Filesystem, Filesystems, Space, Swap};
 use super::view;
@@ -41,6 +41,7 @@ fn reading(at: Instant, cpu: Option<f32>, processes: Vec<ProcessInfo>) -> Readin
         activity: Default::default(),
         host: Default::default(),
         graphics: super::gpu::Reading::Unavailable,
+        cpus: CpuReadings::Loads(vec![]),
         supplement: None,
         data: Collection {
             target: TargetObservation::NotObserved,
@@ -510,18 +511,18 @@ fn braille(c: char) -> bool {
 #[test]
 fn host_summary_and_cpu_page_work_without_changing_the_phone_overview() {
     let now = Instant::now();
-    let sample = |seconds, supplement| {
+    let sample = |seconds, cpus| {
         let mut reading = reading(now + Duration::from_secs(seconds), Some(25.0), vec![]);
         reading.host = super::host::Host {
             name: Some("build-host".into()),
             uptime: Some(Duration::from_secs(25 * 3600)),
             load: Some([0.4, 1.2, 3.0]),
         };
-        reading.supplement = supplement;
+        reading.cpus = cpus;
         reading
     };
     let mut app = App::default();
-    app.observe(sample(0, None));
+    app.observe(sample(0, CpuReadings::Loads(vec![])));
     let wide = draw(&app, 110, 30);
     assert!(wide[0].contains("build-host") && wide[0].contains("Up 1d 01h"));
     assert!(wide[0].contains("Load 0.40 1.20 3.00"));
@@ -541,11 +542,11 @@ fn host_summary_and_cpu_page_work_without_changing_the_phone_overview() {
     key(&mut app, KeyCode::Char('c'));
     app.observe(sample(
         1,
-        Some(Supplement::Cpus(
+        CpuReadings::Named(
             (0..16)
                 .map(|n| (format!("cpu{n}"), Some(if n == 15 { 100.0 } else { 12.5 })))
                 .collect(),
-        )),
+        ),
     ));
     let (narrow, end) = draw_with_scroll(&app, 24, 9);
     assert!(narrow[1].contains("Logical CPUs"));
@@ -563,6 +564,51 @@ fn host_summary_and_cpu_page_work_without_changing_the_phone_overview() {
     assert_eq!(draw_with_scroll(&app, 110, 30).1, 0);
     key(&mut app, KeyCode::Esc);
     assert!(app.graphs());
+}
+
+#[test]
+fn desktop_cpu_strip_fits_individual_cores_or_groups_them_without_hiding_peaks() {
+    use super::gpu::{Gpu, Memory, Reading as GpuReading};
+
+    let at = Instant::now();
+    let sample = |cpu, loads| {
+        let mut sample = reading(at, cpu, vec![process(5, "worker", 32.0)]);
+        sample.cpus = CpuReadings::Loads(loads);
+        sample.graphics = GpuReading::Devices(vec![Gpu {
+            id: Some("gpu0".into()),
+            name: "Graphics".into(),
+            busy: Some(20),
+            memory: Memory::Shared,
+            engines: vec![],
+        }]);
+        let mut app = App::default();
+        app.observe(sample);
+        app
+    };
+    let mut loads = vec![Some(50.0); 16];
+    loads[..4].copy_from_slice(&[None, Some(0.0), Some(12.5), Some(100.0)]);
+    let each = sample(Some(75.0), loads);
+    let desktop = draw(&each, 110, 30);
+    assert!(desktop[6].contains("Pk 75.0%"));
+    assert!(desktop[6].contains("Cores —·▁█▄▄▄▄▄▄▄▄▄▄▄▄"));
+    let plain = sample(Some(75.0), vec![]);
+    assert_eq!(draw(&each, 45, 37), draw(&plain, 45, 37));
+    assert_eq!(draw(&each, 24, 9), draw(&plain, 24, 9));
+
+    let warmup = draw(&sample(None, vec![None; 16]), 110, 30);
+    assert!(warmup[6].contains("Cores ————————————————"));
+    let core_column = |row: &str| row.split_once("Cores").unwrap().0.chars().count();
+    assert_eq!(core_column(&desktop[6]), core_column(&warmup[6]));
+
+    let mut loads = vec![None; 32];
+    loads[0] = Some(0.0);
+    loads[31] = Some(95.0);
+    let grouped = draw(&sample(Some(100.0), loads), 110, 30);
+    assert!(
+        grouped[6].contains("Core max ·———————————█"),
+        "{}",
+        grouped[6]
+    );
 }
 
 #[test]

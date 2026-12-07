@@ -21,6 +21,7 @@ pub(super) struct Reading {
     pub activity: Activity,
     pub host: Host,
     pub graphics: gpu::Reading,
+    pub cpus: CpuReadings,
     pub supplement: Option<Supplement>,
 }
 
@@ -28,14 +29,32 @@ pub(super) struct Inventory {
     pub at: Instant,
     pub data: Collection,
     pub host: Host,
+    pub cpus: CpuReadings,
     pub supplement: Option<Supplement>,
+}
+
+pub(super) enum CpuReadings {
+    Loads(Vec<Option<f32>>),
+    Named(Vec<(String, Option<f32>)>),
+}
+
+impl CpuReadings {
+    pub fn loads(&self) -> impl ExactSizeIterator<Item = Option<f32>> + '_ {
+        let len = match self {
+            Self::Loads(loads) => loads.len(),
+            Self::Named(cpus) => cpus.len(),
+        };
+        (0..len).map(|i| match self {
+            Self::Loads(loads) => loads[i],
+            Self::Named(cpus) => cpus[i].1,
+        })
+    }
 }
 
 pub(super) enum Supplement {
     Command(CommandReading),
     Filesystems(Filesystems),
     Swap(Option<Swap>),
-    Cpus(Vec<(String, Option<f32>)>),
 }
 
 pub(super) struct CommandReading {
@@ -274,6 +293,7 @@ impl App {
             activity,
             host,
             graphics,
+            cpus,
             supplement,
         } = reading;
         if let Focus::Filesystems { cursor, .. } = &mut self.focus
@@ -294,6 +314,7 @@ impl App {
             at,
             data,
             host,
+            cpus,
             supplement,
         });
         self.rank_and_project(selection);

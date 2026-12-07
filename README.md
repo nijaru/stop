@@ -59,9 +59,12 @@ They use a fixed 0–100% scale and keep peaks when space is tight. A faint
 track marks missing readings; a filled dot at the baseline is a measured
 zero or very low usage. On wide screens, framed panels separate the charts,
 I/O, and process list. When there’s room, the CPU panel shows the minute’s
-peak and the RAM panel shows used and total memory below the plot. The graph
-view and the wide overview also show the host name, uptime, and 1-, 5-, and
-15-minute load averages.
+peak and the RAM panel shows used and total memory below the plot. The CPU
+footer also shows current logical CPU usage as a strip of bars. A dot is idle
+and a dash is unavailable. When there are more CPUs than bars, each bar shows
+the busiest observed CPU in its group. For named CPUs and exact percentages,
+press `g`, then `c`. The graph view and the wide overview also show the host
+name, uptime, and 1-, 5-, and 15-minute load averages.
 
 The process tree uses parent relationships from the current snapshot.
 Sorting ranks siblings; filtering keeps matching processes and their

@@ -7,7 +7,7 @@ use stop::model::{SystemMetrics, format_bytes_parts};
 use unicode_width::UnicodeWidthStr;
 
 use super::super::state::{App, HISTORY_SECS, Metric, Supplement};
-use super::{BOLD, MUTED, across, compact_bytes, title, top};
+use super::{BOLD, MUTED, across, compact_bytes, cpus, title, top};
 
 const SCALE_WIDTH: u16 = 6;
 const SUMMARY_WIDTH: u16 = 17;
@@ -94,16 +94,39 @@ pub(super) fn desktop_system(
     );
     let peaks = percent_plot(frame, plot, app, Some(gauge.metric), style, bright);
     if footer {
-        let label = match gauge.ram {
-            Some(ram) => usage(ram.memory_used_bytes, ram.memory_total_bytes),
-            None if matches!(kind, SystemChart::Ram) => "Memory unavailable".into(),
-            None => format!(
-                "Peak {}",
-                percent(peaks.into_iter().flatten().reduce(f32::max))
+        match kind {
+            SystemChart::Cpu => cpu_footer(
+                frame,
+                stats,
+                app,
+                peaks.into_iter().flatten().reduce(f32::max),
+                color,
             ),
-        };
-        frame.render_widget(Paragraph::new(Span::styled(label, MUTED)), stats);
+            SystemChart::Ram => {
+                let label = gauge.ram.map_or_else(
+                    || "Memory unavailable".into(),
+                    |ram| usage(ram.memory_used_bytes, ram.memory_total_bytes),
+                );
+                frame.render_widget(Paragraph::new(Span::styled(label, MUTED)), stats);
+            }
+        }
     }
+}
+
+fn cpu_footer(frame: &mut Frame, area: Rect, app: &App, peak: Option<f32>, color: bool) {
+    // Reserve a fixed position even when the peak goes from a dash to 100%.
+    const PEAK_WIDTH: u16 = 9; // "Pk 100.0%"
+    let (tag, peak_area) = if let Some(reading) = &app.reading
+        && area.width > PEAK_WIDTH + 1
+        && let (peak_area, _, strip) = across(area, PEAK_WIDTH, 1)
+        && cpus::strip(frame, strip, &reading.cpus, color)
+    {
+        ("Pk", peak_area)
+    } else {
+        ("Peak", area)
+    };
+    let caption = format!("{tag} {}", percent(peak));
+    frame.render_widget(Paragraph::new(Span::styled(caption, MUTED)), peak_area);
 }
 
 fn gauge(app: &App, kind: SystemChart) -> Gauge<'_> {
