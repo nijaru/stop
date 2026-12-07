@@ -27,7 +27,7 @@ use stop::collector::{Request, Sampler};
 use stop::error::StopError;
 use stop::runtime::Cancellation;
 
-use state::{App, CommandReading, Identity, PERIOD, Reading, Supplement};
+use state::{App, CommandReading, CpuReadings, Identity, PERIOD, Reading, Supplement};
 use storage::Filesystems;
 
 const CAPACITY_PERIOD: Duration = Duration::from_secs(5);
@@ -100,8 +100,25 @@ fn collect(
             .lock()
             .map_err(|_| io::Error::other("dashboard request lock poisoned"))?
             .clone();
+        // CPU refresh already updates these counters with the aggregate. Copy
+        // the current values so a resize can render them without a new sample.
+        let load = |cpu: &sysinfo::Cpu| {
+            let usage = cpu.cpu_usage();
+            (data.system.cpu_percent.is_some() && (0.0..=100.0).contains(&usage)).then_some(usage)
+        };
+        let cpus = if matches!(view, ViewRequest::Cpus) {
+            CpuReadings::Named(
+                sampler
+                    .cpus()
+                    .iter()
+                    .map(|cpu| (cpu.name().to_owned(), load(cpu)))
+                    .collect(),
+            )
+        } else {
+            CpuReadings::Loads(sampler.cpus().iter().map(load).collect())
+        };
         let supplement = match view {
-            ViewRequest::None => None,
+            ViewRequest::None | ViewRequest::Cpus => None,
             ViewRequest::Command(target) => Some(Supplement::Command(CommandReading {
                 args: stop::collector::command_line(&target.scope, &target.process),
                 target,
@@ -120,21 +137,6 @@ fn collect(
                 Some(Supplement::Filesystems(reading.clone()))
             }
             ViewRequest::Swap => Some(Supplement::Swap(storage::swap())),
-            ViewRequest::Cpus => Some(Supplement::Cpus(
-                sampler
-                    .cpus()
-                    .iter()
-                    .map(|cpu| {
-                        (
-                            cpu.name().to_owned(),
-                            data.system.cpu_percent.and_then(|_| {
-                                let value = cpu.cpu_usage();
-                                ((0.0..=100.0).contains(&value)).then_some(value)
-                            }),
-                        )
-                    })
-                    .collect(),
-            )),
         };
         if !matches!(supplement, Some(Supplement::Filesystems(_))) {
             capacity = None;
@@ -149,6 +151,7 @@ fn collect(
             activity,
             host,
             graphics,
+            cpus,
             supplement,
         });
         next += PERIOD;

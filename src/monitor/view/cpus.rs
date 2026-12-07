@@ -5,8 +5,61 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use stop::output::safe;
 
-use super::super::state::{App, Supplement};
+use super::super::state::{App, CpuReadings};
 use super::{BOLD, MUTED, fit, title, top};
+
+pub(super) fn strip(frame: &mut Frame, area: Rect, cpus: &CpuReadings, color: bool) -> bool {
+    const CORES: &str = "Cores ";
+    const GROUPED: &str = "Core max ";
+    const BARS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+
+    let mut loads = cpus.loads();
+    let len = loads.len();
+    let width = usize::from(area.width);
+    let label = if len <= width.saturating_sub(CORES.len()) {
+        CORES
+    } else {
+        GROUPED
+    };
+    let columns = len.min(width.saturating_sub(label.len()));
+    if columns == 0 {
+        return false;
+    }
+    let buf = frame.buffer_mut();
+    buf.set_string(area.x, area.y, label, MUTED);
+    let x = area.x + label.len() as u16;
+    // Partition the ordered readings into contiguous groups without dropping
+    // the last CPUs. A single busy core stays visible at any width.
+    let (base, extra) = (len / columns, len % columns);
+    for i in 0..columns {
+        let peak = loads
+            .by_ref()
+            .take(base + usize::from(i < extra))
+            .flatten()
+            .reduce(f32::max);
+        let (symbol, style) = match peak {
+            None => ('—', MUTED),
+            Some(0.0) => ('·', MUTED),
+            Some(peak) => {
+                let level = (peak / 100.0 * BARS.len() as f32).ceil() as usize;
+                let style = if color {
+                    Style::new().fg(if peak >= 75.0 {
+                        Color::LightCyan
+                    } else {
+                        Color::Cyan
+                    })
+                } else {
+                    Style::new()
+                };
+                (BARS[level.max(1) - 1], style)
+            }
+        };
+        buf[(x + i as u16, area.y)]
+            .set_char(symbol)
+            .set_style(style);
+    }
+    true
+}
 
 pub(super) fn render(
     frame: &mut Frame,
@@ -16,11 +69,11 @@ pub(super) fn render(
     color: bool,
 ) -> usize {
     let (heading, body) = top(area, 1);
-    let cpus = match app.reading.as_ref().and_then(|r| r.supplement.as_ref()) {
-        Some(Supplement::Cpus(cpus)) if !cpus.is_empty() => cpus,
+    let cpus = match app.reading.as_ref().map(|r| &r.cpus) {
+        Some(CpuReadings::Named(cpus)) if !cpus.is_empty() => cpus,
         result => {
             title(frame, heading, "Logical CPUs", "", BOLD);
-            let note = if matches!(result, Some(Supplement::Cpus(_))) {
+            let note = if matches!(result, Some(CpuReadings::Named(_))) {
                 "CPU data unavailable"
             } else {
                 "Reading CPU usage…"
