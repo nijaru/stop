@@ -2,12 +2,7 @@
 
 Live terminal system monitor, from phone portrait to desktop. Bare `stop`
 opens the dashboard; explicit report commands remain noninteractive. There is
-no daemon or native iOS collector.
-
-This file is for agents and contributors working in this repository. It records
-only rules that are hard to infer from the code and README — keep it that way,
-and put design history and planning in project docs instead. README.md owns
-the user-facing contract.
+no daemon or native iOS collector. See README.md for the user-facing contract.
 
 ## Checks
 
