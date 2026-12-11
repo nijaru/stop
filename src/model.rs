@@ -37,9 +37,33 @@ pub struct ProcessInfo {
     pub io_written_bytes: Option<u64>,
 }
 
+/// Case-insensitive substring check with an allocation-free ASCII fast path.
+/// ASCII names dominate process lists, and this runs per process per sample
+/// and per filter scan; non-ASCII text keeps full Unicode lowercase semantics.
+pub(crate) fn name_contains(name: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    if name.is_ascii() && needle.is_ascii() {
+        return name
+            .as_bytes()
+            .windows(needle.len())
+            .any(|window| window.eq_ignore_ascii_case(needle.as_bytes()));
+    }
+    name.to_lowercase().contains(&needle.to_lowercase())
+}
+
+/// Case-insensitive equality; see [`name_contains`] for the fast path.
+pub(crate) fn name_eq_ignore_case(name: &str, target: &str) -> bool {
+    if name.is_ascii() && target.is_ascii() {
+        return name.eq_ignore_ascii_case(target);
+    }
+    name.to_lowercase() == target.to_lowercase()
+}
+
 impl ProcessInfo {
     pub fn name_matches(&self, needle: &str) -> bool {
-        self.name.to_lowercase().contains(&needle.to_lowercase())
+        name_contains(&self.name, needle)
     }
     pub fn user_matches(&self, needle: &str) -> bool {
         self.user.as_deref() == Some(needle) || self.uid.as_deref() == Some(needle)
@@ -279,6 +303,19 @@ mod tests {
         p.uid = Some("501".into());
         assert!(p.user_matches("nick") && p.user_matches("501"));
         assert!(!p.user_matches("root"));
+    }
+    #[test]
+    fn case_insensitive_helpers_preserve_unicode_semantics() {
+        assert!(name_contains("PostgreSQL", "sql"));
+        assert!(name_contains("PostgreSQL", ""));
+        assert!(!name_contains("sql", "postgre"));
+        assert!(name_contains("ΟΣ", "ο"));
+        assert!(name_contains("i\u{307}", "İ"));
+        assert!(!name_contains("mysql", "sql2"));
+        assert!(name_eq_ignore_case("Sleep", "SLEEP"));
+        assert!(name_eq_ignore_case("ΟΣ", "ος"));
+        assert!(!name_eq_ignore_case("ΟΣ", "οσx"));
+        assert!(!name_eq_ignore_case("abc", "abd"));
     }
     #[test]
     fn binary_units_are_explicit() {

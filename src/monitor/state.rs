@@ -425,18 +425,16 @@ impl App {
                 data.processes
                     .iter()
                     .enumerate()
-                    .filter(|(_, p)| filter.is_empty() || p.name.to_lowercase().contains(&filter))
+                    .filter(|(_, p)| filter.is_empty() || p.name_matches(&filter))
                     .map(|(index, _)| Row::flat(index)),
             );
         }
         if self.cursor.is_none() && self.tree.enabled && !filter.is_empty() {
             // Start on the match, not the ancestor shown for context.
-            self.cursor = self.visible.iter().position(|row| {
-                data.processes[row.index]
-                    .name
-                    .to_lowercase()
-                    .contains(&filter)
-            });
+            self.cursor = self
+                .visible
+                .iter()
+                .position(|row| data.processes[row.index].name_matches(&filter));
         } else if self.cursor.is_some() {
             self.cursor = selection
                 .and_then(|id| {

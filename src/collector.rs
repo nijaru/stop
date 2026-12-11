@@ -44,7 +44,7 @@ impl Request {
     fn name_matches(&self, name: &str) -> bool {
         self.name
             .as_ref()
-            .is_none_or(|needle| name.to_lowercase().contains(&needle.to_lowercase()))
+            .is_none_or(|needle| crate::model::name_contains(name, needle))
     }
 
     fn matches(&self, name: &str, uid: Option<&str>, user: Option<&str>) -> bool {
@@ -148,7 +148,7 @@ impl Sampler {
             mut inaccessible_processes,
         } = acquire::acquire(&self.request, &mut self.users)?;
         let annotate = self.request.report_unavailable;
-        let mut next_baselines = HashMap::new();
+        let mut next_baselines = HashMap::with_capacity(self.baselines.len());
         let mut processes = Vec::with_capacity(records.len());
         let mut target = TargetObservation::NotObserved;
         for p in records {
@@ -299,6 +299,7 @@ impl Sampler {
         }
         self.baselines = next_baselines;
         let total = self.sys.total_memory();
+        let used = self.sys.used_memory();
         Ok(Collection {
             target,
             metadata: CollectionMetadata {
@@ -314,11 +315,11 @@ impl Sampler {
             system: SystemMetrics {
                 cpu_percent,
                 memory_total_bytes: total,
-                memory_used_bytes: self.sys.used_memory(),
+                memory_used_bytes: used,
                 memory_used_percent: if total == 0 {
                     0.0
                 } else {
-                    (self.sys.used_memory() as f64 / total as f64 * 100.0) as f32
+                    (used as f64 / total as f64 * 100.0) as f32
                 },
             },
             total_processes,

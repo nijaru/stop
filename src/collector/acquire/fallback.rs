@@ -96,18 +96,17 @@ fn candidates(
     let mut inventory = System::new();
     inventory.refresh_processes_specifics(ProcessesToUpdate::All, true, selectors);
     let total = inventory.processes().len();
-    let name = request.name.as_ref().map(|name| name.to_lowercase());
     let selected = inventory
         .processes()
         .iter()
         .filter(|(_, p)| {
-            name.as_ref()
-                .is_none_or(|name| p.name().to_string_lossy().to_lowercase().contains(name))
-                && request.user.as_ref().is_none_or(|user| {
-                    p.user_id().is_some_and(|uid| {
-                        uid.to_string() == *user || users.name(uid) == Some(user.as_str())
-                    })
+            request.name.as_ref().is_none_or(|needle| {
+                crate::model::name_contains(&p.name().to_string_lossy(), needle)
+            }) && request.user.as_ref().is_none_or(|user| {
+                p.user_id().is_some_and(|uid| {
+                    uid.to_string() == *user || users.name(uid) == Some(user.as_str())
                 })
+            })
         })
         .map(|(pid, _)| *pid)
         .collect();

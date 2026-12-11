@@ -4,7 +4,7 @@ use serde::Serialize;
 use thiserror::Error;
 
 use crate::cli::parse_pid;
-use crate::model::ProcessInfo;
+use crate::model::{ProcessInfo, name_eq_ignore_case};
 
 #[derive(Debug, Serialize)]
 pub struct Candidate {
@@ -42,10 +42,7 @@ pub fn resolve(
         } else {
             all.iter()
                 .enumerate()
-                .filter(|(_, p)| {
-                    p.name.eq_ignore_ascii_case(target)
-                        || p.name.to_lowercase() == target.to_lowercase()
-                })
+                .filter(|(_, p)| name_eq_ignore_case(&p.name, target))
                 .map(|(i, _)| i)
                 .collect()
         };

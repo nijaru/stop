@@ -85,7 +85,7 @@ impl Tree {
         let mut shown = vec![filter.is_empty(); processes.len()];
         if !filter.is_empty() {
             for (i, process) in processes.iter().enumerate() {
-                if process.name.to_lowercase().contains(filter) {
+                if process.name_matches(filter) {
                     let mut current = Some(i);
                     while let Some(index) = current.filter(|&i| !shown[i]) {
                         shown[index] = true;
