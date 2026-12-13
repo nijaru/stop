@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -20,9 +21,18 @@ pub(super) struct Reading {
     pub data: Collection,
     pub activity: Activity,
     pub host: Host,
+    // The collector's sampled value for this frame. The UI reads GPU state
+    // from the timeline snapshot, whose back point carries the same reading.
+    #[allow(
+        dead_code,
+        reason = "also recorded in the timeline snapshot for history"
+    )]
     pub graphics: gpu::Reading,
     pub cpus: CpuReadings,
     pub supplement: Option<Supplement>,
+    /// Collector-owned timeline snapshot. It travels with the reading so a
+    /// UI stall that drops readings cannot drop historical observations.
+    pub history: Arc<History>,
 }
 
 pub(super) struct Inventory {
@@ -31,6 +41,7 @@ pub(super) struct Inventory {
     pub host: Host,
     pub cpus: CpuReadings,
     pub supplement: Option<Supplement>,
+    pub history: Arc<History>,
 }
 
 pub(super) enum CpuReadings {
@@ -101,9 +112,10 @@ impl ActivitySeries {
     }
 }
 
-#[derive(Default)]
-struct History(VecDeque<Point>);
+#[derive(Clone, Default)]
+pub(super) struct History(VecDeque<Point>);
 
+#[derive(Clone)]
 struct Point {
     at: Instant,
     cpu: Option<f32>,
@@ -113,7 +125,13 @@ struct Point {
 }
 
 impl History {
-    fn push(&mut self, at: Instant, data: &Collection, activity: Activity, graphics: gpu::Reading) {
+    pub(super) fn push(
+        &mut self,
+        at: Instant,
+        data: &Collection,
+        activity: Activity,
+        graphics: gpu::Reading,
+    ) {
         while self
             .0
             .front()
@@ -245,7 +263,6 @@ pub(super) struct App {
     pub stale: bool,
     pub detail_offset: usize,
     pub help_offset: Option<usize>,
-    history: History,
     focus: Focus,
     // Until the user moves, the first row always follows the ranking.
     cursor: Option<usize>,
@@ -263,7 +280,6 @@ impl Default for App {
             stale: false,
             detail_offset: 0,
             help_offset: None,
-            history: History::default(),
             focus: Focus::default(),
             cursor: None,
             before_search: None,
@@ -290,11 +306,12 @@ impl App {
         let Reading {
             at,
             data,
-            activity,
+            activity: _,
             host,
-            graphics,
+            graphics: _,
             cpus,
             supplement,
+            history,
         } = reading;
         if let Focus::Filesystems { cursor, .. } = &mut self.focus
             && let Some(Supplement::Filesystems(Filesystems::Ready(next))) = &supplement
@@ -309,23 +326,33 @@ impl App {
             }
             *cursor = (*cursor).min(next.len().saturating_sub(1));
         }
-        self.history.push(at, &data, activity, graphics);
         self.reading = Some(Inventory {
             at,
             data,
             host,
             cpus,
             supplement,
+            history,
         });
         self.rank_and_project(selection);
     }
 
     pub fn graphics(&self) -> Option<&gpu::Reading> {
-        self.history.0.back().map(|point| &point.graphics)
+        self.reading
+            .as_ref()?
+            .history
+            .0
+            .back()
+            .map(|point| &point.graphics)
     }
 
     pub fn activity(&self) -> Option<&Activity> {
-        self.history.0.back().map(|point| &point.activity)
+        self.reading
+            .as_ref()?
+            .history
+            .0
+            .back()
+            .map(|point| &point.activity)
     }
 
     pub fn active_resource(&self) -> Option<Resource> {
@@ -454,7 +481,10 @@ impl App {
     }
 
     pub fn peaks(&self, metric: Metric<'_>, count: usize) -> Vec<Option<f32>> {
-        self.history.peaks(metric, count)
+        self.reading.as_ref().map_or_else(
+            || vec![None; count],
+            |reading| reading.history.peaks(metric, count),
+        )
     }
 
     pub fn searching(&self) -> bool {

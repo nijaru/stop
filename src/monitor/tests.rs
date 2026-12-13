@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -7,7 +8,8 @@ use stop::model::{CollectionMetadata, ProcessInfo, SCHEMA_VERSION, SortKey, Syst
 
 use super::activity::{Activity, Device, DeviceKey, Observation, Rates, Resource};
 use super::state::{
-    ActivitySeries, App, Command, CommandReading, CpuReadings, Detail, Metric, Reading, Supplement,
+    ActivitySeries, App, Command, CommandReading, CpuReadings, Detail, History, Metric, Reading,
+    Supplement,
 };
 use super::storage::{Filesystem, Filesystems, Space, Swap};
 use super::view;
@@ -36,34 +38,59 @@ fn process(pid: u32, name: &str, cpu: f32) -> ProcessInfo {
 }
 
 fn reading(at: Instant, cpu: Option<f32>, processes: Vec<ProcessInfo>) -> Reading {
+    let data = Collection {
+        target: TargetObservation::NotObserved,
+        metadata: CollectionMetadata {
+            schema_version: SCHEMA_VERSION,
+            collection_started_at: String::new(),
+            collected_at: String::new(),
+            collection_duration_ms: 0,
+            cpu_interval_ms: Some(1000),
+            scope_id: Some("scope".into()),
+            scope_pid: None,
+            inaccessible_processes: 0,
+        },
+        system: SystemMetrics {
+            cpu_percent: cpu,
+            memory_total_bytes: 16 << 30,
+            memory_used_bytes: 12 << 30,
+            memory_used_percent: 75.0,
+        },
+        total_processes: processes.len(),
+        processes,
+    };
+    let graphics = super::gpu::Reading::Unavailable;
+    let mut history = History::default();
+    history.push(at, &data, Activity::default(), graphics.clone());
     Reading {
         at,
         activity: Default::default(),
         host: Default::default(),
-        graphics: super::gpu::Reading::Unavailable,
+        graphics,
         cpus: CpuReadings::Loads(vec![]),
         supplement: None,
-        data: Collection {
-            target: TargetObservation::NotObserved,
-            metadata: CollectionMetadata {
-                schema_version: SCHEMA_VERSION,
-                collection_started_at: String::new(),
-                collected_at: String::new(),
-                collection_duration_ms: 0,
-                cpu_interval_ms: Some(1000),
-                scope_id: Some("scope".into()),
-                scope_pid: None,
-                inaccessible_processes: 0,
-            },
-            system: SystemMetrics {
-                cpu_percent: cpu,
-                memory_total_bytes: 16 << 30,
-                memory_used_bytes: 12 << 30,
-                memory_used_percent: 75.0,
-            },
-            total_processes: processes.len(),
-            processes,
-        },
+        history: Arc::new(history),
+        data,
+    }
+}
+
+/// Mirrors the collector thread: each observed reading appends one timeline
+/// point, and the reading carries the accumulated snapshot.
+#[derive(Default)]
+struct Timeline {
+    history: History,
+}
+
+impl Timeline {
+    fn observe(&mut self, app: &mut App, mut reading: Reading) {
+        self.history.push(
+            reading.at,
+            &reading.data,
+            reading.activity.clone(),
+            reading.graphics.clone(),
+        );
+        reading.history = Arc::new(self.history.clone());
+        app.observe(reading);
     }
 }
 
@@ -373,6 +400,7 @@ fn unavailable_scope_keeps_only_the_selected_reading() {
 #[test]
 fn history_coalesces_peaks_without_turning_a_missing_reading_into_zero() {
     let mut app = App::default();
+    let mut timeline = Timeline::default();
     let now = Instant::now();
     for (ms, cpu) in [
         (0, Some(30.0)),
@@ -380,7 +408,10 @@ fn history_coalesces_peaks_without_turning_a_missing_reading_into_zero() {
         (1995, Some(45.0)),
         (4000, Some(0.0)),
     ] {
-        app.observe(reading(now + Duration::from_millis(ms), cpu, vec![]));
+        timeline.observe(
+            &mut app,
+            reading(now + Duration::from_millis(ms), cpu, vec![]),
+        );
     }
     let full = app.peaks(Metric::Cpu, 60);
     assert_eq!(
@@ -389,8 +420,37 @@ fn history_coalesces_peaks_without_turning_a_missing_reading_into_zero() {
     );
     let compact = app.peaks(Metric::Cpu, 30);
     assert_eq!(&compact[27..], &[Some(30.0), Some(70.0), Some(0.0)]);
-    app.observe(reading(now + Duration::from_secs(64), None, vec![]));
+    timeline.observe(
+        &mut app,
+        reading(now + Duration::from_secs(64), None, vec![]),
+    );
     assert_eq!(app.peaks(Metric::Cpu, 60), vec![None; 60]);
+}
+
+#[test]
+fn peaks_come_from_the_readings_timeline_not_from_observe_calls() {
+    // The collector owns the timeline: points from readings the UI never
+    // consumed still appear once a later reading carrying them is observed.
+    let mut timeline = Timeline::default();
+    let now = Instant::now();
+    let mut last = None;
+    for (seconds, cpu) in [(0, 30.0), (1, 70.0), (2, 45.0)] {
+        let mut reading = reading(now + Duration::from_secs(seconds), Some(cpu), vec![]);
+        timeline.history.push(
+            reading.at,
+            &reading.data,
+            reading.activity.clone(),
+            reading.graphics.clone(),
+        );
+        reading.history = Arc::new(timeline.history.clone());
+        last = Some(reading);
+    }
+    let mut app = App::default();
+    app.observe(last.unwrap());
+    assert_eq!(
+        &app.peaks(Metric::Cpu, 60)[57..],
+        &[Some(30.0), Some(70.0), Some(45.0)]
+    );
 }
 
 fn draw(app: &App, width: u16, height: u16) -> Vec<String> {
@@ -582,7 +642,8 @@ fn desktop_cpu_strip_fits_individual_cores_or_groups_them_without_hiding_peaks()
             engines: vec![],
         }]);
         let mut app = App::default();
-        app.observe(sample);
+        let mut timeline = Timeline::default();
+        timeline.observe(&mut app, sample);
         app
     };
     let mut loads = vec![Some(50.0); 16];
@@ -618,6 +679,7 @@ fn vram_label_shares_the_gpu_color_without_tinting_the_value() {
     use super::gpu::{Gpu, Memory, Reading as GpuReading};
 
     let mut app = App::default();
+    let mut timeline = Timeline::default();
     let mut sample = reading(Instant::now(), Some(0.0), vec![]);
     sample.graphics = GpuReading::Devices(vec![Gpu {
         id: Some("gpu".into()),
@@ -629,7 +691,7 @@ fn vram_label_shares_the_gpu_color_without_tinting_the_value() {
         },
         engines: vec![],
     }]);
-    app.observe(sample);
+    timeline.observe(&mut app, sample);
     let mut terminal = Terminal::new(TestBackend::new(45, 37)).unwrap();
     for (color, accent) in [(true, Color::LightGreen), (false, Color::Reset)] {
         terminal
@@ -663,6 +725,7 @@ fn gpu_sparkline_keeps_its_columns_when_usage_changes() {
     use super::gpu::{Gpu, Memory, Reading as GpuReading};
 
     let mut app = App::default();
+    let mut timeline = Timeline::default();
     let now = Instant::now();
     let mut first_column = None;
     for (tick, busy) in [Some(9), Some(25), Some(100), None].into_iter().enumerate() {
@@ -674,7 +737,7 @@ fn gpu_sparkline_keeps_its_columns_when_usage_changes() {
             memory: Memory::Shared,
             engines: vec![],
         }]);
-        app.observe(sample);
+        timeline.observe(&mut app, sample);
         // Leave enough columns for one history bin per second.
         let screen = draw(&app, 48, 12);
         let meter_row = screen
@@ -706,6 +769,7 @@ fn stacked_histories_put_the_same_samples_in_the_same_columns() {
     use super::gpu::{Gpu, Memory, Reading as GpuReading};
 
     let mut app = App::default();
+    let mut timeline = Timeline::default();
     let start = Instant::now();
     for second in 0..=25 {
         let mut sample = reading(start + Duration::from_secs(second), Some(50.0), vec![]);
@@ -720,7 +784,7 @@ fn stacked_histories_put_the_same_samples_in_the_same_columns() {
                 })
                 .collect(),
         );
-        app.observe(sample);
+        timeline.observe(&mut app, sample);
     }
     for (width, height, full_width) in [
         (24, 9, false),
@@ -776,6 +840,7 @@ fn gpu_history_joins_only_the_same_adapter_and_keeps_missing_samples() {
     use super::gpu::{Counter, Engine, Gpu, Memory, Reading as GpuReading};
 
     let mut app = App::default();
+    let mut timeline = Timeline::default();
     let now = Instant::now();
     let gpu = |id: Option<&str>, busy, encoder: Option<u8>| Gpu {
         id: id.map(str::to_owned),
@@ -800,7 +865,7 @@ fn gpu_history_joins_only_the_same_adapter_and_keeps_missing_samples() {
     {
         let mut sample = reading(now + Duration::from_secs(tick as u64), None, vec![]);
         sample.graphics = GpuReading::Devices(devices);
-        app.observe(sample);
+        timeline.observe(&mut app, sample);
     }
     let recent = |id, counter| app.peaks(Metric::Gpu(id, counter), 60)[57..].to_vec();
     assert_eq!(recent("a", Counter::Busy), [Some(10.0), Some(70.0), None]);
@@ -820,6 +885,7 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
     use super::gpu::{Engine, Gpu, Memory, Reading as GpuReading};
 
     let mut app = App::default();
+    let mut timeline = Timeline::default();
     let now = Instant::now();
     let procs = || (1..=20).map(|pid| process(pid, "worker", 20.0)).collect();
     let mut sample = reading(now, Some(25.0), procs());
@@ -843,7 +909,7 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
             engines: vec![],
         },
     ]);
-    app.observe(sample);
+    timeline.observe(&mut app, sample);
     let narrow_overview = draw(&app, 24, 9);
     assert!(
         narrow_overview
@@ -953,7 +1019,7 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
             },
         ],
     }]);
-    app.observe(sample);
+    timeline.observe(&mut app, sample);
     let detail = draw(&app, 45, 12);
     for label in [
         "GPU usage 60%",
@@ -980,7 +1046,10 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
     assert!(app.graphs());
     key(&mut app, KeyCode::Esc);
     assert_eq!(focused_pid(&app), 1);
-    app.observe(reading(now + Duration::from_secs(2), Some(25.0), procs()));
+    timeline.observe(
+        &mut app,
+        reading(now + Duration::from_secs(2), Some(25.0), procs()),
+    );
     let without = draw(&app, 24, 9);
     assert_eq!(
         without.iter().filter(|row| row.contains("worker")).count(),
@@ -992,13 +1061,13 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
 #[test]
 fn expanded_charts_fill_from_baseline_and_show_current_and_peak_readings() {
     let mut app = App::default();
+    let mut timeline = Timeline::default();
     let start = Instant::now();
     for (seconds, cpu) in [Some(100.0), None, Some(0.0)].into_iter().enumerate() {
-        app.observe(reading(
-            start + Duration::from_secs(seconds as u64),
-            cpu,
-            vec![],
-        ));
+        timeline.observe(
+            &mut app,
+            reading(start + Duration::from_secs(seconds as u64), cpu, vec![]),
+        );
     }
     key(&mut app, KeyCode::Char('g'));
     let wide = draw(&app, 110, 30);
@@ -1060,13 +1129,20 @@ fn swap_is_readable_with_both_charts_at_the_phone_floor() {
 #[test]
 fn single_row_sparkline_packs_two_readings_and_distinguishes_zero_from_missing() {
     let mut app = App::default();
+    let mut timeline = Timeline::default();
     let start = Instant::now();
-    app.observe(reading(start, None, vec![]));
+    timeline.observe(&mut app, reading(start, None, vec![]));
     let graph = |app: &App| draw(app, 24, 9)[1].chars().skip(12).collect::<String>();
     assert_eq!(graph(&app), "┄".repeat(12));
-    app.observe(reading(start + Duration::from_secs(1), Some(0.0), vec![]));
+    timeline.observe(
+        &mut app,
+        reading(start + Duration::from_secs(1), Some(0.0), vec![]),
+    );
     assert!(graph(&app).ends_with('⢀'));
-    app.observe(reading(start + Duration::from_secs(4), Some(100.0), vec![]));
+    timeline.observe(
+        &mut app,
+        reading(start + Duration::from_secs(4), Some(100.0), vec![]),
+    );
     assert!(graph(&app).ends_with('⣸'));
 }
 
@@ -1110,6 +1186,7 @@ fn widening_keeps_the_filter_and_process_details() {
 #[test]
 fn activity_uses_same_history_in_overview_and_phone_focus() {
     let mut app = App::default();
+    let mut timeline = Timeline::default();
     let start = Instant::now();
     for second in 0..3 {
         let mut sample = reading(
@@ -1136,7 +1213,7 @@ fn activity_uses_same_history_in_overview_and_phone_focus() {
                 false,
             )),
         };
-        app.observe(sample);
+        timeline.observe(&mut app, sample);
     }
     assert_eq!(
         app.peaks(
@@ -1191,6 +1268,7 @@ fn activity_uses_same_history_in_overview_and_phone_focus() {
 #[test]
 fn filesystem_capacity_restores_disk_selection_and_keeps_the_mount_on_resize() {
     let mut app = App::default();
+    let mut timeline = Timeline::default();
     let now = Instant::now();
     let sample = |seconds, supplement| {
         let mut sample = reading(now + Duration::from_secs(seconds), None, vec![]);
@@ -1219,13 +1297,16 @@ fn filesystem_capacity_restores_disk_selection_and_keeps_the_mount_on_resize() {
                 .collect(),
         )))
     };
-    app.observe(sample(0, None));
+    timeline.observe(&mut app, sample(0, None));
     key(&mut app, KeyCode::Char('d'));
     key(&mut app, KeyCode::Down);
     assert!(draw(&app, 24, 9).join("\n").contains("›disk0"));
     key(&mut app, KeyCode::Char('f'));
     assert!(draw(&app, 24, 9).join("\n").contains("Reading filesystems"));
-    app.observe(sample(1, filesystems(["/", "/System/Volumes/Data"])));
+    timeline.observe(
+        &mut app,
+        sample(1, filesystems(["/", "/System/Volumes/Data"])),
+    );
     let (_, max) = draw_with_scroll(&app, 24, 9);
     assert!(app.scroll(KeyEvent::new(KeyCode::End, KeyModifiers::NONE), max));
     for (width, height, size) in [(24, 4, "2.0G"), (24, 9, "2.0G"), (110, 30, "2.0 GiB")] {
@@ -1235,7 +1316,10 @@ fn filesystem_capacity_restores_disk_selection_and_keeps_the_mount_on_resize() {
             "{rows}"
         );
     }
-    app.observe(sample(2, filesystems(["/System/Volumes/Data", "/"])));
+    timeline.observe(
+        &mut app,
+        sample(2, filesystems(["/System/Volumes/Data", "/"])),
+    );
     assert!(draw(&app, 24, 9)[1].starts_with("/System/Volumes/Data"));
     key(&mut app, KeyCode::Esc);
     assert!(draw(&app, 24, 9).join("\n").contains("›disk0"));
@@ -1246,6 +1330,7 @@ fn filesystem_capacity_restores_disk_selection_and_keeps_the_mount_on_resize() {
 #[test]
 fn narrow_activity_view_keeps_port_suffixes_and_the_selected_name() {
     let mut app = App::default();
+    let mut timeline = Timeline::default();
     let mut sample = reading(Instant::now(), None, vec![]);
     sample.activity.network = Some(Observation::new(
         ["enp3s0f0", "enp3s0f1"]
@@ -1262,7 +1347,7 @@ fn narrow_activity_view_keeps_port_suffixes_and_the_selected_name() {
             .collect(),
         false,
     ));
-    app.observe(sample);
+    timeline.observe(&mut app, sample);
     key(&mut app, KeyCode::Char('n'));
     key(&mut app, KeyCode::Down);
     let first = draw(&app, 24, 9);
@@ -1277,6 +1362,7 @@ fn narrow_activity_view_keeps_port_suffixes_and_the_selected_name() {
 #[test]
 fn selected_device_survives_reranking_and_does_not_follow_a_reused_name() {
     let mut app = App::default();
+    let mut timeline = Timeline::default();
     let now = Instant::now();
     let device = |id, name: &str, bytes| Device {
         key: DeviceKey(id),
@@ -1291,16 +1377,22 @@ fn selected_device_survives_reranking_and_does_not_follow_a_reused_name() {
         sample.activity.network = Some(Observation::new(devices, false));
         sample
     };
-    app.observe(sample(
-        0,
-        vec![device(1, "en0", 1_048_576.0), device(2, "en1", 200.0)],
-    ));
+    timeline.observe(
+        &mut app,
+        sample(
+            0,
+            vec![device(1, "en0", 1_048_576.0), device(2, "en1", 200.0)],
+        ),
+    );
     key(&mut app, KeyCode::Char('n'));
     key(&mut app, KeyCode::Down);
-    app.observe(sample(
-        1,
-        vec![device(2, "en1", 2_097_152.0), device(1, "en0", 750.0)],
-    ));
+    timeline.observe(
+        &mut app,
+        sample(
+            1,
+            vec![device(2, "en1", 2_097_152.0), device(1, "en0", 750.0)],
+        ),
+    );
     let series = app.activity_series().unwrap();
     let peak = app.peaks(Metric::Incoming(series), 60);
     assert_eq!(&peak[58..], &[Some(1_048_576.0), Some(750.0)]);
@@ -1308,10 +1400,13 @@ fn selected_device_survives_reranking_and_does_not_follow_a_reused_name() {
     assert!(after_rank.contains("›en0") && after_rank.contains("Scale 1.0 MiB/s"));
     assert!(after_rank.contains("RX 750 B/s"));
 
-    app.observe(sample(
-        2,
-        vec![device(2, "en1", 2_097_152.0), device(3, "en0", 1500.0)],
-    ));
+    timeline.observe(
+        &mut app,
+        sample(
+            2,
+            vec![device(2, "en1", 2_097_152.0), device(3, "en0", 1500.0)],
+        ),
+    );
     let detached = draw(&app, 24, 9).join("\n");
     assert!(detached.contains("en0 · 60s") && detached.contains("Not seen"));
     assert!(!detached.contains("›en0"));

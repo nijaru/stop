@@ -1,4 +1,5 @@
-//! The live dashboard owns terminal state; a single worker owns CPU baselines.
+//! The live dashboard owns terminal state; a single worker owns CPU baselines
+//! and the history timeline, so a stalled terminal cannot drop observations.
 
 mod activity;
 mod gpu;
@@ -13,7 +14,7 @@ mod tree;
 mod view;
 
 use std::io::{self, IsTerminal, Stdout};
-use std::sync::{Mutex, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -27,7 +28,7 @@ use stop::collector::{Request, Sampler};
 use stop::error::StopError;
 use stop::runtime::Cancellation;
 
-use state::{App, CommandReading, CpuReadings, Identity, PERIOD, Reading, Supplement};
+use state::{App, CommandReading, CpuReadings, History, Identity, PERIOD, Reading, Supplement};
 use storage::Filesystems;
 
 const CAPACITY_PERIOD: Duration = Duration::from_secs(5);
@@ -89,6 +90,7 @@ fn collect(
     let mut traffic = activity::Sampler::default();
     let mut capacity: Option<(Instant, Filesystems)> = None;
     let mut gpu = gpu::Sampler::default();
+    let mut timeline = History::default();
     let hostname = sysinfo::System::host_name().filter(|name| !name.is_empty());
     let mut next = Instant::now();
     loop {
@@ -142,6 +144,7 @@ fn collect(
             capacity = None;
         }
         let graphics = gpu.sample();
+        timeline.push(at, &data, activity.clone(), graphics.clone());
         let host = host::Host::sample(hostname.clone());
         *latest
             .lock()
@@ -153,6 +156,7 @@ fn collect(
             graphics,
             cpus,
             supplement,
+            history: Arc::new(timeline.clone()),
         });
         next += PERIOD;
         let now = Instant::now();
