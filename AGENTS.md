@@ -1,8 +1,10 @@
 # stop
 
-Live terminal system monitor, from phone portrait to desktop. Bare `stop`
-opens the dashboard; explicit report commands remain noninteractive. There is
-no daemon or native iOS collector. See README.md for the user-facing contract.
+Design for a portrait terminal over SSH first. Keep CPU and RAM history
+and busy processes visible together at 24×9; below that height prioritize
+filtering and the process list. Bare `stop` opens the dashboard; explicit
+reports stay noninteractive. No daemon or native iOS collector. See
+[README.md](README.md) for the user-facing contract.
 
 ## Checks
 
@@ -19,9 +21,9 @@ When a change touches packaging metadata, also run
 ## Non-obvious rules
 
 - **Resize and dashboard state** (`src/monitor.rs`, `src/monitor/state.rs`):
-  resizing must never reset collection or rebind the selected process. Layout
-  code only projects the history, selection, and focus state owned by
-  `state.rs`; it must not recreate that state to fit a new size.
+  layout projects existing state. Resizing must not restart collection,
+  reset history, clear a filter, or change focus or process identity. Check
+  keyboard-height and wide layouts in `src/monitor/tests.rs`.
 - **Process identity** (`src/collector.rs`, `src/collector/acquire/`,
   `src/identity.rs`): reacquire backend process records on every sample.
   sysinfo caches names across exec, and its macOS reuse check rounds birth
@@ -29,9 +31,9 @@ When a change touches packaging metadata, also run
   processes only by observation scope + PID + native birth ID. `start_time`
   is a display timestamp, and unavailable identity must stay unavailable —
   never fabricate a token or fall back to PID-only matching.
-- **CPU warm-up** (`src/collector.rs`): immediate commands must not implicitly
-  wait for a CPU baseline. Only CPU sorting, explicit `--cpu`, and sampling
-  (which uses its own cadence) may measure CPU.
+- **CPU in shell reports** (`src/collector.rs`): only CPU sorting, explicit
+  `--cpu`, and `sample` request measurement. Other reports must not wait
+  for a baseline.
 - **Unknown values** (`src/collector.rs`): keep unreadable facts unknown.
   sysinfo reports some unreadable values as zero; preserve `None`, nullable
   fields, and `unavailable` reasons instead of inventing values. Inventory
@@ -44,9 +46,10 @@ When a change touches packaging metadata, also run
   ID equals the observed process's birth ID, within the observed scope. On
   platforms without native discovery, return the explicit
   unsupported-platform error.
-- **Broken pipes** (`src/output.rs`, `src/main.rs`): propagate output I/O
-  errors instead of swallowing them, so `main` can map broken pipes to the
-  correct exit behavior.
+- **Report output** (`src/output/writer.rs`, `src/main.rs`): even help and
+  diagnostics can block. Preserve interruptible writes and restore inherited
+  descriptor flags. Propagate broken pipes from stdout so `main` can exit 0.
+  See `tests/lifecycle_test.rs`.
 
 ## Repository conventions
 
