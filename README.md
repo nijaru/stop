@@ -110,6 +110,8 @@ RAM is its resident set size (RSS): memory currently in physical RAM,
 including shared pages that may also count toward other processes. The table
 uses binary units (`M` means MiB); details show full units.
 Process details show the selected process’s command line when readable.
+For a verified process with room to spare, they also show recent CPU and
+RAM sparklines from the same identity-correlated history.
 The dashboard decodes and wraps arguments only for the selected process.
 When identity cannot be verified, details show a single reading rather than
 following its PID.
