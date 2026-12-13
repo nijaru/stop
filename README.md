@@ -1,6 +1,8 @@
 # stop
 
 **stop** is a live terminal monitor for CPU, RAM, GPU, disk, network, and processes.
+It covers the same monitoring jobs as btop, but keeps working in terminal sizes
+btop cannot use — down to 24 columns by 9 rows over SSH from a phone.
 On a phone, CPU, RAM, and supported GPU histories stack above the process list,
 with disk and network rates when there’s room. On desktop, the CPU, RAM, and GPU
 charts sit across the top, with disk and network histories beside the processes.

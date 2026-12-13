@@ -2,9 +2,11 @@
 
 Design for a portrait terminal over SSH first. Keep CPU and RAM history
 and busy processes visible together at 24×9; below that height prioritize
-filtering and the process list. Bare `stop` opens the dashboard; explicit
-reports stay noninteractive. No daemon or native iOS collector. See
-[README.md](README.md) for the user-facing contract.
+filtering and the process list. Cover btop's monitoring jobs (CPU, RAM, GPU,
+disk, network, processes) at sizes btop refuses; desktop panels are the same
+dashboard with room to expand, not a separate mode. Bare `stop` opens the
+dashboard; explicit reports stay noninteractive. No daemon or native iOS
+collector. See [README.md](README.md) for the user-facing contract.
 
 ## Checks
 
@@ -22,7 +24,9 @@ When a change touches packaging metadata, also run
 
 - **Resize and dashboard state** (`src/monitor.rs`, `src/monitor/state.rs`):
   layout projects existing state. Resizing must not restart collection,
-  reset history, clear a filter, or change focus or process identity. Check
+  reset history, clear a filter, or change focus or process identity. The
+  collector thread owns the history timeline and publishes it with each
+  reading; the UI must never gate timeline points on redraws. Check
   keyboard-height and wide layouts in `src/monitor/tests.rs`.
 - **Process identity** (`src/collector.rs`, `src/collector/acquire/`,
   `src/identity.rs`): reacquire backend process records on every sample.
