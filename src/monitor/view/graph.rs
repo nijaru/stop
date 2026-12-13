@@ -311,6 +311,28 @@ fn quantize(percent: f32, steps: usize) -> usize {
     (percent.clamp(0.0, 100.0) * steps as f32 / 100.0).round() as usize
 }
 
+/// One-row braille sparkline over bins already computed two dots per cell.
+/// `scale` is the value that fills the row; missing bins render as the track.
+pub(super) fn sparkline(values: &[Option<f32>], scale: f32) -> String {
+    let usable = scale.is_finite() && scale > 0.0;
+    let level = |value: Option<f32>| match (value, usable) {
+        (Some(v), true) => quantize(v / scale * 100.0, 4).max(1),
+        _ => 0,
+    };
+    values
+        .chunks(2)
+        .map(|pair| {
+            let left = level(pair.first().copied().flatten());
+            let right = level(pair.get(1).copied().flatten());
+            if left == 0 && right == 0 {
+                TRACK
+            } else {
+                braille(left, right)
+            }
+        })
+        .collect()
+}
+
 pub(super) fn paint(
     frame: &mut Frame,
     area: Rect,

@@ -453,6 +453,85 @@ fn peaks_come_from_the_readings_timeline_not_from_observe_calls() {
     );
 }
 
+#[test]
+fn process_peaks_join_only_the_same_birth_and_keep_missing_samples() {
+    use stop::model::ProcessIdentity;
+
+    use super::state::Identity;
+
+    let mut timeline = Timeline::default();
+    let mut app = App::default();
+    let now = Instant::now();
+    for (seconds, cpu, rss, birth) in [
+        (0, 10.0, 100, "7:1"),
+        (1, 50.0, 200, "7:1"),
+        (2, 99.0, 300, "7:2"),
+    ] {
+        let mut p = process(7, "worker", cpu);
+        p.rss_bytes = Some(rss);
+        p.birth_id = Some(birth.into());
+        timeline.observe(
+            &mut app,
+            reading(now + Duration::from_secs(seconds), None, vec![p]),
+        );
+    }
+    let id = Identity {
+        scope: "scope".into(),
+        process: ProcessIdentity {
+            pid: 7,
+            birth_id: "7:1".into(),
+        },
+    };
+    assert_eq!(
+        &app.peaks(Metric::ProcessCpu(&id), 60)[57..],
+        &[Some(10.0), Some(50.0), None]
+    );
+    assert_eq!(
+        &app.peaks(Metric::ProcessRam(&id), 60)[57..],
+        &[Some(100.0), Some(200.0), None]
+    );
+}
+
+#[test]
+fn process_detail_shows_cpu_and_ram_history_when_there_is_room() {
+    let mut timeline = Timeline::default();
+    let mut app = App::default();
+    let start = Instant::now();
+    for second in 0..5u32 {
+        let mut p = process(7, "worker", 20.0 + second as f32 * 10.0);
+        p.rss_bytes = Some(100 << 20);
+        timeline.observe(
+            &mut app,
+            reading(
+                start + Duration::from_secs(u64::from(second)),
+                Some(25.0),
+                vec![p],
+            ),
+        );
+    }
+    key(&mut app, KeyCode::Enter);
+    let portrait = draw(&app, 45, 37).join("\n");
+    let cpu_line = portrait
+        .lines()
+        .find(|line| line.starts_with("CPU ") && line.chars().any(braille))
+        .unwrap();
+    assert!(
+        cpu_line.contains('┄') || cpu_line.chars().any(braille),
+        "{cpu_line}"
+    );
+    let ram_line = portrait
+        .lines()
+        .find(|line| line.starts_with("RAM "))
+        .unwrap();
+    assert!(ram_line.chars().any(braille), "{ram_line}");
+    // At keyboard height the command keeps priority over history.
+    let keyboard = draw(&app, 32, 6).join("\n");
+    assert!(
+        !keyboard.lines().any(|line| line.starts_with("RAM ")),
+        "{keyboard}"
+    );
+}
+
 fn draw(app: &App, width: u16, height: u16) -> Vec<String> {
     draw_with_scroll(app, width, height).0
 }

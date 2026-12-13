@@ -86,6 +86,8 @@ pub(super) enum Metric<'a> {
     Gpu(&'a str, gpu::Counter),
     Incoming(ActivitySeries),
     Outgoing(ActivitySeries),
+    ProcessCpu(&'a Identity),
+    ProcessRam(&'a Identity),
 }
 
 #[derive(Clone, Copy)]
@@ -122,6 +124,30 @@ struct Point {
     ram: Option<f32>,
     graphics: gpu::Reading,
     activity: Activity,
+    scope: Option<String>,
+    procs: Arc<[ProcPoint]>,
+}
+
+/// One process observation retained for detail history. Only processes with
+/// a native birth ID are recorded: without one there is no identity to
+/// correlate later readings against, so they stay absent rather than guess.
+#[derive(Clone)]
+struct ProcPoint {
+    pid: u32,
+    birth_id: String,
+    cpu: Option<f32>,
+    rss: Option<u64>,
+}
+
+impl Point {
+    fn process(&self, id: &Identity) -> Option<&ProcPoint> {
+        if self.scope.as_deref() != Some(id.scope.as_str()) {
+            return None;
+        }
+        self.procs
+            .iter()
+            .find(|p| p.pid == id.process.pid && p.birth_id == id.process.birth_id)
+    }
 }
 
 impl History {
@@ -146,6 +172,19 @@ impl History {
             ram: (system.memory_total_bytes > 0).then_some(system.memory_used_percent),
             graphics,
             activity,
+            scope: data.metadata.scope_id.clone(),
+            procs: data
+                .processes
+                .iter()
+                .filter_map(|p| {
+                    Some(ProcPoint {
+                        pid: p.pid,
+                        birth_id: p.birth_id.clone()?,
+                        cpu: p.cpu_percent,
+                        rss: p.rss_bytes,
+                    })
+                })
+                .collect(),
         });
     }
 
@@ -173,6 +212,8 @@ impl History {
                     .rates(&point.activity)
                     .outgoing
                     .map(|rate| rate as f32),
+                Metric::ProcessCpu(id) => point.process(id).and_then(|p| p.cpu),
+                Metric::ProcessRam(id) => point.process(id).and_then(|p| p.rss.map(|v| v as f32)),
             };
             if from_right < count
                 && let Some(value) = value.filter(|n| n.is_finite())

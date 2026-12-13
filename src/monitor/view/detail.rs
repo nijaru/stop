@@ -6,7 +6,8 @@ use stop::model::format_bytes_parts;
 use stop::output::{command_lines, safe};
 use unicode_width::UnicodeWidthStr;
 
-use super::super::state::{App, Command, Detail};
+use super::super::state::{App, Command, Detail, Identity, Metric};
+use super::graph::sparkline;
 use super::{BOLD, MUTED, compact_bytes, cpu_value, fit, title, top};
 
 pub(super) fn render(frame: &mut Frame, area: Rect, detail: Detail<'_>, app: &App) -> usize {
@@ -50,6 +51,16 @@ pub(super) fn render(frame: &mut Frame, area: Rect, detail: Detail<'_>, app: &Ap
     let mut lines = Vec::new();
     if matches!(detail, Detail::Frozen(_)) {
         lines.push(Line::styled("Identity unverified", MUTED));
+    }
+    // Verified processes carry recent CPU/RAM history; unverified ones have
+    // no identity to correlate readings with, so they get no sparklines.
+    // At keyboard height the command stays visible instead.
+    if body.height >= 10
+        && let Some(target) = app.command_target()
+    {
+        lines.push(Line::raw(process_sparkline(app, target, width, true)));
+        lines.push(Line::raw(process_sparkline(app, target, width, false)));
+        lines.push(Line::default());
     }
     if body.height > 1 {
         lines.push(Line::styled("Command", BOLD));
@@ -112,4 +123,21 @@ pub(super) fn render(frame: &mut Frame, area: Rect, detail: Detail<'_>, app: &Ap
         body,
     );
     end
+}
+
+fn process_sparkline(app: &App, target: &Identity, width: usize, cpu: bool) -> String {
+    let label = if cpu { "CPU " } else { "RAM " };
+    let cells = width.saturating_sub(label.len());
+    let metric = if cpu {
+        Metric::ProcessCpu(target)
+    } else {
+        Metric::ProcessRam(target)
+    };
+    let values = app.peaks(metric, cells * 2);
+    let scale = if cpu {
+        100.0
+    } else {
+        values.iter().flatten().copied().fold(0.0, f32::max)
+    };
+    format!("{label}{}", sparkline(&values, scale))
 }
