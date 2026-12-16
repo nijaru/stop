@@ -3,8 +3,7 @@
 Design for a portrait terminal over SSH first. Keep CPU and RAM history
 and busy processes visible together at 24×9; below that height prioritize
 filtering and the process list. Cover btop's monitoring jobs (CPU, RAM, GPU,
-disk, network, processes) at sizes btop refuses; desktop panels are the same
-dashboard with room to expand, not a separate mode. Bare `stop` opens the
+disk, network, processes) at sizes btop refuses. Bare `stop` opens the
 dashboard; explicit reports stay noninteractive. No daemon or native iOS
 collector. See [README.md](README.md) for the user-facing contract.
 
@@ -22,12 +21,17 @@ When a change touches packaging metadata, also run
 
 ## Non-obvious rules
 
+- **Overview layout** (`src/monitor/view.rs`): keep two arrangements of
+  the same dashboard: stacked and wide. Share chart rendering and adapt
+  detail to the space each panel gets, not the device. When changing the
+  desktop view, check the 45×37 portrait graphs alongside the wide view
+  in `src/monitor/tests.rs`.
 - **Resize and dashboard state** (`src/monitor.rs`, `src/monitor/state.rs`):
   layout projects existing state. Resizing must not restart collection,
   reset history, clear a filter, or change focus or process identity. The
   collector thread owns the history timeline and publishes it with each
   reading; the UI must never gate timeline points on redraws. Check
-  keyboard-height and wide layouts in `src/monitor/tests.rs`.
+  keyboard-height filtering in `src/monitor/tests.rs`.
 - **Process identity** (`src/collector.rs`, `src/collector/acquire/`,
   `src/identity.rs`): reacquire backend process records on every sample.
   sysinfo caches names across exec, and its macOS reuse check rounds birth
