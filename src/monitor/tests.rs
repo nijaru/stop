@@ -1692,7 +1692,7 @@ fn desktop_contrast_separates_live_values_from_labels_and_outlines() {
     assert_ne!(rich[(0, 1)].fg, Color::Reset);
     assert_ne!(rich[(139, 0)].fg, Color::Reset);
 
-    // Follow the newest full-height CPU sample from the rim to its base.
+    // A single reading must not split into differently colored bands.
     let x = (0..rich.area.width)
         .find(|&x| rich[(x, 2)].symbol().chars().any(braille))
         .unwrap();
@@ -1701,7 +1701,13 @@ fn desktop_contrast_separates_live_values_from_labels_and_outlines() {
         .take_while(|cell| cell.symbol().chars().any(braille))
         .collect();
     assert!(column.len() >= 4);
-    assert_ne!(column[0].fg, column.last().unwrap().fg);
+    let accent = rich[(2, 1)].fg;
+    assert_ne!(accent, Color::Reset);
+    assert!(
+        column
+            .iter()
+            .all(|cell| cell.fg == accent && cell.modifier == column[0].modifier)
+    );
 }
 
 #[test]

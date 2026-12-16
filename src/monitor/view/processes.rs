@@ -56,7 +56,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) {
         .saturating_sub(height / 2)
         .min(count.saturating_sub(height));
     let end = (offset + height).min(count);
-    let trace_shades = CPU.shades(color);
+    let trace_shades = super::palette::cpu_levels(color);
     let buf = frame.buffer_mut();
     for (index, row) in app.visible[offset..end].iter().enumerate() {
         let origin = Position::new(rows.x, rows.y + index as u16);
@@ -70,7 +70,6 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) {
                     usize::from(trace.width),
                     100.0,
                 );
-                // Older samples recede; keep the selection in reverse video.
                 for (x, symbol) in line.chars().enumerate() {
                     let style = if selected {
                         Style::new()
@@ -197,9 +196,9 @@ impl Columns {
         }
         self.name.left(buf, at, "NAME", MUTED);
         self.cpu
-            .right(buf, at, "CPU%", heading(SortKey::Cpu, CPU.shades(color)[4]));
+            .right(buf, at, "CPU%", heading(SortKey::Cpu, CPU.style(color)));
         if let Some(rss) = self.rss {
-            rss.right(buf, at, "RAM", heading(SortKey::Mem, RAM.shades(color)[4]));
+            rss.right(buf, at, "RAM", heading(SortKey::Mem, RAM.style(color)));
         }
         if let Some(user) = self.user {
             user.left(buf, at, "USER", MUTED);
@@ -253,7 +252,10 @@ impl Columns {
                     10.0.. => 3,
                     _ => 2,
                 };
-                ranked(SortKey::Cpu, CPU.shades(color && !selected)[shade])
+                ranked(
+                    SortKey::Cpu,
+                    super::palette::cpu_levels(color && !selected)[shade],
+                )
             }
             _ => subtle,
         };
@@ -266,7 +268,7 @@ impl Columns {
                 at,
                 value.as_deref().unwrap_or("—"),
                 if value.is_some() {
-                    ranked(SortKey::Mem, RAM.shades(color && !selected)[3])
+                    ranked(SortKey::Mem, RAM.secondary(color && !selected))
                 } else {
                     subtle
                 },

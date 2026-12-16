@@ -5,7 +5,7 @@ use ratatui::widgets::Paragraph;
 use stop::output::safe;
 
 use super::super::state::{App, CpuReadings};
-use super::{BOLD, MUTED, fit, palette::CPU, title, top};
+use super::{BOLD, MUTED, fit, title, top};
 
 pub(super) fn strip(frame: &mut Frame, area: Rect, cpus: &CpuReadings, color: bool) -> bool {
     const CORES: &str = "Cores ";
@@ -27,7 +27,7 @@ pub(super) fn strip(frame: &mut Frame, area: Rect, cpus: &CpuReadings, color: bo
     let buf = frame.buffer_mut();
     buf.set_string(area.x, area.y, label, MUTED);
     let x = area.x + label.len() as u16;
-    let shades = CPU.shades(color);
+    let levels = super::palette::cpu_levels(color);
     // Partition the ordered readings into contiguous groups without dropping
     // the last CPUs. A single busy core stays visible at any width.
     let (base, extra) = (len / columns, len % columns);
@@ -42,8 +42,7 @@ pub(super) fn strip(frame: &mut Frame, area: Rect, cpus: &CpuReadings, color: bo
             Some(0.0) => ('·', MUTED),
             Some(peak) => {
                 let level = (peak / 100.0 * BARS.len() as f32).ceil() as usize;
-                let style = shades[1 + level * 4 / BARS.len()];
-                (BARS[level.max(1) - 1], style)
+                (BARS[level.max(1) - 1], levels[1 + level * 4 / BARS.len()])
             }
         };
         buf[(x + i as u16, area.y)]
@@ -95,7 +94,7 @@ pub(super) fn render(
         &format!("{}–{last}/{}", offset + 1, cpus.len()),
         BOLD,
     );
-    let shades = CPU.shades(color);
+    let levels = super::palette::cpu_levels(color);
     let column_width = usize::from(body.width) / columns;
     let bar = column_width - 15;
     for (i, (name, value)) in cpus[offset..last].iter().enumerate() {
@@ -118,7 +117,7 @@ pub(super) fn render(
             let (glyph, style) = if dot >= filled {
                 ('·', MUTED)
             } else if color {
-                ('█', shades[1 + dot * 5 / bar])
+                ('█', levels[1 + dot * 5 / bar])
             } else {
                 ('█', BOLD)
             };

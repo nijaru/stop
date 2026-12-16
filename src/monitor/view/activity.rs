@@ -61,7 +61,7 @@ fn summary(frame: &mut Frame, pane: Rect, app: &App, resource: Resource, color: 
         pane,
         &label,
         hotkey(resource),
-        ramp(resource, true).shades(color)[4].patch(BOLD),
+        accent(resource, true).style(color).patch(BOLD),
     );
 }
 
@@ -144,7 +144,7 @@ pub(super) fn history(
         (second, write, current.outgoing, outgoing, false),
     ] {
         let (heading, plot) = top(area, 1);
-        let shades = ramp(resource, inbound).shades(color);
+        let style = accent(resource, inbound).style(color);
         let full = rate(now);
         let (tag, value) = if label.len() + 1 + full.len() <= usize::from(heading.width) {
             (label, full)
@@ -160,11 +160,11 @@ pub(super) fn history(
         title_line(
             frame,
             heading,
-            measurement(&format!("{tag} "), &value, shades[4]),
+            measurement(&format!("{tag} "), &value, style),
             "",
         );
         if plot.height > 0 {
-            graph::paint(frame, plot, &points, &shades, plot.height >= 5);
+            graph::paint(frame, plot, &points, style, plot.height >= 5);
         }
     }
 }
@@ -260,7 +260,7 @@ fn hotkey(resource: Resource) -> &'static str {
     }
 }
 
-fn ramp(resource: Resource, incoming: bool) -> palette::Ramp {
+fn accent(resource: Resource, incoming: bool) -> palette::Accent {
     match (resource, incoming) {
         (Resource::Disk, true) => palette::READ,
         (Resource::Disk, false) => palette::WRITE,

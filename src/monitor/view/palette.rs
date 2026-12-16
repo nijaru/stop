@@ -1,72 +1,70 @@
-//! One color family per signal, from the base of a plot to its leading edge.
-//! Leave backgrounds and ordinary text to the terminal theme.
+//! A chart uses one foreground for the entire series. Secondary colors are
+//! for outlines and table text, not for different heights in the plot.
 
 use std::sync::LazyLock;
 
 use ratatui::style::{Color, Style};
 
-use super::{BOLD, MUTED};
+use super::MUTED;
 
 static EXTENDED: LazyLock<bool> =
     LazyLock::new(|| crossterm::style::available_color_count() >= 256);
 
 #[derive(Clone, Copy)]
-pub(super) struct Ramp(Color, Color, [u8; 6]);
+pub(super) struct Accent {
+    primary: (Color, u8),
+    secondary: (Color, u8),
+}
 
-pub(super) const CPU: Ramp = Ramp(Color::Cyan, Color::LightCyan, [24, 31, 67, 74, 81, 159]);
-pub(super) const RAM: Ramp = Ramp(
-    Color::Magenta,
-    Color::LightMagenta,
-    [60, 61, 98, 140, 183, 225],
-);
-pub(super) const GPU: Ramp = Ramp(Color::Green, Color::LightGreen, [22, 29, 35, 42, 84, 157]);
-pub(super) const READ: Ramp = Ramp(
-    Color::Yellow,
-    Color::LightYellow,
-    [94, 130, 172, 214, 221, 229],
-);
-pub(super) const WRITE: Ramp = Ramp(Color::Red, Color::LightRed, [95, 131, 167, 203, 209, 223]);
-pub(super) const RX: Ramp = Ramp(Color::Green, Color::LightGreen, [23, 29, 36, 43, 79, 122]);
-pub(super) const TX: Ramp = Ramp(Color::Blue, Color::LightBlue, [25, 26, 62, 68, 111, 153]);
+const fn accent(primary: (Color, u8), secondary: (Color, u8)) -> Accent {
+    Accent { primary, secondary }
+}
 
-impl Ramp {
-    pub fn shades(self, color: bool) -> [Style; 6] {
-        self.resolve(color, *EXTENDED)
+pub(super) const CPU: Accent = accent((Color::LightCyan, 81), (Color::Cyan, 74));
+pub(super) const RAM: Accent = accent((Color::LightMagenta, 183), (Color::Magenta, 140));
+pub(super) const GPU: Accent = accent((Color::LightGreen, 84), (Color::Green, 42));
+pub(super) const READ: Accent = accent((Color::LightYellow, 221), (Color::Yellow, 214));
+pub(super) const WRITE: Accent = accent((Color::LightRed, 209), (Color::Red, 203));
+pub(super) const RX: Accent = accent((Color::LightGreen, 79), (Color::Green, 43));
+pub(super) const TX: Accent = accent((Color::LightBlue, 111), (Color::Blue, 68));
+
+fn resolve((basic, indexed): (Color, u8), enabled: bool) -> Style {
+    if !enabled {
+        return Style::new();
+    }
+    Style::new().fg(if *EXTENDED {
+        Color::Indexed(indexed)
+    } else {
+        basic
+    })
+}
+
+impl Accent {
+    pub fn style(self, enabled: bool) -> Style {
+        resolve(self.primary, enabled)
     }
 
-    fn resolve(self, color: bool, extended: bool) -> [Style; 6] {
-        if !color {
-            return [Style::new(); 6];
-        }
-        if extended {
-            return self.2.map(|index| Style::new().fg(Color::Indexed(index)));
-        }
-        let base = Style::new().fg(self.0);
-        let bright = Style::new().fg(self.1);
-        [
-            base.patch(MUTED),
-            base.patch(MUTED),
-            base,
-            base,
-            bright,
-            bright.patch(BOLD),
-        ]
+    pub fn secondary(self, enabled: bool) -> Style {
+        resolve(self.secondary, enabled)
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ramps_respect_terminal_capabilities() {
-        for ramp in [CPU, RAM, GPU, READ, WRITE, RX, TX] {
-            assert_eq!(ramp.resolve(false, true), [Style::new(); 6]);
-            let basic = ramp.resolve(true, false);
-            assert_eq!(basic[3].fg, Some(ramp.0));
-            assert_eq!(basic[5].fg, Some(ramp.1));
-            let rich = ramp.resolve(true, true);
-            assert!(rich.windows(2).all(|pair| pair[0] != pair[1]));
-        }
+// Per-core meters and process rows encode load or recency, unlike plot fills.
+pub(super) fn cpu_levels(enabled: bool) -> [Style; 6] {
+    if !enabled {
+        return [Style::new(); 6];
     }
+    if *EXTENDED {
+        return [24, 31, 67, 74, 81, 159].map(|index| Style::new().fg(Color::Indexed(index)));
+    }
+    let base = Style::new().fg(Color::Cyan);
+    let bright = Style::new().fg(Color::LightCyan);
+    [
+        base.patch(MUTED),
+        base.patch(MUTED),
+        base,
+        base,
+        bright,
+        bright,
+    ]
 }

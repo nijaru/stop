@@ -201,7 +201,7 @@ fn desktop(
     } else {
         (rest, None)
     };
-    let outline = |ramp: palette::Ramp| ramp.shades(color)[3].patch(MUTED);
+    let outline = |accent: palette::Accent| accent.secondary(color).patch(MUTED);
     let cpu = desktop_panel(frame, cpu, outline(palette::CPU));
     let ram = desktop_panel(frame, ram, outline(palette::RAM));
     desktop_system(frame, cpu, app, SystemChart::Cpu, color);
