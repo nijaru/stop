@@ -1,12 +1,11 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Style};
-use ratatui::text::{Line, Span};
+use ratatui::style::Style;
 use ratatui::widgets::Paragraph;
 use stop::output::safe;
 
 use super::super::state::{App, CpuReadings};
-use super::{BOLD, MUTED, fit, title, top};
+use super::{BOLD, MUTED, fit, palette::CPU, title, top};
 
 pub(super) fn strip(frame: &mut Frame, area: Rect, cpus: &CpuReadings, color: bool) -> bool {
     const CORES: &str = "Cores ";
@@ -28,6 +27,7 @@ pub(super) fn strip(frame: &mut Frame, area: Rect, cpus: &CpuReadings, color: bo
     let buf = frame.buffer_mut();
     buf.set_string(area.x, area.y, label, MUTED);
     let x = area.x + label.len() as u16;
+    let shades = CPU.shades(color);
     // Partition the ordered readings into contiguous groups without dropping
     // the last CPUs. A single busy core stays visible at any width.
     let (base, extra) = (len / columns, len % columns);
@@ -42,15 +42,7 @@ pub(super) fn strip(frame: &mut Frame, area: Rect, cpus: &CpuReadings, color: bo
             Some(0.0) => ('·', MUTED),
             Some(peak) => {
                 let level = (peak / 100.0 * BARS.len() as f32).ceil() as usize;
-                let style = if color {
-                    Style::new().fg(if peak >= 75.0 {
-                        Color::LightCyan
-                    } else {
-                        Color::Cyan
-                    })
-                } else {
-                    Style::new()
-                };
+                let style = shades[1 + level * 4 / BARS.len()];
                 (BARS[level.max(1) - 1], style)
             }
         };
@@ -95,11 +87,7 @@ pub(super) fn render(
         &format!("{}–{last}/{}", offset + 1, cpus.len()),
         BOLD,
     );
-    let accent = if color {
-        Style::new().fg(Color::Cyan)
-    } else {
-        BOLD
-    };
+    let shades = CPU.shades(color);
     let column_width = usize::from(body.width) / columns;
     let bar = column_width - 15;
     for (i, (name, value)) in cpus[offset..last].iter().enumerate() {
@@ -114,20 +102,23 @@ pub(super) fn render(
         } else {
             safe(name)
         };
-        let line = Line::from(vec![
-            Span::raw(fit(&name, 7)),
-            Span::raw(" "),
-            Span::styled("█".repeat(filled), accent),
-            Span::styled("·".repeat(bar - filled), MUTED),
-            Span::raw(" "),
-            Span::raw(text),
-        ]);
         let x = body.x + (i / height * column_width) as u16;
         let y = body.y + (i % height) as u16;
-        frame.render_widget(
-            Paragraph::new(line),
-            Rect::new(x, y, column_width as u16, 1),
-        );
+        let buf = frame.buffer_mut();
+        buf.set_string(x, y, fit(&name, 7), Style::new());
+        for dot in 0..bar {
+            let (glyph, style) = if dot >= filled {
+                ('·', MUTED)
+            } else if color {
+                ('█', shades[1 + dot * 5 / bar])
+            } else {
+                ('█', BOLD)
+            };
+            buf[(x + 8 + dot as u16, y)]
+                .set_char(glyph)
+                .set_style(style);
+        }
+        buf.set_string(x + 9 + bar as u16, y, text, Style::new());
     }
     end
 }

@@ -20,13 +20,17 @@ mod filesystems;
 mod gpu;
 mod graph;
 mod host;
+mod palette;
 mod processes;
 use graph::{INLINE_LABEL_WIDTH, SystemChart, desktop_system, system};
 
 const MIN_WIDTH: u16 = 24;
 const MIN_HEIGHT: u16 = 9;
 const MUTED: Style = Style::new().add_modifier(Modifier::DIM);
-const BOLD: Style = Style::new().add_modifier(Modifier::BOLD);
+// Headings occupy a dim panel border. Explicitly clear its inherited dimness.
+const BOLD: Style = Style::new()
+    .remove_modifier(Modifier::DIM)
+    .add_modifier(Modifier::BOLD);
 
 /// Return the last scroll offset of the visible view. Layout determines the
 /// limit; the app owns the user's scroll position.

@@ -1,7 +1,7 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
-use ratatui::style::{Color, Style};
+use ratatui::style::Style;
 use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 use stop::model::format_bytes_parts;
@@ -9,7 +9,7 @@ use stop::output::safe;
 
 use super::super::activity::Resource;
 use super::super::state::{ActivitySeries, App, HISTORY_SECS, Metric};
-use super::{BOLD, MUTED, across, fit, fit_name, graph, title, top};
+use super::{BOLD, MUTED, across, fit, fit_name, graph, palette, title, top};
 
 const DIRECTIONS: [(&str, &str); 2] = [("Read", "Write"), ("RX", "TX")];
 
@@ -59,7 +59,7 @@ fn summary(frame: &mut Frame, pane: Rect, app: &App, resource: Resource, color: 
         pane,
         &label,
         hotkey(resource),
-        style(resource, true, color).patch(BOLD),
+        ramp(resource, true).shades(color)[4].patch(BOLD),
     );
 }
 
@@ -136,7 +136,7 @@ pub(super) fn history(
         (second, write, current.outgoing, outgoing, false),
     ] {
         let (heading, plot) = top(area, 1);
-        let accent = style(resource, inbound, color);
+        let shades = ramp(resource, inbound).shades(color);
         let full = format!("{label} {}", rate(now));
         let caption = if full.len() <= usize::from(heading.width) {
             full
@@ -149,16 +149,9 @@ pub(super) fn history(
             };
             format!("{short} {}", compact(now))
         };
-        title(frame, heading, &caption, "", accent.patch(BOLD));
+        title(frame, heading, &caption, "", shades[4].patch(BOLD));
         if plot.height > 0 {
-            graph::paint(
-                frame,
-                plot,
-                &points,
-                accent,
-                accent.patch(BOLD),
-                plot.height >= 5,
-            );
+            graph::paint(frame, plot, &points, &shades, plot.height >= 5);
         }
     }
 }
@@ -254,16 +247,13 @@ fn hotkey(resource: Resource) -> &'static str {
     }
 }
 
-fn style(resource: Resource, incoming: bool, color: bool) -> Style {
-    if !color {
-        return Style::new();
+fn ramp(resource: Resource, incoming: bool) -> palette::Ramp {
+    match (resource, incoming) {
+        (Resource::Disk, true) => palette::READ,
+        (Resource::Disk, false) => palette::WRITE,
+        (Resource::Network, true) => palette::RX,
+        (Resource::Network, false) => palette::TX,
     }
-    Style::new().fg(match (resource, incoming) {
-        (Resource::Disk, true) => Color::Yellow,
-        (Resource::Disk, false) => Color::LightYellow,
-        (Resource::Network, true) => Color::Green,
-        (Resource::Network, false) => Color::LightBlue,
-    })
 }
 
 fn rate(value: Option<f64>) -> String {

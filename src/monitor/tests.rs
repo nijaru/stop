@@ -789,7 +789,7 @@ fn vram_label_shares_the_gpu_color_without_tinting_the_value() {
     }]);
     timeline.observe(&mut app, sample);
     let mut terminal = Terminal::new(TestBackend::new(45, 37)).unwrap();
-    for (color, accent) in [(true, Color::LightGreen), (false, Color::Reset)] {
+    for color in [true, false] {
         terminal
             .draw(|frame| {
                 view::render(frame, &app, color);
@@ -803,7 +803,8 @@ fn vram_label_shares_the_gpu_color_without_tinting_the_value() {
         };
         let gpu = row_starting_with("G", "P");
         let vram = row_starting_with("V", "R");
-        assert_eq!(buffer[(0, gpu)].fg, accent);
+        let accent = buffer[(0, gpu)].fg;
+        assert_eq!(accent != Color::Reset, color);
         assert!((0..4).all(|x| buffer[(x, vram)].fg == accent));
         let value = &buffer[(5, vram)];
         assert_eq!(value.symbol(), "2");
@@ -1624,6 +1625,40 @@ fn wide_tables_keep_metrics_together_and_distinguish_long_helper_names() {
 }
 
 #[test]
+fn desktop_chart_fade_preserves_the_monochrome_plot() {
+    use ratatui::style::Color;
+
+    let mut app = App::default();
+    app.observe(reading(Instant::now(), Some(100.0), vec![]));
+    let render = |color| {
+        let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
+        terminal
+            .draw(|frame| {
+                view::render(frame, &app, color);
+            })
+            .unwrap();
+        terminal.backend().buffer().clone()
+    };
+    let rich = render(true);
+    let plain = render(false);
+    for (cell, mono) in rich.content().iter().zip(plain.content()) {
+        assert_eq!(cell.symbol(), mono.symbol());
+        assert_eq!(mono.fg, Color::Reset);
+        assert_eq!(mono.bg, Color::Reset);
+    }
+    // Follow the newest full-height CPU sample from the rim to its base.
+    let x = (0..rich.area.width)
+        .find(|&x| rich[(x, 2)].symbol().chars().any(braille))
+        .unwrap();
+    let column: Vec<_> = (2..rich.area.height)
+        .map(|y| &rich[(x, y)])
+        .take_while(|cell| cell.symbol().chars().any(braille))
+        .collect();
+    assert!(column.len() >= 4);
+    assert_ne!(column[0].fg, column.last().unwrap().fg);
+}
+
+#[test]
 fn process_styles_mark_the_sort_and_selection_without_relying_on_color() {
     use ratatui::buffer::Cell;
     use ratatui::style::{Color, Modifier};
@@ -1677,20 +1712,19 @@ fn process_styles_mark_the_sort_and_selection_without_relying_on_color() {
                 .modifier
                 .contains(Modifier::BOLD)
         );
-        assert_eq!(cpu.fg, if color { Color::Cyan } else { Color::Reset });
+        let cpu_title = &buffer[(2, 1)];
+        assert!(!cpu_title.modifier.contains(Modifier::DIM));
+        assert_eq!(cpu_title.fg != Color::Reset, color);
+        assert_eq!(cpu.fg, cpu_title.fg);
         let busy = row("busy-worker");
-        assert_eq!(
-            find(busy, "128.0").unwrap().fg,
-            if color {
-                Color::LightCyan
-            } else {
-                Color::Reset
-            }
-        );
-        assert_eq!(
-            find(busy, "1.0M").unwrap().fg,
-            if color { Color::Magenta } else { Color::Reset }
-        );
+        let busy_cpu = find(busy, "128.0").unwrap().fg;
+        let busy_ram = find(busy, "1.0M").unwrap().fg;
+        assert_eq!(busy_cpu != Color::Reset, color);
+        assert_eq!(busy_ram != Color::Reset, color);
+        assert_eq!(busy_cpu != busy_ram, color);
+        let trace = busy.iter().rposition(|cell| cell.symbol() == "┄").unwrap();
+        assert!(busy[trace].modifier.contains(Modifier::DIM));
+        assert_eq!(busy[trace + 1].fg, busy_cpu);
         let chosen = row("chosen");
         let marker = chosen.iter().position(|cell| cell.symbol() == "›").unwrap();
         let gap = marker
@@ -1724,7 +1758,9 @@ fn process_styles_mark_the_sort_and_selection_without_relying_on_color() {
         .and_then(|row| find(row, "RAM"))
         .unwrap();
     assert!(ram.modifier.contains(Modifier::BOLD));
-    assert_eq!(ram.fg, Color::Magenta);
+    let ram_title = terminal.backend().buffer().content().as_chunks::<110>().0[1].as_slice();
+    assert_eq!(ram.fg, find(ram_title, "RAM").unwrap().fg);
+    assert_ne!(ram.fg, Color::Reset);
 
     let mut phone = Terminal::new(TestBackend::new(45, 37)).unwrap();
     phone

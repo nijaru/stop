@@ -1,7 +1,7 @@
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::widgets::Paragraph;
 use stop::model::{ProcessInfo, SortKey};
 use stop::output::safe;
@@ -10,6 +10,7 @@ use unicode_width::UnicodeWidthStr;
 use super::super::state::{App, Identity, Metric};
 use super::super::tree::{Branch, Row};
 use super::graph::sparkline;
+use super::palette::{CPU, RAM};
 use super::{BOLD, MUTED, clip, compact_bytes, cpu_value, fit_name, title, top};
 
 // Only desktop callers enable row colors, to avoid the extra terminal
@@ -55,16 +56,12 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) {
         .saturating_sub(height / 2)
         .min(count.saturating_sub(height));
     let end = (offset + height).min(count);
+    let trace_shades = CPU.shades(color);
     let buf = frame.buffer_mut();
     for (index, row) in app.visible[offset..end].iter().enumerate() {
         let origin = Position::new(rows.x, rows.y + index as u16);
         let process = &data.processes[row.index];
         if let Some(trace) = cols.trace {
-            let style = if color && offset + index != selected {
-                Style::new().fg(Color::Cyan)
-            } else {
-                Style::new()
-            };
             if let Some(id) = Identity::new(data, process) {
                 let line = sparkline(
                     app,
@@ -72,7 +69,19 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) {
                     usize::from(trace.width),
                     100.0,
                 );
-                trace.left(buf, origin, &line, style);
+                // Older samples recede; keep the selection in reverse video.
+                for (x, symbol) in line.chars().enumerate() {
+                    let style = if offset + index == selected {
+                        Style::new()
+                    } else if symbol == super::graph::TRACK {
+                        MUTED
+                    } else {
+                        trace_shades[1 + x * 5 / usize::from(trace.width)]
+                    };
+                    buf[(origin.x + trace.offset + x as u16, origin.y)]
+                        .set_char(symbol)
+                        .set_style(style);
+                }
             } else {
                 trace.right(buf, origin, "—", MUTED);
             }
@@ -180,22 +189,21 @@ impl Columns {
     }
 
     fn header(&self, buf: &mut Buffer, at: Position, sort: SortKey, color: bool) {
-        let heading = |key, accent| match sort == key {
-            true if color => BOLD.fg(accent),
-            true => BOLD,
+        let heading = |key, accent: Style| match sort == key {
+            true => accent.patch(BOLD),
             false => MUTED,
         };
         if let Some(pid) = self.pid {
-            pid.right(buf, at, "PID", heading(SortKey::Pid, Color::Reset));
+            pid.right(buf, at, "PID", heading(SortKey::Pid, Style::new()));
         }
         if let Some(trace) = self.trace {
             trace.right(buf, at, "60s", MUTED);
         }
         self.name.left(buf, at, "NAME", BOLD);
         self.cpu
-            .right(buf, at, "CPU%", heading(SortKey::Cpu, Color::Cyan));
+            .right(buf, at, "CPU%", heading(SortKey::Cpu, CPU.shades(color)[4]));
         if let Some(rss) = self.rss {
-            rss.right(buf, at, "RAM", heading(SortKey::Mem, Color::Magenta));
+            rss.right(buf, at, "RAM", heading(SortKey::Mem, RAM.shades(color)[4]));
         }
         if let Some(user) = self.user {
             user.left(buf, at, "USER", MUTED);
@@ -222,41 +230,32 @@ impl Columns {
         } else {
             Style::new()
         };
-        let metric = |present: bool, accent| {
-            if !present {
-                subtle
-            } else if color && !selected {
-                Style::new().fg(accent)
-            } else {
-                Style::new()
-            }
-        };
         if let Some(pid) = self.pid {
             pid.right(buf, at, &process.pid.to_string(), subtle);
         }
         let name = display_name(process, row, usize::from(self.name.width));
         self.name.left(buf, at, &name, Style::new());
-        let cpu = process.cpu_percent.filter(|v| v.is_finite() && *v > 0.0);
-        self.cpu.right(
-            buf,
-            at,
-            &cpu_value(process.cpu_percent),
-            metric(
-                cpu.is_some(),
-                if cpu.is_some_and(|v| v >= 100.0) {
-                    Color::LightCyan
-                } else {
-                    Color::Cyan
-                },
-            ),
-        );
+        let colors = CPU.shades(color && !selected);
+        let cpu = match process.cpu_percent {
+            Some(n) if n >= 100.0 => colors[5],
+            Some(n) if n >= 50.0 => colors[4],
+            Some(n) if n >= 10.0 => colors[3],
+            Some(n) if n > 0.0 => colors[2],
+            _ => subtle,
+        };
+        self.cpu
+            .right(buf, at, &cpu_value(process.cpu_percent), cpu);
         if let Some(rss) = self.rss {
             let value = process.rss_bytes.map(compact_bytes);
             rss.right(
                 buf,
                 at,
                 value.as_deref().unwrap_or("—"),
-                metric(value.is_some(), Color::Magenta),
+                if value.is_some() {
+                    RAM.shades(color && !selected)[3]
+                } else {
+                    subtle
+                },
             );
         }
         if let Some(user) = self.user {

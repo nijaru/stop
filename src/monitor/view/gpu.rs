@@ -1,6 +1,6 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use stop::model::format_bytes_parts;
@@ -12,6 +12,7 @@ use super::super::state::{App, Metric};
 use super::{
     BOLD, MUTED, fit_name,
     graph::{INLINE_LABEL_WIDTH, labeled_plot, percent_plot},
+    palette::GPU,
 };
 
 pub(super) fn inline_label_width(count: usize) -> u16 {
@@ -69,8 +70,8 @@ pub(super) fn overview(
     } else {
         "GPU".into()
     };
-    let accent = accent(color);
-    let label_style = accent.patch(BOLD);
+    let shades = GPU.shades(color);
+    let label_style = shades[4].patch(BOLD);
     let metric = gpu.id.map(|id| Metric::Gpu(id, Counter::Busy));
     let value = usage(gpu.busy);
     let plot = labeled_plot(
@@ -81,7 +82,7 @@ pub(super) fn overview(
         label_style,
         inline_label_width,
     );
-    percent_plot(frame, plot, app, metric, accent, label_style);
+    percent_plot(frame, plot, app, metric, &shades);
 }
 
 pub(super) fn memory(frame: &mut Frame, area: Rect, gpu: Summary<'_>, color: bool) {
@@ -91,7 +92,7 @@ pub(super) fn memory(frame: &mut Frame, area: Rect, gpu: Summary<'_>, color: boo
         return;
     };
     let name = safe(gpu.name);
-    let mut label = memory_label(memory, width, accent(color));
+    let mut label = memory_label(memory, width, GPU.shades(color)[4]);
     if matches!(memory, Memory::Shared) {
         let name_width = 2 + name.width();
         if !name.is_empty()
@@ -165,7 +166,7 @@ pub(super) fn render(
     let height = usize::from(area.height);
     let end = lines.len().saturating_sub(height);
     let offset = offset.min(end);
-    let accent = accent(color);
+    let shades = GPU.shades(color);
     for ((line, metric), y) in lines.into_iter().skip(offset).zip(area.y..area.bottom()) {
         // Keep a common sparkline column for usage, VRAM and engines when possible.
         let start = (line.width() + 1).max(22.min(width.saturating_sub(4)));
@@ -174,18 +175,10 @@ pub(super) fn render(
             && width >= start + 4
         {
             let plot = Rect::new(area.x + start as u16, y, (width - start) as u16, 1);
-            percent_plot(frame, plot, app, Some(metric), accent, accent.patch(BOLD));
+            percent_plot(frame, plot, app, Some(metric), &shades);
         }
     }
     end
-}
-
-fn accent(color: bool) -> Style {
-    if color {
-        Style::new().fg(Color::LightGreen)
-    } else {
-        Style::new()
-    }
 }
 
 fn usage(value: Option<u8>) -> String {

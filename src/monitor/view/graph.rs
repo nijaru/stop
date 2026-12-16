@@ -1,17 +1,17 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use stop::model::{SystemMetrics, format_bytes_parts};
 use unicode_width::UnicodeWidthStr;
 
 use super::super::state::{App, HISTORY_SECS, Metric, Supplement};
-use super::{BOLD, MUTED, across, compact_bytes, cpus, title, top};
+use super::{BOLD, MUTED, across, compact_bytes, cpus, palette, title, top};
 
 const SCALE_WIDTH: u16 = 6;
 const SUMMARY_WIDTH: u16 = 17;
-const TRACK: char = '┄';
+pub(super) const TRACK: char = '┄';
 pub(super) const INLINE_LABEL_WIDTH: u16 = 12;
 
 #[derive(Clone, Copy)]
@@ -108,7 +108,8 @@ pub(super) fn desktop_system(
 ) {
     let gauge = gauge(app, kind);
     let (chart, stats) = top(area, area.height - 1);
-    let (style, bright) = gauge.styles(color);
+    let shades = gauge.ramp.shades(color);
+    let style = shades[4];
     let plot = labeled_plot(
         frame,
         chart,
@@ -117,7 +118,7 @@ pub(super) fn desktop_system(
         style.patch(BOLD),
         INLINE_LABEL_WIDTH,
     );
-    let peaks = percent_plot(frame, plot, app, Some(gauge.metric), style, bright);
+    let peaks = percent_plot(frame, plot, app, Some(gauge.metric), &shades);
     match kind {
         SystemChart::Cpu => cpu_footer(
             frame,
@@ -161,16 +162,14 @@ fn gauge(app: &App, kind: SystemChart) -> Gauge<'_> {
             metric: Metric::Cpu,
             now: reading.and_then(|s| s.cpu_percent),
             ram: None,
-            accent: Color::Cyan,
-            highlight: Color::LightCyan,
+            ramp: palette::CPU,
         },
         SystemChart::Ram => Gauge {
             name: "RAM",
             metric: Metric::Ram,
             now: memory.map(|m| m.memory_used_percent),
             ram: memory,
-            accent: Color::Magenta,
-            highlight: Color::LightMagenta,
+            ramp: palette::RAM,
         },
     }
 }
@@ -180,21 +179,7 @@ struct Gauge<'a> {
     metric: Metric<'a>,
     now: Option<f32>,
     ram: Option<&'a SystemMetrics>,
-    accent: Color,
-    highlight: Color,
-}
-
-impl Gauge<'_> {
-    fn styles(&self, color: bool) -> (Style, Style) {
-        let style = |accent| {
-            if color {
-                Style::new().fg(accent)
-            } else {
-                Style::new()
-            }
-        };
-        (style(self.accent), style(self.highlight))
-    }
+    ramp: palette::Ramp,
 }
 
 fn chart(
@@ -205,7 +190,8 @@ fn chart(
     color: bool,
     inline_label_width: u16,
 ) {
-    let (style, bright) = gauge.styles(color);
+    let shades = gauge.ramp.shades(color);
+    let style = shades[4];
     let Gauge {
         name,
         metric,
@@ -223,7 +209,7 @@ fn chart(
             style.patch(BOLD),
             inline_label_width,
         );
-        percent_plot(frame, plot, app, Some(metric), style, bright);
+        percent_plot(frame, plot, app, Some(metric), &shades);
         return;
     }
     let window = format!("{HISTORY_SECS}s");
@@ -266,7 +252,7 @@ fn chart(
         title(frame, heading, &label, suffix, style.patch(BOLD));
     }
 
-    let peaks = percent_plot(frame, graph, app, Some(metric), style, bright);
+    let peaks = percent_plot(frame, graph, app, Some(metric), &shades);
     if with_summary {
         let peak = peaks.iter().flatten().copied().reduce(f32::max);
         readout(frame, divider, summary, now, peak, ram, style);
@@ -278,14 +264,13 @@ pub(super) fn percent_plot(
     area: Rect,
     app: &App,
     metric: Option<Metric<'_>>,
-    accent: Style,
-    highlight: Style,
+    shades: &[Style; 6],
 ) -> Vec<Option<f32>> {
     let scaled = area.height >= 4;
     let (axis, _, plot) = across(area, if scaled { SCALE_WIDTH } else { 0 }, 0);
     let bins = (usize::from(plot.width) * 2).min(HISTORY_SECS);
     let peaks = metric.map_or_else(|| vec![None; bins], |metric| app.peaks(metric, bins));
-    paint(frame, plot, &peaks, accent, highlight, scaled);
+    paint(frame, plot, &peaks, shades, scaled);
     if scaled {
         scale(frame, axis);
     }
@@ -372,8 +357,7 @@ pub(super) fn paint(
     frame: &mut Frame,
     area: Rect,
     peaks: &[Option<f32>],
-    accent: Style,
-    highlight: Style,
+    shades: &[Style; 6],
     grid: bool,
 ) {
     let buf = frame.buffer_mut();
@@ -387,22 +371,16 @@ pub(super) fn paint(
             let right = right.saturating_sub(base).min(4);
             let cell = &mut buf[(area.x + x as u16, area.y + row as u16)];
             if left != 0 || right != 0 {
-                let top = base + left.max(right);
-                // Trace the top edge against a quieter fill on deep plots.
-                let style = if height >= 4 && accent.fg.is_some() {
-                    if base + 4 >= peak {
-                        highlight
-                    } else if top * 2 <= peak {
-                        accent.patch(MUTED)
-                    } else {
-                        accent
-                    }
-                } else if top * 3 >= height * 8 {
-                    highlight
+                // Fit the fade to each column, so even low loads retain a
+                // crisp edge. Short plots encode intensity instead of depth.
+                let shade = if height < 4 {
+                    3 + (peak * 2 / (height * 4))
+                } else if base + 4 >= peak {
+                    5
                 } else {
-                    accent
+                    base * 5 / peak
                 };
-                cell.set_char(braille(left, right)).set_style(style);
+                cell.set_char(braille(left, right)).set_style(shades[shade]);
             } else if row == height - 1 {
                 cell.set_char(TRACK).set_style(MUTED);
             } else if grid && row == height / 2 && x.is_multiple_of(2) {
