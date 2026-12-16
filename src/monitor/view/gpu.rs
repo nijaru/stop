@@ -8,12 +8,11 @@ use stop::output::safe;
 use unicode_width::UnicodeWidthStr;
 
 use super::super::gpu::{Counter, Gpu, Memory, Reading};
-use super::super::state::{App, HISTORY_SECS, Metric};
+use super::super::state::{App, Metric};
 use super::{
-    BOLD, MUTED, across,
+    BOLD, MUTED,
     activity::fit_name,
-    graph::{INLINE_LABEL_WIDTH, percent_plot},
-    title, top,
+    graph::{INLINE_LABEL_WIDTH, labeled_plot, percent_plot},
 };
 
 pub(super) fn inline_label_width(count: usize) -> u16 {
@@ -60,21 +59,14 @@ pub(super) fn overview(
     let label_style = accent.patch(BOLD);
     let metric = gpu.id.as_deref().map(|id| Metric::Gpu(id, Counter::Busy));
     let value = usage(gpu.busy);
-    let plot = if area.height == 1 {
-        let (label, _, plot) = across(area, inline_label_width, 0);
-        title(frame, label, &format!("{device} {value}"), "", label_style);
-        plot
-    } else {
-        let (heading, plot) = top(area, 1);
-        title(
-            frame,
-            heading,
-            &format!("{device}  {value}"),
-            &format!("{HISTORY_SECS}s → now"),
-            label_style,
-        );
-        plot
-    };
+    let plot = labeled_plot(
+        frame,
+        area,
+        &device,
+        &value,
+        label_style,
+        inline_label_width,
+    );
     percent_plot(frame, plot, app, metric, accent, label_style);
 }
 

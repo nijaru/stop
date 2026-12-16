@@ -1058,8 +1058,26 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
     assert_eq!(wide[2].matches("100% ┤").count(), 3);
     assert_eq!(wide[5].matches("  0% ┤").count(), 3);
     assert!(wide[6].contains("Peak") && wide[6].contains("12.0 / 16.0 GiB"));
-    for height in [21, 30] {
+    for height in [21, 30, 40, 55] {
         let desktop = draw(&app, 110, height);
+        assert_eq!(desktop[2].matches("100% ┤").count(), 3);
+        assert!(desktop.iter().any(|row| row.matches("  0% ┤").count() == 3));
+        if height >= 40 {
+            // On tall screens the primary charts get as much height as each I/O panel.
+            let disk = desktop
+                .iter()
+                .position(|row| row.starts_with("╭─Disk"))
+                .unwrap();
+            let net = desktop
+                .iter()
+                .position(|row| row.starts_with("╭─Network"))
+                .unwrap();
+            assert!((disk - 1).abs_diff(net - disk) <= 1);
+            assert_eq!(
+                desktop.iter().filter(|row| row.contains("worker")).count(),
+                20
+            );
+        }
         assert!(
             desktop[1].starts_with("╭─CPU")
                 && desktop[1].contains("RAM")

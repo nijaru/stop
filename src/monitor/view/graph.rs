@@ -73,42 +73,65 @@ pub(super) fn system(
     );
 }
 
+/// Reserve a heading or an inline label, leaving the rest for the plot.
+pub(super) fn labeled_plot(
+    frame: &mut Frame,
+    area: Rect,
+    name: &str,
+    value: &str,
+    style: Style,
+    inline_label_width: u16,
+) -> Rect {
+    if area.height == 1 {
+        let (label, _, plot) = across(area, inline_label_width, 0);
+        title(frame, label, &format!("{name} {value}"), "", style);
+        plot
+    } else {
+        let (heading, plot) = top(area, 1);
+        title(
+            frame,
+            heading,
+            &format!("{name}  {value}"),
+            &format!("{HISTORY_SECS}s → now"),
+            style,
+        );
+        plot
+    }
+}
+
 pub(super) fn desktop_system(
     frame: &mut Frame,
     area: Rect,
     app: &App,
     kind: SystemChart,
     color: bool,
-    footer: bool,
 ) {
     let gauge = gauge(app, kind);
-    let (heading, rest) = top(area, 1);
-    let (plot, stats) = top(rest, rest.height - u16::from(footer));
+    let (chart, stats) = top(area, area.height - 1);
     let (style, bright) = gauge.styles(color);
-    title(
+    let plot = labeled_plot(
         frame,
-        heading,
-        &format!("{}  {}", gauge.name, percent(gauge.now)),
-        &format!("{HISTORY_SECS}s → now"),
+        chart,
+        gauge.name,
+        &percent(gauge.now),
         style.patch(BOLD),
+        INLINE_LABEL_WIDTH,
     );
     let peaks = percent_plot(frame, plot, app, Some(gauge.metric), style, bright);
-    if footer {
-        match kind {
-            SystemChart::Cpu => cpu_footer(
-                frame,
-                stats,
-                app,
-                peaks.into_iter().flatten().reduce(f32::max),
-                color,
-            ),
-            SystemChart::Ram => {
-                let label = gauge.ram.map_or_else(
-                    || "Memory unavailable".into(),
-                    |ram| usage(ram.memory_used_bytes, ram.memory_total_bytes),
-                );
-                frame.render_widget(Paragraph::new(Span::styled(label, MUTED)), stats);
-            }
+    match kind {
+        SystemChart::Cpu => cpu_footer(
+            frame,
+            stats,
+            app,
+            peaks.into_iter().flatten().reduce(f32::max),
+            color,
+        ),
+        SystemChart::Ram => {
+            let label = gauge.ram.map_or_else(
+                || "Memory unavailable".into(),
+                |ram| usage(ram.memory_used_bytes, ram.memory_total_bytes),
+            );
+            frame.render_widget(Paragraph::new(Span::styled(label, MUTED)), stats);
         }
     }
 }
@@ -192,13 +215,13 @@ fn chart(
     } = gauge;
     let now = now.filter(|v| v.is_finite());
     if area.height == 1 {
-        let (label, _, plot) = across(area, inline_label_width, 0);
-        title(
+        let plot = labeled_plot(
             frame,
-            label,
-            &format!("{name} {}", percent(now)),
-            "",
+            area,
+            name,
+            &percent(now),
             style.patch(BOLD),
+            inline_label_width,
         );
         percent_plot(frame, plot, app, Some(metric), style, bright);
         return;

@@ -176,7 +176,11 @@ fn desktop(
     detail: Option<Detail<'_>>,
     color: bool,
 ) -> usize {
-    let (primary, lower) = top(body, (body.height / 4).clamp(6, 10));
+    // A heading, four scaled plot rows, a readout and a bottom border.
+    // Grow toward equal heights for the charts, disk and network only
+    // after the inventory has room for 18 processes plus its chrome.
+    let rows = (body.height / 3).min(body.height.saturating_sub(21)).max(7);
+    let (primary, lower) = top(body, rows);
     let graphics = gpu::busiest(app);
     let count = if graphics.is_some() { 3 } else { 2 };
     let (cpu, _, rest) = across(primary, (primary.width - count + 1) / count, 1);
@@ -188,10 +192,8 @@ fn desktop(
     };
     let cpu = desktop_panel(frame, cpu);
     let ram = desktop_panel(frame, ram);
-    // Match the GPU's memory line, or leave four plot rows for the scale.
-    let footer = gpu.is_some() || cpu.height >= 6;
-    desktop_system(frame, cpu, app, SystemChart::Cpu, color, footer);
-    desktop_system(frame, ram, app, SystemChart::Ram, color, footer);
+    desktop_system(frame, cpu, app, SystemChart::Cpu, color);
+    desktop_system(frame, ram, app, SystemChart::Ram, color);
     if let Some((area, summary @ (_, _, device))) = gpu {
         let gpu_area = desktop_panel(frame, area);
         let (chart, memory) = top(gpu_area, gpu_area.height - 1);
