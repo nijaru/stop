@@ -1692,18 +1692,31 @@ fn process_styles_mark_the_sort_and_selection_without_relying_on_color() {
             .map(|cells| &cells[0])
     }
 
+    fn row<'a>(buffer: &'a ratatui::buffer::Buffer, text: &str) -> &'a [Cell] {
+        buffer
+            .content()
+            .chunks_exact(usize::from(buffer.area.width))
+            .find(|cells| find(cells, text).is_some())
+            .unwrap()
+    }
+    let bold = |cells: &[Cell], value: &str| {
+        find(cells, value)
+            .unwrap()
+            .modifier
+            .contains(Modifier::BOLD)
+    };
     let mut app = App::default();
+    let mut worker = process(123456, "busy-worker", 128.0);
+    worker.rss_bytes = Some(1 << 20);
     app.observe(reading(
         Instant::now(),
         Some(50.0),
-        vec![
-            process(1, "busy-worker", 128.0),
-            process(2, "chosen 犬", 0.0),
-        ],
+        vec![worker, process(2, "chosen 犬", 0.0)],
     ));
     key(&mut app, KeyCode::Down);
     let mut terminal = Terminal::new(TestBackend::new(110, 30)).unwrap();
     for color in [true, false] {
+        // Inspect before the backend skips the trailing cell of 犬.
         let mut painted = None;
         terminal
             .draw(|frame| {
@@ -1711,30 +1724,18 @@ fn process_styles_mark_the_sort_and_selection_without_relying_on_color() {
                 painted = Some(frame.buffer_mut().clone());
             })
             .unwrap();
-        let buffer = painted.unwrap();
-        let row = |text| {
-            buffer
-                .content()
-                .as_chunks::<110>()
-                .0
-                .iter()
-                .find(|row| find(row.as_slice(), text).is_some())
-                .unwrap()
-        };
-        let labels = row("CPU%");
+        let buffer = &painted.unwrap();
+        let labels = row(buffer, "CPU%");
         let cpu = find(labels, "CPU%").unwrap();
-        assert!(cpu.modifier.contains(Modifier::BOLD));
-        assert!(
-            !find(labels, "RAM")
-                .unwrap()
-                .modifier
-                .contains(Modifier::BOLD)
-        );
+        assert!(bold(labels, "CPU%"));
+        assert!(!bold(labels, "RAM"));
         let cpu_title = &buffer[(2, 1)];
         assert!(!cpu_title.modifier.contains(Modifier::DIM));
         assert_eq!(cpu_title.fg != Color::Reset, color);
         assert_eq!(cpu.fg, cpu_title.fg);
-        let busy = row("busy-worker");
+        let busy = row(buffer, "busy-worker");
+        assert!(bold(busy, "128.0"));
+        assert!(!bold(busy, "1.0M"));
         let busy_cpu = find(busy, "128.0").unwrap().fg;
         let busy_ram = find(busy, "1.0M").unwrap().fg;
         assert_eq!(busy_cpu != Color::Reset, color);
@@ -1743,7 +1744,7 @@ fn process_styles_mark_the_sort_and_selection_without_relying_on_color() {
         let trace = busy.iter().rposition(|cell| cell.symbol() == "┄").unwrap();
         assert!(busy[trace].modifier.contains(Modifier::DIM));
         assert_eq!(busy[trace + 1].fg, busy_cpu);
-        let chosen = row("chosen");
+        let chosen = row(buffer, "chosen");
         let marker = chosen.iter().position(|cell| cell.symbol() == "›").unwrap();
         let gap = marker
             + chosen[marker..]
@@ -1765,20 +1766,14 @@ fn process_styles_mark_the_sort_and_selection_without_relying_on_color() {
             view::render(frame, &app, true);
         })
         .unwrap();
-    let ram = terminal
-        .backend()
-        .buffer()
-        .content()
-        .as_chunks::<110>()
-        .0
-        .iter()
-        .find(|row| find(row.as_slice(), "CPU%").is_some())
-        .and_then(|row| find(row, "RAM"))
-        .unwrap();
+    let buffer = terminal.backend().buffer();
+    let ram = find(row(buffer, "CPU%"), "RAM").unwrap();
     assert!(ram.modifier.contains(Modifier::BOLD));
-    let ram_title = terminal.backend().buffer().content().as_chunks::<110>().0[1].as_slice();
-    assert_eq!(ram.fg, find(ram_title, "RAM").unwrap().fg);
+    assert_eq!(ram.fg, find(row(buffer, "CPU  "), "RAM").unwrap().fg);
     assert_ne!(ram.fg, Color::Reset);
+    let busy = row(buffer, "busy-worker");
+    assert!(bold(busy, "1.0M"));
+    assert!(!bold(busy, "128.0"));
 
     let mut phone = Terminal::new(TestBackend::new(45, 37)).unwrap();
     phone
@@ -1786,13 +1781,24 @@ fn process_styles_mark_the_sort_and_selection_without_relying_on_color() {
             view::render(frame, &app, true);
         })
         .unwrap();
-    let rows = phone.backend().buffer().content().as_chunks::<45>().0;
-    let phone_cpu = rows
-        .iter()
-        .find(|row| find(row.as_slice(), "busy-worker").is_some())
-        .and_then(|row| find(row, "128.0"))
+    let busy = row(phone.backend().buffer(), "busy-worker");
+    assert_eq!(find(busy, "128.0").unwrap().fg, Color::Reset);
+    assert!(!bold(busy, "1.0M"));
+
+    key(&mut app, KeyCode::Char('s'));
+    terminal
+        .draw(|frame| {
+            view::render(frame, &app, true);
+        })
         .unwrap();
-    assert_eq!(phone_cpu.fg, Color::Reset);
+    let busy = row(terminal.backend().buffer(), "busy-worker");
+    assert!(bold(busy, "123456"));
+    assert!(
+        !find(busy, "123456")
+            .unwrap()
+            .modifier
+            .contains(Modifier::DIM)
+    );
 }
 
 #[test]

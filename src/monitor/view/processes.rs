@@ -41,7 +41,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) {
 
     let (labels, rows) = top(rows, 1);
     let cols = Columns::new(area.width, app.sort);
-    cols.header(frame.buffer_mut(), labels.as_position(), app.sort, color);
+    cols.header(frame.buffer_mut(), labels.as_position(), color);
     let Some(data) = data else {
         frame.render_widget(Paragraph::new("Collecting processes…"), rows);
         return;
@@ -61,6 +61,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) {
     for (index, row) in app.visible[offset..end].iter().enumerate() {
         let origin = Position::new(rows.x, rows.y + index as u16);
         let process = &data.processes[row.index];
+        let selected = offset + index == selected;
         if let Some(trace) = cols.trace {
             if let Some(id) = Identity::new(data, process) {
                 let line = sparkline(
@@ -71,7 +72,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) {
                 );
                 // Older samples recede; keep the selection in reverse video.
                 for (x, symbol) in line.chars().enumerate() {
-                    let style = if offset + index == selected {
+                    let style = if selected {
                         Style::new()
                     } else if symbol == super::graph::TRACK {
                         MUTED
@@ -86,14 +87,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) {
                 trace.right(buf, origin, "—", MUTED);
             }
         }
-        cols.row(
-            buf,
-            origin,
-            process,
-            *row,
-            offset + index == selected,
-            color,
-        );
+        cols.row(buf, origin, process, *row, selected, color);
     }
 }
 
@@ -128,6 +122,7 @@ impl Column {
 }
 
 struct Columns {
+    sort: SortKey,
     width: u16,
     name: Column,
     cpu: Column,
@@ -176,6 +171,7 @@ impl Columns {
         let cpu = next(CPU);
         let rss = rss.then(|| next(RSS));
         Self {
+            sort,
             width,
             pid,
             trace,
@@ -188,8 +184,8 @@ impl Columns {
         }
     }
 
-    fn header(&self, buf: &mut Buffer, at: Position, sort: SortKey, color: bool) {
-        let heading = |key, accent: Style| match sort == key {
+    fn header(&self, buf: &mut Buffer, at: Position, color: bool) {
+        let heading = |key, accent: Style| match self.sort == key {
             true => accent.patch(BOLD),
             false => MUTED,
         };
@@ -230,17 +226,35 @@ impl Columns {
         } else {
             Style::new()
         };
+        // Weight follows the sort, hue follows the resource. Compact tables
+        // keep the emphasis in the header to limit styling traffic over SSH.
+        let ranked = |key, style: Style| {
+            if self.trace.is_some() && !selected && key == self.sort {
+                style.patch(BOLD)
+            } else {
+                style
+            }
+        };
         if let Some(pid) = self.pid {
-            pid.right(buf, at, &process.pid.to_string(), subtle);
+            pid.right(
+                buf,
+                at,
+                &process.pid.to_string(),
+                ranked(SortKey::Pid, subtle),
+            );
         }
         let name = display_name(process, row, usize::from(self.name.width));
         self.name.left(buf, at, &name, Style::new());
-        let colors = CPU.shades(color && !selected);
         let cpu = match process.cpu_percent {
-            Some(n) if n >= 100.0 => colors[5],
-            Some(n) if n >= 50.0 => colors[4],
-            Some(n) if n >= 10.0 => colors[3],
-            Some(n) if n > 0.0 => colors[2],
+            Some(n) if n.is_finite() && n > 0.0 => {
+                let shade = match n {
+                    100.0.. => 5,
+                    50.0.. => 4,
+                    10.0.. => 3,
+                    _ => 2,
+                };
+                ranked(SortKey::Cpu, CPU.shades(color && !selected)[shade])
+            }
             _ => subtle,
         };
         self.cpu
@@ -252,7 +266,7 @@ impl Columns {
                 at,
                 value.as_deref().unwrap_or("—"),
                 if value.is_some() {
-                    RAM.shades(color && !selected)[3]
+                    ranked(SortKey::Mem, RAM.shades(color && !selected)[3])
                 } else {
                     subtle
                 },
