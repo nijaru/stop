@@ -14,7 +14,7 @@ mod tree;
 mod view;
 
 use std::io::{self, IsTerminal, Stdout};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -144,19 +144,17 @@ fn collect(
             capacity = None;
         }
         let graphics = gpu.sample();
-        timeline.push(at, &data, activity.clone(), graphics.clone());
+        timeline.push(at, &data, activity, graphics);
         let host = host::Host::sample(hostname.clone());
         *latest
             .lock()
             .map_err(|_| io::Error::other("dashboard reading lock poisoned"))? = Some(Reading {
             at,
             data,
-            activity,
             host,
-            graphics,
             cpus,
             supplement,
-            history: Arc::new(timeline.clone()),
+            history: timeline.clone(),
         });
         next += PERIOD;
         let now = Instant::now();

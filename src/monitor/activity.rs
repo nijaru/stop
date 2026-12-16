@@ -45,14 +45,13 @@ pub(super) struct Rates {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct DeviceKey(pub u64);
 
-#[derive(Clone)]
 pub(super) struct Device {
     pub key: DeviceKey,
     pub name: String,
     pub rates: Rates,
 }
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub(super) struct Activity {
     pub disk: Option<Observation>,
     pub network: Option<Observation>,
@@ -76,7 +75,6 @@ impl Activity {
     }
 }
 
-#[derive(Clone)]
 pub(super) struct Observation {
     pub devices: Vec<Device>,
     pub total: Rates,

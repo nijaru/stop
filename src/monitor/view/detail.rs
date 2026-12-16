@@ -6,7 +6,7 @@ use stop::model::format_bytes_parts;
 use stop::output::{command_lines, safe};
 use unicode_width::UnicodeWidthStr;
 
-use super::super::state::{App, Command, Detail, Identity, Metric};
+use super::super::state::{App, Command, Detail, HISTORY_SECS, Identity, Metric};
 use super::graph::sparkline;
 use super::{BOLD, MUTED, compact_bytes, cpu_value, fit, title, top};
 
@@ -133,11 +133,13 @@ fn process_sparkline(app: &App, target: &Identity, width: usize, cpu: bool) -> S
     } else {
         Metric::ProcessRam(target)
     };
-    let values = app.peaks(metric, cells * 2);
-    let scale = if cpu {
-        100.0
-    } else {
-        values.iter().flatten().copied().fold(0.0, f32::max)
-    };
-    format!("{label}{}", sparkline(&values, scale))
+    let mut values = app.peaks(metric, (cells * 2).min(HISTORY_SECS));
+    // Process CPU can exceed one core. Keep the one-core scale until
+    // a larger peak requires more headroom.
+    let peak = values.iter().flatten().copied().fold(0.0, f32::max);
+    let scale = peak.max(if cpu { 100.0 } else { 1.0 });
+    for value in values.iter_mut().flatten() {
+        *value = *value / scale * 100.0;
+    }
+    format!("{label}{}", sparkline(&values, cells))
 }

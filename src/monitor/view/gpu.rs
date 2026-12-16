@@ -7,7 +7,7 @@ use stop::model::format_bytes_parts;
 use stop::output::safe;
 use unicode_width::UnicodeWidthStr;
 
-use super::super::gpu::{Counter, Gpu, Memory, Reading};
+use super::super::gpu::{Counter, Memory, Reading};
 use super::super::state::{App, Metric};
 use super::{
     BOLD, MUTED,
@@ -26,10 +26,18 @@ pub(super) fn inline_label_width(count: usize) -> u16 {
     INLINE_LABEL_WIDTH.max(9 + numbered)
 }
 
-pub(super) fn busiest(app: &App) -> Option<(usize, usize, &Gpu)> {
-    let Reading::Devices(gpus) = app.graphics()? else {
-        return None;
-    };
+#[derive(Clone, Copy)]
+pub(super) struct Summary<'a> {
+    index: usize,
+    pub count: usize,
+    id: Option<&'a str>,
+    name: &'a str,
+    busy: Option<u8>,
+    memory: Option<&'a Memory>,
+}
+
+pub(super) fn busiest(app: &App) -> Option<Summary<'_>> {
+    let (gpus, current) = app.recent_gpus()?;
     // A reading of zero is stronger evidence than an unavailable counter.
     let (index, device) = gpus.iter().enumerate().max_by_key(|(index, gpu)| {
         (
@@ -38,18 +46,25 @@ pub(super) fn busiest(app: &App) -> Option<(usize, usize, &Gpu)> {
             std::cmp::Reverse(*index),
         )
     })?;
-    Some((index + 1, gpus.len(), device))
+    Some(Summary {
+        index: index + 1,
+        count: gpus.len(),
+        id: device.id.as_deref(),
+        name: &device.name,
+        busy: current.then_some(device.busy).flatten(),
+        memory: current.then_some(&device.memory),
+    })
 }
 
 pub(super) fn overview(
     frame: &mut Frame,
     area: Rect,
     app: &App,
-    summary: (usize, usize, &Gpu),
+    gpu: Summary<'_>,
     color: bool,
     inline_label_width: u16,
 ) {
-    let (index, count, gpu) = summary;
+    let Summary { index, count, .. } = gpu;
     let device = if count > 1 {
         format!("GPU {index}")
     } else {
@@ -57,7 +72,7 @@ pub(super) fn overview(
     };
     let accent = accent(color);
     let label_style = accent.patch(BOLD);
-    let metric = gpu.id.as_deref().map(|id| Metric::Gpu(id, Counter::Busy));
+    let metric = gpu.id.map(|id| Metric::Gpu(id, Counter::Busy));
     let value = usage(gpu.busy);
     let plot = labeled_plot(
         frame,
@@ -70,11 +85,15 @@ pub(super) fn overview(
     percent_plot(frame, plot, app, metric, accent, label_style);
 }
 
-pub(super) fn memory(frame: &mut Frame, area: Rect, gpu: &Gpu, color: bool) {
+pub(super) fn memory(frame: &mut Frame, area: Rect, gpu: Summary<'_>, color: bool) {
     let width = usize::from(area.width);
-    let name = safe(&gpu.name);
-    let mut label = memory_label(&gpu.memory, width, accent(color));
-    if matches!(gpu.memory, Memory::Shared) {
+    let Some(memory) = gpu.memory else {
+        frame.render_widget(Paragraph::new(Span::styled("GPU unavailable", MUTED)), area);
+        return;
+    };
+    let name = safe(gpu.name);
+    let mut label = memory_label(memory, width, accent(color));
+    if matches!(memory, Memory::Shared) {
         let name_width = 2 + name.width();
         if !name.is_empty()
             && label.width() + name_width > width

@@ -19,29 +19,12 @@ const HISTORY: Duration = Duration::from_secs(HISTORY_SECS as u64);
 pub(super) struct Reading {
     pub at: Instant,
     pub data: Collection,
-    pub activity: Activity,
     pub host: Host,
-    // The collector's sampled value for this frame. The UI reads GPU state
-    // from the timeline snapshot, whose back point carries the same reading.
-    #[allow(
-        dead_code,
-        reason = "also recorded in the timeline snapshot for history"
-    )]
-    pub graphics: gpu::Reading,
     pub cpus: CpuReadings,
     pub supplement: Option<Supplement>,
     /// Collector-owned timeline snapshot. It travels with the reading so a
     /// UI stall that drops readings cannot drop historical observations.
-    pub history: Arc<History>,
-}
-
-pub(super) struct Inventory {
-    pub at: Instant,
-    pub data: Collection,
-    pub host: Host,
-    pub cpus: CpuReadings,
-    pub supplement: Option<Supplement>,
-    pub history: Arc<History>,
+    pub history: History,
 }
 
 pub(super) enum CpuReadings {
@@ -114,10 +97,10 @@ impl ActivitySeries {
     }
 }
 
+// Publishing a snapshot copies only handles, not devices or process lists.
 #[derive(Clone, Default)]
-pub(super) struct History(VecDeque<Point>);
+pub(super) struct History(VecDeque<Arc<Point>>);
 
-#[derive(Clone)]
 struct Point {
     at: Instant,
     cpu: Option<f32>,
@@ -125,13 +108,12 @@ struct Point {
     graphics: gpu::Reading,
     activity: Activity,
     scope: Option<String>,
-    procs: Arc<[ProcPoint]>,
+    procs: Vec<ProcPoint>,
 }
 
 /// One process observation retained for detail history. Only processes with
 /// a native birth ID are recorded: without one there is no identity to
 /// correlate later readings against, so they stay absent rather than guess.
-#[derive(Clone)]
 struct ProcPoint {
     pid: u32,
     birth_id: String,
@@ -150,6 +132,23 @@ impl Point {
     }
 }
 
+#[cfg(test)]
+impl History {
+    pub(super) fn append_sample(&mut self, reading: &mut Reading) {
+        let point = reading.history.0.pop_back().unwrap();
+        self.append(point);
+        reading.history = self.clone();
+    }
+
+    pub(super) fn activity_mut(&mut self) -> &mut Activity {
+        &mut Arc::get_mut(self.0.back_mut().unwrap()).unwrap().activity
+    }
+
+    pub(super) fn graphics_mut(&mut self) -> &mut gpu::Reading {
+        &mut Arc::get_mut(self.0.back_mut().unwrap()).unwrap().graphics
+    }
+}
+
 impl History {
     pub(super) fn push(
         &mut self,
@@ -158,15 +157,8 @@ impl History {
         activity: Activity,
         graphics: gpu::Reading,
     ) {
-        while self
-            .0
-            .front()
-            .is_some_and(|point| at.duration_since(point.at) >= HISTORY)
-        {
-            self.0.pop_front();
-        }
         let system = &data.system;
-        self.0.push_back(Point {
+        self.append(Arc::new(Point {
             at,
             cpu: system.cpu_percent,
             ram: (system.memory_total_bytes > 0).then_some(system.memory_used_percent),
@@ -185,7 +177,18 @@ impl History {
                     })
                 })
                 .collect(),
-        });
+        }));
+    }
+
+    fn append(&mut self, next: Arc<Point>) {
+        while self
+            .0
+            .front()
+            .is_some_and(|p| next.at.duration_since(p.at) >= HISTORY)
+        {
+            self.0.pop_front();
+        }
+        self.0.push_back(next);
     }
 
     fn peaks(&self, metric: Metric<'_>, count: usize) -> Vec<Option<f32>> {
@@ -296,7 +299,7 @@ struct Search {
 }
 
 pub(super) struct App {
-    pub reading: Option<Inventory>,
+    pub reading: Option<Reading>,
     pub visible: Vec<Row>,
     pub tree: Tree,
     pub sort: SortKey,
@@ -337,25 +340,16 @@ impl App {
         };
         if let Some(focus) = activity_focus
             && let Some((key, _)) = &focus.selected
-            && let Some(rank) = reading
+            && let Some(point) = reading.history.0.back()
+            && let Some(rank) = point
                 .activity
                 .devices(focus.resource)
                 .and_then(|rows| rows.iter().position(|device| device.key == *key))
         {
             focus.rank = rank + 1;
         }
-        let Reading {
-            at,
-            data,
-            activity: _,
-            host,
-            graphics: _,
-            cpus,
-            supplement,
-            history,
-        } = reading;
         if let Focus::Filesystems { cursor, .. } = &mut self.focus
-            && let Some(Supplement::Filesystems(Filesystems::Ready(next))) = &supplement
+            && let Some(Supplement::Filesystems(Filesystems::Ready(next))) = &reading.supplement
         {
             let previous = self.reading.as_ref().and_then(|r| r.supplement.as_ref());
             if let Some(Supplement::Filesystems(Filesystems::Ready(previous))) = previous
@@ -367,15 +361,24 @@ impl App {
             }
             *cursor = (*cursor).min(next.len().saturating_sub(1));
         }
-        self.reading = Some(Inventory {
-            at,
-            data,
-            host,
-            cpus,
-            supplement,
-            history,
-        });
+        self.reading = Some(reading);
         self.rank_and_project(selection);
+    }
+
+    // Keep the overview slot during brief gaps, never the old counters.
+    pub fn recent_gpus(&self) -> Option<(&[gpu::Gpu], bool)> {
+        let points = &self.reading.as_ref()?.history.0;
+        let latest = points.back()?;
+        points
+            .iter()
+            .rev()
+            .take_while(|p| latest.at.duration_since(p.at) <= 5 * PERIOD)
+            .find_map(|p| match &p.graphics {
+                gpu::Reading::Devices(devices) if !devices.is_empty() => {
+                    Some((devices.as_slice(), Arc::ptr_eq(p, latest)))
+                }
+                _ => None,
+            })
     }
 
     pub fn graphics(&self) -> Option<&gpu::Reading> {

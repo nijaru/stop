@@ -1,4 +1,3 @@
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -61,15 +60,13 @@ fn reading(at: Instant, cpu: Option<f32>, processes: Vec<ProcessInfo>) -> Readin
     };
     let graphics = super::gpu::Reading::Unavailable;
     let mut history = History::default();
-    history.push(at, &data, Activity::default(), graphics.clone());
+    history.push(at, &data, Activity::default(), graphics);
     Reading {
         at,
-        activity: Default::default(),
         host: Default::default(),
-        graphics,
         cpus: CpuReadings::Loads(vec![]),
         supplement: None,
-        history: Arc::new(history),
+        history,
         data,
     }
 }
@@ -83,13 +80,7 @@ struct Timeline {
 
 impl Timeline {
     fn observe(&mut self, app: &mut App, mut reading: Reading) {
-        self.history.push(
-            reading.at,
-            &reading.data,
-            reading.activity.clone(),
-            reading.graphics.clone(),
-        );
-        reading.history = Arc::new(self.history.clone());
+        self.history.append_sample(&mut reading);
         app.observe(reading);
     }
 }
@@ -436,13 +427,7 @@ fn peaks_come_from_the_readings_timeline_not_from_observe_calls() {
     let mut last = None;
     for (seconds, cpu) in [(0, 30.0), (1, 70.0), (2, 45.0)] {
         let mut reading = reading(now + Duration::from_secs(seconds), Some(cpu), vec![]);
-        timeline.history.push(
-            reading.at,
-            &reading.data,
-            reading.activity.clone(),
-            reading.graphics.clone(),
-        );
-        reading.history = Arc::new(timeline.history.clone());
+        timeline.history.append_sample(&mut reading);
         last = Some(reading);
     }
     let mut app = App::default();
@@ -489,6 +474,38 @@ fn process_peaks_join_only_the_same_birth_and_keep_missing_samples() {
     assert_eq!(
         &app.peaks(Metric::ProcessRam(&id), 60)[57..],
         &[Some(100.0), Some(200.0), None]
+    );
+}
+
+#[test]
+fn process_sparklines_preserve_multicore_peaks_and_measured_zero() {
+    let mut app = App::default();
+    let mut timeline = Timeline::default();
+    let start = Instant::now();
+    for (second, cpu) in [200.0, 800.0].into_iter().enumerate() {
+        let mut p = process(7, "worker", cpu);
+        p.rss_bytes = Some(0);
+        timeline.observe(
+            &mut app,
+            reading(start + Duration::from_secs(second as u64), None, vec![p]),
+        );
+    }
+    key(&mut app, KeyCode::Enter);
+    // 30 cells for 60 samples: the final cell contains both observations.
+    let rows = draw(&app, 34, 24);
+    assert!(
+        rows.iter()
+            .any(|row| row.starts_with("CPU ") && row.ends_with('⣸'))
+    );
+    assert!(
+        rows.iter()
+            .any(|row| row.starts_with("RAM ") && row.ends_with('⣀'))
+    );
+    // Wider plots repeat bins instead of inserting gaps between samples.
+    let wide = draw(&app, 64, 24);
+    assert!(
+        wide.iter()
+            .any(|row| row.starts_with("CPU ") && row.ends_with("⣀⣿"))
     );
 }
 
@@ -713,7 +730,7 @@ fn desktop_cpu_strip_fits_individual_cores_or_groups_them_without_hiding_peaks()
     let sample = |cpu, loads| {
         let mut sample = reading(at, cpu, vec![process(5, "worker", 32.0)]);
         sample.cpus = CpuReadings::Loads(loads);
-        sample.graphics = GpuReading::Devices(vec![Gpu {
+        *sample.history.graphics_mut() = GpuReading::Devices(vec![Gpu {
             id: Some("gpu0".into()),
             name: "Graphics".into(),
             busy: Some(20),
@@ -760,7 +777,7 @@ fn vram_label_shares_the_gpu_color_without_tinting_the_value() {
     let mut app = App::default();
     let mut timeline = Timeline::default();
     let mut sample = reading(Instant::now(), Some(0.0), vec![]);
-    sample.graphics = GpuReading::Devices(vec![Gpu {
+    *sample.history.graphics_mut() = GpuReading::Devices(vec![Gpu {
         id: Some("gpu".into()),
         name: "Adapter".into(),
         busy: Some(0),
@@ -809,7 +826,7 @@ fn gpu_sparkline_keeps_its_columns_when_usage_changes() {
     let mut first_column = None;
     for (tick, busy) in [Some(9), Some(25), Some(100), None].into_iter().enumerate() {
         let mut sample = reading(now + Duration::from_secs(tick as u64), None, vec![]);
-        sample.graphics = GpuReading::Devices(vec![Gpu {
+        *sample.history.graphics_mut() = GpuReading::Devices(vec![Gpu {
             id: Some("apple".into()),
             name: "Apple M3 Max".into(),
             busy,
@@ -852,7 +869,7 @@ fn stacked_histories_put_the_same_samples_in_the_same_columns() {
     let start = Instant::now();
     for second in 0..=25 {
         let mut sample = reading(start + Duration::from_secs(second), Some(50.0), vec![]);
-        sample.graphics = GpuReading::Devices(
+        *sample.history.graphics_mut() = GpuReading::Devices(
             (1..=10)
                 .map(|index| Gpu {
                     id: Some(index.to_string()),
@@ -943,7 +960,7 @@ fn gpu_history_joins_only_the_same_adapter_and_keeps_missing_samples() {
     .enumerate()
     {
         let mut sample = reading(now + Duration::from_secs(tick as u64), None, vec![]);
-        sample.graphics = GpuReading::Devices(devices);
+        *sample.history.graphics_mut() = GpuReading::Devices(devices);
         timeline.observe(&mut app, sample);
     }
     let recent = |id, counter| app.peaks(Metric::Gpu(id, counter), 60)[57..].to_vec();
@@ -969,7 +986,7 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
     let procs = || (1..=20).map(|pid| process(pid, "worker", 20.0)).collect();
     let mut sample = reading(now, Some(25.0), procs());
     sample.host.name = Some("gpu-host".into());
-    sample.graphics = GpuReading::Devices(vec![
+    *sample.history.graphics_mut() = GpuReading::Devices(vec![
         Gpu {
             id: Some("nvidia".into()),
             name: "NVIDIA GeForce RTX 4090".into(),
@@ -1097,7 +1114,7 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
     assert!(narrow.contains("VRAM 22.0 / 24.0 GiB"), "{narrow}");
     assert!(narrow.contains("GPU usage —") && narrow.contains("Shared system memory"));
     let mut sample = reading(now + Duration::from_secs(1), Some(25.0), procs());
-    sample.graphics = GpuReading::Devices(vec![Gpu {
+    *sample.history.graphics_mut() = GpuReading::Devices(vec![Gpu {
         id: Some("nvidia".into()),
         name: "NVIDIA GeForce RTX 4090".into(),
         busy: Some(60),
@@ -1146,6 +1163,16 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
     timeline.observe(
         &mut app,
         reading(now + Duration::from_secs(2), Some(25.0), procs()),
+    );
+    let gap = draw(&app, 110, 30).join("\n");
+    assert!(
+        gap.contains("GPU  —") && gap.contains("GPU unavailable"),
+        "{gap}"
+    );
+    assert!(!gap.contains("VRAM"));
+    timeline.observe(
+        &mut app,
+        reading(now + Duration::from_secs(7), Some(25.0), procs()),
     );
     let without = draw(&app, 24, 9);
     assert_eq!(
@@ -1296,7 +1323,7 @@ fn activity_uses_same_history_in_overview_and_phone_focus() {
             name: name.into(),
             rates: Rates { incoming, outgoing },
         };
-        sample.activity = Activity {
+        *sample.history.activity_mut() = Activity {
             disk: Some(Observation::new(
                 vec![device(1, "disk0", Some(1_048_576.0), Some(0.0))],
                 false,
@@ -1369,7 +1396,7 @@ fn filesystem_capacity_restores_disk_selection_and_keeps_the_mount_on_resize() {
     let now = Instant::now();
     let sample = |seconds, supplement| {
         let mut sample = reading(now + Duration::from_secs(seconds), None, vec![]);
-        sample.activity.disk = Some(Observation::new(
+        sample.history.activity_mut().disk = Some(Observation::new(
             vec![Device {
                 key: DeviceKey(1),
                 name: "disk0".into(),
@@ -1429,7 +1456,7 @@ fn narrow_activity_view_keeps_port_suffixes_and_the_selected_name() {
     let mut app = App::default();
     let mut timeline = Timeline::default();
     let mut sample = reading(Instant::now(), None, vec![]);
-    sample.activity.network = Some(Observation::new(
+    sample.history.activity_mut().network = Some(Observation::new(
         ["enp3s0f0", "enp3s0f1"]
             .into_iter()
             .enumerate()
@@ -1471,7 +1498,7 @@ fn selected_device_survives_reranking_and_does_not_follow_a_reused_name() {
     };
     let sample = |seconds, devices| {
         let mut sample = reading(now + Duration::from_secs(seconds), None, vec![]);
-        sample.activity.network = Some(Observation::new(devices, false));
+        sample.history.activity_mut().network = Some(Observation::new(devices, false));
         sample
     };
     timeline.observe(

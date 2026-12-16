@@ -334,19 +334,22 @@ fn quantize(percent: f32, steps: usize) -> usize {
     (percent.clamp(0.0, 100.0) * steps as f32 / 100.0).round() as usize
 }
 
-/// One-row braille sparkline over bins already computed two dots per cell.
-/// `scale` is the value that fills the row; missing bins render as the track.
-pub(super) fn sparkline(values: &[Option<f32>], scale: f32) -> String {
-    let usable = scale.is_finite() && scale > 0.0;
-    let level = |value: Option<f32>| match (value, usable) {
-        (Some(v), true) => quantize(v / scale * 100.0, 4).max(1),
-        _ => 0,
+// Stretch the sampled bins across the available dots without inventing
+// gaps on plots wider than the history. Zero marks the baseline; None does not.
+fn columns(
+    peaks: &[Option<f32>],
+    width: usize,
+    height: usize,
+) -> impl Iterator<Item = (usize, usize)> + '_ {
+    let level = move |dot: usize| {
+        peaks[dot * peaks.len() / (width * 2)].map_or(0, |v| quantize(v, height * 4).max(1))
     };
-    values
-        .chunks(2)
-        .map(|pair| {
-            let left = level(pair.first().copied().flatten());
-            let right = level(pair.get(1).copied().flatten());
+    (0..width).map(move |x| (level(x * 2), level(x * 2 + 1)))
+}
+
+pub(super) fn sparkline(values: &[Option<f32>], width: usize) -> String {
+    columns(values, width, 1)
+        .map(|(left, right)| {
             if left == 0 && right == 0 {
                 TRACK
             } else {
@@ -367,14 +370,7 @@ pub(super) fn paint(
     let buf = frame.buffer_mut();
     let width = usize::from(area.width);
     let height = usize::from(area.height);
-    for x in 0..width {
-        let level = |dot: usize| {
-            let value = peaks[dot * peaks.len() / (width * 2)];
-            // A measurement at zero still marks the baseline; an absent one
-            // contributes no dots, even if its neighbor in the cell is present.
-            value.map_or(0, |v| quantize(v, height * 4).max(1))
-        };
-        let (left, right) = (level(x * 2), level(x * 2 + 1));
+    for (x, (left, right)) in columns(peaks, width, height).enumerate() {
         for row in 0..height {
             let base = 4 * (height - row - 1);
             let left = left.saturating_sub(base).min(4);

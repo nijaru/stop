@@ -194,11 +194,11 @@ fn desktop(
     let ram = desktop_panel(frame, ram);
     desktop_system(frame, cpu, app, SystemChart::Cpu, color);
     desktop_system(frame, ram, app, SystemChart::Ram, color);
-    if let Some((area, summary @ (_, _, device))) = gpu {
+    if let Some((area, summary)) = gpu {
         let gpu_area = desktop_panel(frame, area);
         let (chart, memory) = top(gpu_area, gpu_area.height - 1);
         gpu::overview(frame, chart, app, summary, color, INLINE_LABEL_WIDTH);
-        gpu::memory(frame, memory, device, color);
+        gpu::memory(frame, memory, summary, color);
     }
 
     // Leave 36 columns inside the rail for side-by-side I/O directions.
@@ -266,20 +266,20 @@ fn stacked(frame: &mut Frame, body: Rect, app: &App, color: bool) {
     } else {
         1
     };
-    let label = graphics.map_or(INLINE_LABEL_WIDTH, |(_, count, _)| {
-        gpu::inline_label_width(count)
+    let label = graphics.map_or(INLINE_LABEL_WIDTH, |summary| {
+        gpu::inline_label_width(summary.count)
     });
     let (cpu, rest) = top(body, rows);
     let (ram, mut area) = top(rest, rows);
     system(frame, cpu, app, SystemChart::Cpu, color, label);
     system(frame, ram, app, SystemChart::Ram, color, label);
-    if let Some(summary @ (_, _, device)) = graphics {
+    if let Some(summary) = graphics {
         let (chart, rest) = top(area, rows);
         gpu::overview(frame, chart, app, summary, color, label);
         area = rest;
         if area.height > reserved {
             let (memory, rest) = top(area, 1);
-            gpu::memory(frame, memory, device, color);
+            gpu::memory(frame, memory, summary, color);
             area = rest;
         }
     }
