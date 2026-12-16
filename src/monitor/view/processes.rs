@@ -7,9 +7,10 @@ use stop::model::{ProcessInfo, SortKey};
 use stop::output::safe;
 use unicode_width::UnicodeWidthStr;
 
-use super::super::state::App;
+use super::super::state::{App, Identity, Metric};
 use super::super::tree::{Branch, Row};
-use super::{BOLD, MUTED, clip, compact_bytes, cpu_value, title, top};
+use super::graph::sparkline;
+use super::{BOLD, MUTED, clip, compact_bytes, cpu_value, fit_name, title, top};
 
 // Only desktop callers enable row colors, to avoid the extra terminal
 // escape sequences while scrolling the narrow overview over SSH.
@@ -57,10 +58,29 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) {
     let buf = frame.buffer_mut();
     for (index, row) in app.visible[offset..end].iter().enumerate() {
         let origin = Position::new(rows.x, rows.y + index as u16);
+        let process = &data.processes[row.index];
+        if let Some(trace) = cols.trace {
+            let style = if color && offset + index != selected {
+                Style::new().fg(Color::Cyan)
+            } else {
+                Style::new()
+            };
+            if let Some(id) = Identity::new(data, process) {
+                let line = sparkline(
+                    app,
+                    Metric::ProcessCpu(&id),
+                    usize::from(trace.width),
+                    100.0,
+                );
+                trace.left(buf, origin, &line, style);
+            } else {
+                trace.right(buf, origin, "—", MUTED);
+            }
+        }
         cols.row(
             buf,
             origin,
-            &data.processes[row.index],
+            process,
             *row,
             offset + index == selected,
             color,
@@ -102,6 +122,7 @@ struct Columns {
     width: u16,
     name: Column,
     cpu: Column,
+    trace: Option<Column>,
     pid: Option<Column>,
     rss: Option<Column>,
     user: Option<Column>,
@@ -113,17 +134,20 @@ impl Columns {
     fn new(width: u16, sort: SortKey) -> Self {
         const PID: u16 = 7; // Linux pid_max <= 2^22; macOS PIDs are smaller.
         const CPU: u16 = 6;
+        const TRACE: u16 = 5;
         const RSS: u16 = 7;
         const USER: u16 = 13;
         const STATE: u16 = 10;
         // At phone widths, use the PID column only when it is the ranking key.
         let pid = width >= 40 || sort == SortKey::Pid;
         let rss = width >= 40 || sort != SortKey::Pid;
-        let user = width >= 56;
+        let trace = width >= 54;
+        let user = width >= 62;
         let ppid = width >= 76;
         let state = width >= 96;
         let name = width
             - (1 + 1 + CPU)
+            - u16::from(trace) * (1 + TRACE)
             - u16::from(pid) * (1 + PID)
             - u16::from(rss) * (1 + RSS)
             - u16::from(user) * (1 + USER)
@@ -135,12 +159,20 @@ impl Columns {
             offset += width + 1;
             column
         };
+        // Keep the numbers beside the start of the name instead of
+        // across a growing gap. On narrow tables keep names first.
+        let pid = pid.then(|| next(PID));
+        let leading_name = (width < 48).then(|| next(name));
+        let trace = trace.then(|| next(TRACE));
+        let cpu = next(CPU);
+        let rss = rss.then(|| next(RSS));
         Self {
             width,
-            pid: pid.then(|| next(PID)),
-            name: next(name),
-            cpu: next(CPU),
-            rss: rss.then(|| next(RSS)),
+            pid,
+            trace,
+            name: leading_name.unwrap_or_else(|| next(name)),
+            cpu,
+            rss,
             user: user.then(|| next(USER)),
             ppid: ppid.then(|| next(PID)),
             state: state.then(|| next(STATE)),
@@ -155,6 +187,9 @@ impl Columns {
         };
         if let Some(pid) = self.pid {
             pid.right(buf, at, "PID", heading(SortKey::Pid, Color::Reset));
+        }
+        if let Some(trace) = self.trace {
+            trace.right(buf, at, "60s", MUTED);
         }
         self.name.left(buf, at, "NAME", BOLD);
         self.cpu
@@ -254,8 +289,17 @@ impl Columns {
 
 fn display_name(process: &ProcessInfo, row: Row, width: usize) -> String {
     let name = safe(&process.name);
+    // Preserve the identifying suffix only when both ends remain readable.
+    // The tree guide must never consume the retained prefix.
+    let fit = |room: usize| {
+        if room >= 20 && name.width() > room {
+            fit_name(&name, room)
+        } else {
+            name
+        }
+    };
     if row.depth == 0 && row.branch == Branch::Leaf {
-        return name;
+        return fit(width);
     }
     let depth = row.depth * 2;
     let indent = depth.min(width.saturating_sub(10).max(1));
@@ -269,5 +313,6 @@ fn display_name(process: &ProcessInfo, row: Row, width: usize) -> String {
     } else {
         " ".repeat(indent)
     };
+    let name = fit(width.saturating_sub(indent + 2));
     format!("{guide}{branch} {name}")
 }

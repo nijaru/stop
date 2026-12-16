@@ -1576,6 +1576,54 @@ fn desktop_keeps_process_rows_below_cpu_and_ram_and_beside_disk_and_network() {
 }
 
 #[test]
+fn wide_tables_keep_metrics_together_and_distinguish_long_helper_names() {
+    let mut app = App::default();
+    app.observe(reading(
+        Instant::now(),
+        Some(50.0),
+        vec![
+            process(1, "Browser Helper (Background Renderer)", 30.0),
+            process(2, "Browser Helper (Background Network)", 10.0),
+            ProcessInfo {
+                birth_id: None,
+                ..process(3, "unverified", 50.0)
+            },
+        ],
+    ));
+    let phone = draw(&app, 45, 37);
+    assert!(
+        phone
+            .iter()
+            .any(|row| row.contains("PID NAME") && row.ends_with("RAM"))
+    );
+    for width in [100, 112, 140, 200] {
+        let rows = draw(&app, width, 32);
+        assert!(
+            rows.iter()
+                .any(|row| row.contains("—   50.0    3.0M unverified"))
+        );
+        assert!(
+            rows.iter()
+                .any(|row| row.contains("PID   60s   CPU%     RAM NAME"))
+        );
+        assert!(
+            rows.iter().any(|row| row.contains("┄┄┄┄⢀   30.0")),
+            "{width}"
+        );
+        for (metric, role) in [
+            ("30.0    1.0M Browser", "Renderer)"),
+            ("10.0    2.0M Browser", "Network)"),
+        ] {
+            assert!(
+                rows.iter()
+                    .any(|row| row.contains(metric) && row.contains(role)),
+                "{width}: {role}"
+            );
+        }
+    }
+}
+
+#[test]
 fn process_styles_mark_the_sort_and_selection_without_relying_on_color() {
     use ratatui::buffer::Cell;
     use ratatui::style::{Color, Modifier};

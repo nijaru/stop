@@ -69,8 +69,11 @@ press `g`, then `c`. The graph view and the wide overview also show the host
 name, uptime, and 1-, 5-, and 15-minute load averages.
 
 The process table bolds the active sort column and inverts the selected
-row, even with `NO_COLOR`. On desktop, CPU and RAM values use the same
-colors as their charts.
+row, even with `NO_COLOR`. Wide tables show a minute of CPU history beside
+each process’s current CPU percentage. Each sparkline scales to one core
+or the process’s peak, whichever is higher. A dash means stop couldn’t
+verify the process’s identity. On desktop, CPU and RAM values use the
+same colors as their charts.
 
 The process tree uses parent relationships from the current snapshot.
 Sorting ranks siblings; filtering keeps matching processes and their

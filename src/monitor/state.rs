@@ -126,9 +126,12 @@ impl Point {
         if self.scope.as_deref() != Some(id.scope.as_str()) {
             return None;
         }
-        self.procs
-            .iter()
-            .find(|p| p.pid == id.process.pid && p.birth_id == id.process.birth_id)
+        let index = self
+            .procs
+            .binary_search_by_key(&id.process.pid, |p| p.pid)
+            .ok()?;
+        let process = &self.procs[index];
+        (process.birth_id == id.process.birth_id).then_some(process)
     }
 }
 
@@ -158,6 +161,20 @@ impl History {
         graphics: gpu::Reading,
     ) {
         let system = &data.system;
+        // One index per sample, shared by every visible process trace.
+        let mut procs: Vec<ProcPoint> = data
+            .processes
+            .iter()
+            .filter_map(|p| {
+                Some(ProcPoint {
+                    pid: p.pid,
+                    birth_id: p.birth_id.clone()?,
+                    cpu: p.cpu_percent,
+                    rss: p.rss_bytes,
+                })
+            })
+            .collect();
+        procs.sort_unstable_by_key(|p| p.pid);
         self.append(Arc::new(Point {
             at,
             cpu: system.cpu_percent,
@@ -165,18 +182,7 @@ impl History {
             graphics,
             activity,
             scope: data.metadata.scope_id.clone(),
-            procs: data
-                .processes
-                .iter()
-                .filter_map(|p| {
-                    Some(ProcPoint {
-                        pid: p.pid,
-                        birth_id: p.birth_id.clone()?,
-                        cpu: p.cpu_percent,
-                        rss: p.rss_bytes,
-                    })
-                })
-                .collect(),
+            procs,
         }));
     }
 
@@ -236,7 +242,7 @@ pub(super) struct Identity {
 }
 
 impl Identity {
-    fn new(data: &Collection, process: &ProcessInfo) -> Option<Self> {
+    pub(super) fn new(data: &Collection, process: &ProcessInfo) -> Option<Self> {
         Some(Self {
             scope: data.metadata.scope_id.clone()?,
             process: ProcessIdentity {

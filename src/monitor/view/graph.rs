@@ -347,8 +347,17 @@ fn columns(
     (0..width).map(move |x| (level(x * 2), level(x * 2 + 1)))
 }
 
-pub(super) fn sparkline(values: &[Option<f32>], width: usize) -> String {
-    columns(values, width, 1)
+pub(super) fn sparkline(app: &App, metric: Metric<'_>, width: usize, minimum_scale: f32) -> String {
+    let mut values = app.peaks(metric, (width * 2).min(HISTORY_SECS));
+    let scale = values
+        .iter()
+        .flatten()
+        .copied()
+        .fold(minimum_scale, f32::max);
+    for value in values.iter_mut().flatten() {
+        *value = *value / scale * 100.0;
+    }
+    columns(&values, width, 1)
         .map(|(left, right)| {
             if left == 0 && right == 0 {
                 TRACK
@@ -371,6 +380,7 @@ pub(super) fn paint(
     let width = usize::from(area.width);
     let height = usize::from(area.height);
     for (x, (left, right)) in columns(peaks, width, height).enumerate() {
+        let peak = left.max(right);
         for row in 0..height {
             let base = 4 * (height - row - 1);
             let left = left.saturating_sub(base).min(4);
@@ -378,7 +388,16 @@ pub(super) fn paint(
             let cell = &mut buf[(area.x + x as u16, area.y + row as u16)];
             if left != 0 || right != 0 {
                 let top = base + left.max(right);
-                let style = if top * 3 >= height * 8 {
+                // Trace the top edge against a quieter fill on deep plots.
+                let style = if height >= 4 && accent.fg.is_some() {
+                    if base + 4 >= peak {
+                        highlight
+                    } else if top * 2 <= peak {
+                        accent.patch(MUTED)
+                    } else {
+                        accent
+                    }
+                } else if top * 3 >= height * 8 {
                     highlight
                 } else {
                     accent

@@ -6,12 +6,10 @@ use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 use stop::model::format_bytes_parts;
 use stop::output::safe;
-use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
 
 use super::super::activity::Resource;
 use super::super::state::{ActivitySeries, App, HISTORY_SECS, Metric};
-use super::{BOLD, MUTED, across, fit, graph, title, top};
+use super::{BOLD, MUTED, across, fit, fit_name, graph, title, top};
 
 const DIRECTIONS: [(&str, &str); 2] = [("Read", "Write"), ("RX", "TX")];
 
@@ -243,27 +241,6 @@ fn devices(frame: &mut Frame, area: Rect, app: &App, series: ActivitySeries) {
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), rows);
-}
-
-pub(super) fn fit_name(name: &str, width: usize) -> String {
-    if name.width() <= width || width < 3 {
-        return fit(name, width);
-    }
-    // Ports on the same card and numbered virtual devices often differ only
-    // at the end of their names. Leave room for those characters.
-    let mut suffix_budget = (width - 1) / 2;
-    let mut start = name.len();
-    let mut suffix_width = 0;
-    for (index, grapheme) in name.grapheme_indices(true).rev() {
-        let columns = grapheme.width();
-        let Some(remaining) = suffix_budget.checked_sub(columns) else {
-            break;
-        };
-        start = index;
-        suffix_width += columns;
-        suffix_budget = remaining;
-    }
-    format!("{}{}", fit(name, width - suffix_width), &name[start..])
 }
 
 fn labels(resource: Resource) -> (&'static str, &'static str) {

@@ -10,8 +10,7 @@ use unicode_width::UnicodeWidthStr;
 use super::super::gpu::{Counter, Memory, Reading};
 use super::super::state::{App, Metric};
 use super::{
-    BOLD, MUTED,
-    activity::fit_name,
+    BOLD, MUTED, fit_name,
     graph::{INLINE_LABEL_WIDTH, labeled_plot, percent_plot},
 };
 

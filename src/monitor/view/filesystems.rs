@@ -8,7 +8,7 @@ use stop::output::safe;
 
 use super::super::state::{App, Supplement};
 use super::super::storage::Filesystems;
-use super::{BOLD, MUTED, activity::fit_name, compact_bytes, title, top};
+use super::{BOLD, MUTED, compact_bytes, fit_name, title, top};
 
 pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, cursor: usize) -> usize {
     let rows = match app.reading.as_ref().and_then(|r| r.supplement.as_ref()) {

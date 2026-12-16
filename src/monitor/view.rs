@@ -128,7 +128,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
         if heading.width() <= width {
             heading
         } else {
-            activity::fit_name(&name, width).trim_end().to_owned()
+            fit_name(&name, width).trim_end().to_owned()
         }
     } else if mode == "GPU" {
         "GPU · 60s".into()
@@ -339,6 +339,26 @@ fn fit(value: &str, width: usize) -> String {
     format!("{clipped}{}", " ".repeat(width - used))
 }
 
+fn fit_name(name: &str, width: usize) -> String {
+    if name.width() <= width || width < 3 {
+        return fit(name, width);
+    }
+    // Device numbers and process roles often differ only at the end.
+    let mut suffix_budget = (width - 1) / 2;
+    let mut start = name.len();
+    let mut suffix_width = 0;
+    for (index, grapheme) in name.grapheme_indices(true).rev() {
+        let columns = grapheme.width();
+        let Some(remaining) = suffix_budget.checked_sub(columns) else {
+            break;
+        };
+        start = index;
+        suffix_width += columns;
+        suffix_budget = remaining;
+    }
+    format!("{}{}", fit(name, width - suffix_width), &name[start..])
+}
+
 fn clip(value: &str, width: usize) -> (Cow<'_, str>, usize) {
     let display = value.width();
     if display <= width {
@@ -498,7 +518,7 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool) {
             "↑↓ / ↵ d/n g t ? help q"
         };
         vec![Line::styled(shortcuts, MUTED)]
-    } else if width < 76 {
+    } else if width < 82 {
         let shortcuts = if gpu::busiest(app).is_some() {
             "↑↓ /find ↵info t d/n g v GPU ? help q"
         } else {
@@ -506,10 +526,29 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool) {
         };
         vec![Line::styled(shortcuts, MUTED)]
     } else {
-        vec![Line::styled(
-            "↑↓/jk /filter ↵info s sort t tree d disk n net g graphs v GPU ? help q quit",
-            MUTED,
-        )]
+        let keys = [
+            ("↑↓/jk", " move"),
+            ("/", " filter"),
+            ("↵", " info"),
+            ("s", " sort"),
+            ("t", " tree"),
+            ("d", " disk"),
+            ("n", " net"),
+            ("g", " graphs"),
+            ("v", " GPU"),
+            ("?", " help"),
+            ("q", " quit"),
+        ];
+        let gap = if width >= 96 { "  " } else { " " };
+        let mut spans = Vec::with_capacity(keys.len() * 3);
+        for (key, label) in keys {
+            if !spans.is_empty() {
+                spans.push(Span::raw(gap));
+            }
+            spans.push(Span::styled(key, BOLD));
+            spans.push(Span::styled(label, MUTED));
+        }
+        vec![Line::from(spans)]
     };
     frame.render_widget(Paragraph::new(lines), area);
 }
