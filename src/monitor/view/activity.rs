@@ -9,7 +9,9 @@ use stop::output::safe;
 
 use super::super::activity::Resource;
 use super::super::state::{ActivitySeries, App, HISTORY_SECS, Metric};
-use super::{BOLD, MUTED, across, fit, fit_name, graph, palette, title, top};
+use super::{
+    BOLD, MUTED, across, fit, fit_name, graph, measurement, palette, title, title_line, top,
+};
 
 const DIRECTIONS: [(&str, &str); 2] = [("Read", "Write"), ("RX", "TX")];
 
@@ -128,7 +130,13 @@ pub(super) fn history(
         .saturating_sub(scale_label.len() + timeline.chars().count() + 1)
         .max(1);
     let label = format!("{}{timeline}", fit_name(&name, name_width).trim_end());
-    title(frame, heading, &label, &scale_label, BOLD);
+    title(
+        frame,
+        heading,
+        &label,
+        &scale_label,
+        BOLD.fg(ratatui::style::Color::Reset),
+    );
     let current = app.activity_rates(series);
     let (read, write) = labels(resource);
     for (area, label, now, points, inbound) in [
@@ -137,9 +145,9 @@ pub(super) fn history(
     ] {
         let (heading, plot) = top(area, 1);
         let shades = ramp(resource, inbound).shades(color);
-        let full = format!("{label} {}", rate(now));
-        let caption = if full.len() <= usize::from(heading.width) {
-            full
+        let full = rate(now);
+        let (tag, value) = if label.len() + 1 + full.len() <= usize::from(heading.width) {
+            (label, full)
         } else {
             let short = match (resource, inbound) {
                 (Resource::Disk, true) => "R",
@@ -147,9 +155,14 @@ pub(super) fn history(
                 (Resource::Network, true) => "RX",
                 (Resource::Network, false) => "TX",
             };
-            format!("{short} {}", compact(now))
+            (short, compact(now))
         };
-        title(frame, heading, &caption, "", shades[4].patch(BOLD));
+        title_line(
+            frame,
+            heading,
+            measurement(&format!("{tag} "), &value, shades[4]),
+            "",
+        );
         if plot.height > 0 {
             graph::paint(frame, plot, &points, &shades, plot.height >= 5);
         }

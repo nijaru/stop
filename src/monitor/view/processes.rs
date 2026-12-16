@@ -199,7 +199,7 @@ impl Columns {
         if let Some(trace) = self.trace {
             trace.right(buf, at, "60s", MUTED);
         }
-        self.name.left(buf, at, "NAME", BOLD);
+        self.name.left(buf, at, "NAME", MUTED);
         self.cpu
             .right(buf, at, "CPU%", heading(SortKey::Cpu, CPU.shades(color)[4]));
         if let Some(rss) = self.rss {

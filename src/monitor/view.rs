@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Paragraph, Wrap};
 use stop::model::format_bytes_parts;
@@ -99,11 +99,18 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
         "overview"
     };
     let status = if app.stale {
-        "data delayed"
+        Span::styled(
+            "data delayed",
+            if color {
+                BOLD.fg(Color::LightRed)
+            } else {
+                BOLD
+            },
+        )
     } else if app.reading.is_none() {
-        "collecting…"
+        Span::styled("collecting…", MUTED)
     } else {
-        "live · 1s"
+        Span::styled("live · 1s", MUTED)
     };
     let host = app.reading.as_ref().map(|reading| &reading.host);
     let caption = if (mode == "overview" && wide || app.graphs())
@@ -143,7 +150,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
     } else {
         mode.into()
     };
-    title(frame, header, &caption, status, BOLD);
+    heading(frame, header, Line::styled(caption, BOLD), status);
 
     let end = if let Some(cursor) = filesystem_cursor {
         filesystems::render(frame, body, app, cursor)
@@ -194,12 +201,13 @@ fn desktop(
     } else {
         (rest, None)
     };
-    let cpu = desktop_panel(frame, cpu);
-    let ram = desktop_panel(frame, ram);
+    let outline = |ramp: palette::Ramp| ramp.shades(color)[3].patch(MUTED);
+    let cpu = desktop_panel(frame, cpu, outline(palette::CPU));
+    let ram = desktop_panel(frame, ram, outline(palette::RAM));
     desktop_system(frame, cpu, app, SystemChart::Cpu, color);
     desktop_system(frame, ram, app, SystemChart::Ram, color);
     if let Some((area, summary)) = gpu {
-        let gpu_area = desktop_panel(frame, area);
+        let gpu_area = desktop_panel(frame, area, outline(palette::GPU));
         let (chart, memory) = top(gpu_area, gpu_area.height - 1);
         gpu::overview(frame, chart, app, summary, color, INLINE_LABEL_WIDTH);
         gpu::memory(frame, memory, summary, color);
@@ -208,8 +216,8 @@ fn desktop(
     // Leave 36 columns inside the rail for side-by-side I/O directions.
     let (rail, _, inventory) = across(lower, (lower.width / 3).clamp(40, 64), 1);
     let (disk, net) = top(rail, rail.height / 2);
-    let disk = desktop_panel(frame, disk);
-    let net = desktop_panel(frame, net);
+    let disk = desktop_panel(frame, disk, outline(palette::READ));
+    let net = desktop_panel(frame, net, outline(palette::RX));
     activity::history(
         frame,
         disk,
@@ -227,22 +235,22 @@ fn desktop(
     if let Some(detail) = detail {
         let detail_width = (inventory.width / 5 * 2).clamp(26, 44);
         let (table, _, detail_area) = across(inventory, inventory.width - detail_width - 1, 1);
-        let table = desktop_panel(frame, table);
-        let detail_area = desktop_panel(frame, detail_area);
+        let table = desktop_panel(frame, table, MUTED);
+        let detail_area = desktop_panel(frame, detail_area, MUTED);
         processes::render(frame, table, app, color);
         detail::render(frame, detail_area, detail, app)
     } else {
-        let inventory = desktop_panel(frame, inventory);
+        let inventory = desktop_panel(frame, inventory, MUTED);
         processes::render(frame, inventory, app, color);
         0
     }
 }
 
-fn desktop_panel(frame: &mut Frame, area: Rect) -> Rect {
+fn desktop_panel(frame: &mut Frame, area: Rect, border: Style) -> Rect {
     frame.render_widget(
         Block::bordered()
             .border_type(BorderType::Rounded)
-            .border_style(MUTED),
+            .border_style(border),
         area,
     );
     // The view's existing heading occupies the top border, rather than
@@ -316,13 +324,33 @@ fn across(area: Rect, width: u16, gap: u16) -> (Rect, Rect, Rect) {
 }
 
 fn title(frame: &mut Frame, area: Rect, label: &str, suffix: &str, style: Style) {
-    if label.width() + suffix.width() < usize::from(area.width) {
-        frame.render_widget(
-            Paragraph::new(Span::styled(suffix, MUTED)).alignment(Alignment::Right),
-            area,
-        );
+    title_line(frame, area, Line::styled(label, style), suffix);
+}
+
+// Color identifies the signal. Keep the number in the terminal's own
+// high-contrast foreground, even on a tinted panel border.
+fn measurement<'a>(label: &'a str, value: &'a str, accent: Style) -> Line<'a> {
+    let value_style = if value == "—" { MUTED } else { BOLD };
+    Line::from(vec![
+        Span::styled(label, accent.remove_modifier(Modifier::DIM)),
+        Span::styled(value, value_style.fg(Color::Reset)),
+    ])
+}
+
+fn title_line(frame: &mut Frame, area: Rect, label: Line<'_>, suffix: &str) {
+    heading(
+        frame,
+        area,
+        label,
+        Span::styled(suffix, MUTED.fg(Color::Reset)),
+    );
+}
+
+fn heading(frame: &mut Frame, area: Rect, label: Line<'_>, suffix: Span<'_>) {
+    if suffix.width() > 0 && label.width() + suffix.width() < usize::from(area.width) {
+        frame.render_widget(Paragraph::new(suffix).alignment(Alignment::Right), area);
     }
-    frame.render_widget(Paragraph::new(Span::styled(label, style)), area);
+    frame.render_widget(Paragraph::new(label), area);
 }
 
 fn cpu_value(value: Option<f32>) -> String {

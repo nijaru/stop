@@ -71,7 +71,7 @@ pub(super) fn overview(
         "GPU".into()
     };
     let shades = GPU.shades(color);
-    let label_style = shades[4].patch(BOLD);
+    let label_style = shades[4];
     let metric = gpu.id.map(|id| Metric::Gpu(id, Counter::Busy));
     let value = usage(gpu.busy);
     let plot = labeled_plot(

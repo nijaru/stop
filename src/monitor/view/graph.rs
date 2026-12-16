@@ -7,7 +7,7 @@ use stop::model::{SystemMetrics, format_bytes_parts};
 use unicode_width::UnicodeWidthStr;
 
 use super::super::state::{App, HISTORY_SECS, Metric, Supplement};
-use super::{BOLD, MUTED, across, compact_bytes, cpus, palette, title, top};
+use super::{BOLD, MUTED, across, compact_bytes, cpus, measurement, palette, title_line, top};
 
 const SCALE_WIDTH: u16 = 6;
 const SUMMARY_WIDTH: u16 = 17;
@@ -84,16 +84,20 @@ pub(super) fn labeled_plot(
 ) -> Rect {
     if area.height == 1 {
         let (label, _, plot) = across(area, inline_label_width, 0);
-        title(frame, label, &format!("{name} {value}"), "", style);
+        title_line(
+            frame,
+            label,
+            measurement(&format!("{name} "), value, style),
+            "",
+        );
         plot
     } else {
         let (heading, plot) = top(area, 1);
-        title(
+        title_line(
             frame,
             heading,
-            &format!("{name}  {value}"),
+            measurement(&format!("{name}  "), value, style),
             &format!("{HISTORY_SECS}s → now"),
-            style,
         );
         plot
     }
@@ -115,7 +119,7 @@ pub(super) fn desktop_system(
         chart,
         gauge.name,
         &percent(gauge.now),
-        style.patch(BOLD),
+        style,
         INLINE_LABEL_WIDTH,
     );
     let peaks = percent_plot(frame, plot, app, Some(gauge.metric), &shades);
@@ -129,10 +133,10 @@ pub(super) fn desktop_system(
         ),
         SystemChart::Ram => {
             let label = gauge.ram.map_or_else(
-                || "Memory unavailable".into(),
-                |ram| usage(ram.memory_used_bytes, ram.memory_total_bytes),
+                || Span::styled("Memory unavailable", MUTED),
+                |ram| Span::raw(usage(ram.memory_used_bytes, ram.memory_total_bytes)),
             );
-            frame.render_widget(Paragraph::new(Span::styled(label, MUTED)), stats);
+            frame.render_widget(Paragraph::new(label), stats);
         }
     }
 }
@@ -149,8 +153,11 @@ fn cpu_footer(frame: &mut Frame, area: Rect, app: &App, peak: Option<f32>, color
     } else {
         ("Peak", area)
     };
-    let caption = format!("{tag} {}", percent(peak));
-    frame.render_widget(Paragraph::new(Span::styled(caption, MUTED)), peak_area);
+    let label = Line::from(vec![
+        Span::styled(format!("{tag} "), MUTED),
+        Span::raw(percent(peak)),
+    ]);
+    frame.render_widget(Paragraph::new(label), peak_area);
 }
 
 fn gauge(app: &App, kind: SystemChart) -> Gauge<'_> {
@@ -201,14 +208,7 @@ fn chart(
     } = gauge;
     let now = now.filter(|v| v.is_finite());
     if area.height == 1 {
-        let plot = labeled_plot(
-            frame,
-            area,
-            name,
-            &percent(now),
-            style.patch(BOLD),
-            inline_label_width,
-        );
+        let plot = labeled_plot(frame, area, name, &percent(now), style, inline_label_width);
         percent_plot(frame, plot, app, Some(metric), &shades);
         return;
     }
@@ -227,29 +227,26 @@ fn chart(
     if with_summary {
         panel_title(frame, heading, name, &timeline, style);
     } else {
-        let mut label = format!(
-            "{name}  {}",
-            if let Some(ram) = ram {
-                usage(ram.memory_used_bytes, ram.memory_total_bytes)
-            } else {
-                percent(now)
-            }
+        let mut value = ram.map_or_else(
+            || percent(now),
+            |ram| usage(ram.memory_used_bytes, ram.memory_total_bytes),
         );
-        let width = usize::from(heading.width);
+        let label = format!("{name}  ");
+        let room = usize::from(heading.width).saturating_sub(label.width() + timeline.width());
         if ram.is_some()
             && let Some(now) = now
         {
             let utilization = format!("  {now:.0}%");
-            if label.width() + utilization.width() + timeline.width() < width {
-                label.push_str(&utilization);
+            if value.width() + utilization.width() < room {
+                value.push_str(&utilization);
             }
         }
-        let suffix = if label.width() + timeline.width() < width {
+        let suffix = if value.width() < room {
             &timeline
         } else {
             &window
         };
-        title(frame, heading, &label, suffix, style.patch(BOLD));
+        title_line(frame, heading, measurement(&label, &value, style), suffix);
     }
 
     let peaks = percent_plot(frame, graph, app, Some(metric), &shades);
@@ -371,14 +368,14 @@ pub(super) fn paint(
             let right = right.saturating_sub(base).min(4);
             let cell = &mut buf[(area.x + x as u16, area.y + row as u16)];
             if left != 0 || right != 0 {
-                // Fit the fade to each column, so even low loads retain a
-                // crisp edge. Short plots encode intensity instead of depth.
+                // Equal heights use the same ink. Reserve the brightest
+                // shade for the outline, so low readings still stand out.
                 let shade = if height < 4 {
-                    3 + (peak * 2 / (height * 4))
+                    3 + peak * 2 / (height * 4)
                 } else if base + 4 >= peak {
                     5
                 } else {
-                    base * 5 / peak
+                    1 + base / height
                 };
                 cell.set_char(braille(left, right)).set_style(shades[shade]);
             } else if row == height - 1 {

@@ -1625,11 +1625,12 @@ fn wide_tables_keep_metrics_together_and_distinguish_long_helper_names() {
 }
 
 #[test]
-fn desktop_chart_fade_preserves_the_monochrome_plot() {
-    use ratatui::style::Color;
+fn desktop_contrast_separates_live_values_from_labels_and_outlines() {
+    use ratatui::style::{Color, Modifier};
 
     let mut app = App::default();
     app.observe(reading(Instant::now(), Some(100.0), vec![]));
+    app.stale = true;
     let render = |color| {
         let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
         terminal
@@ -1646,6 +1647,23 @@ fn desktop_chart_fade_preserves_the_monochrome_plot() {
         assert_eq!(mono.fg, Color::Reset);
         assert_eq!(mono.bg, Color::Reset);
     }
+    for buffer in [&rich, &plain] {
+        let border = &buffer[(0, 1)];
+        let label = &buffer[(2, 1)];
+        let value = &buffer[(7, 1)];
+        assert!(border.modifier.contains(Modifier::DIM));
+        assert!(!label.modifier.contains(Modifier::DIM));
+        assert_eq!(value.symbol(), "1");
+        assert_eq!(value.fg, Color::Reset);
+        assert!(value.modifier.contains(Modifier::BOLD));
+        assert!(!value.modifier.contains(Modifier::DIM));
+        let delayed = &buffer[(139, 0)];
+        assert_eq!(delayed.symbol(), "d");
+        assert!(delayed.modifier.contains(Modifier::BOLD));
+    }
+    assert_ne!(rich[(0, 1)].fg, Color::Reset);
+    assert_ne!(rich[(139, 0)].fg, Color::Reset);
+
     // Follow the newest full-height CPU sample from the rim to its base.
     let x = (0..rich.area.width)
         .find(|&x| rich[(x, 2)].symbol().chars().any(braille))
