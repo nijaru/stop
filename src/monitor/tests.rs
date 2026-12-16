@@ -7,7 +7,7 @@ use stop::model::{CollectionMetadata, ProcessInfo, SCHEMA_VERSION, SortKey, Syst
 
 use super::activity::{Activity, Device, DeviceKey, Observation, Rates, Resource};
 use super::state::{
-    ActivitySeries, App, Command, CommandReading, CpuReadings, Detail, History, Metric, Reading,
+    ActivitySeries, App, Command, CommandReading, Detail, History, Metric, Reading,
 };
 use super::storage::{Filesystem, Filesystems, Space, Swap};
 use super::view;
@@ -59,11 +59,11 @@ fn reading(at: Instant, cpu: Option<f32>, processes: Vec<ProcessInfo>) -> Readin
     };
     let graphics = super::gpu::Reading::Unavailable;
     let mut history = History::default();
-    history.push(at, &data, Activity::default(), graphics);
+    history.push(at, &data, Activity::default(), graphics, vec![]);
     Reading {
         at,
         host: Default::default(),
-        cpus: CpuReadings::Loads(vec![]),
+        temperatures: Default::default(),
         command: None,
         filesystems: Filesystems::Unavailable,
         memory: Default::default(),
@@ -666,6 +666,44 @@ fn braille(c: char) -> bool {
 }
 
 #[test]
+fn cpu_history_precedes_focus_and_follows_names_across_reordering() {
+    let now = Instant::now();
+    let mut timeline = Timeline::default();
+    let mut app = App::default();
+    for (second, loads) in [
+        vec![("cpu0".into(), Some(10.0)), ("cpu1".into(), Some(75.0))],
+        vec![("cpu0".into(), Some(25.0))],
+        vec![("cpu1".into(), Some(100.0)), ("cpu0".into(), None)],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut sample = reading(now + Duration::from_secs(second as u64), Some(50.0), vec![]);
+        sample.history.set_cpus(loads);
+        sample.temperatures.package = Some(81);
+        sample.temperatures.cores = vec![Some(72), None];
+        timeline.observe(&mut app, sample);
+    }
+    key(&mut app, KeyCode::Char('g'));
+    key(&mut app, KeyCode::Char('c'));
+    let history = app.peaks(Metric::LogicalCpu(0, "cpu1"), 60);
+    assert_eq!(&history[57..], &[Some(75.0), None, Some(100.0)]);
+    let phone = draw(&app, 45, 37);
+    assert!(phone[0].contains("60s") && phone[1].contains("Pkg 81°C"));
+    assert!(phone[2].contains(braille) && phone[3].starts_with("cpu1"));
+    assert!(phone[3].ends_with("100.0%  72°C"), "{phone:?}");
+    assert!(phone[5].ends_with('—'));
+    let tiny = draw(&app, 24, 4);
+    assert!(
+        tiny[1].contains("100.0%") && tiny[1].ends_with("72°C"),
+        "{tiny:?}"
+    );
+    let wide = draw(&app, 140, 40);
+    assert!(wide[3].contains('█') && wide[3].contains(braille));
+    assert_eq!(draw(&app, 45, 37), phone);
+}
+
+#[test]
 fn host_summary_and_cpu_page_work_without_changing_the_phone_overview() {
     let now = Instant::now();
     let sample = |seconds, cpus| {
@@ -675,11 +713,11 @@ fn host_summary_and_cpu_page_work_without_changing_the_phone_overview() {
             uptime: Some(Duration::from_secs(25 * 3600)),
             load: Some([0.4, 1.2, 3.0]),
         };
-        reading.cpus = cpus;
+        reading.history.set_cpus(cpus);
         reading
     };
     let mut app = App::default();
-    app.observe(sample(0, CpuReadings::Loads(vec![])));
+    app.observe(sample(0, vec![]));
     let wide = draw(&app, 110, 30);
     assert!(wide[0].contains("build-host") && wide[0].contains("Up 1d 01h"));
     assert!(wide[0].contains("Load 0.40 1.20 3.00"));
@@ -699,11 +737,9 @@ fn host_summary_and_cpu_page_work_without_changing_the_phone_overview() {
     key(&mut app, KeyCode::Char('c'));
     app.observe(sample(
         1,
-        CpuReadings::Named(
-            (0..16)
-                .map(|n| (format!("cpu{n}"), Some(if n == 15 { 100.0 } else { 12.5 })))
-                .collect(),
-        ),
+        (0..16)
+            .map(|n| (format!("cpu{n}"), Some(if n == 15 { 100.0 } else { 12.5 })))
+            .collect(),
     ));
     let (narrow, end) = draw_with_scroll(&app, 24, 9);
     assert!(narrow[1].contains("Logical CPUs"));
@@ -735,6 +771,7 @@ fn desktop_ram_peak_reflects_history_not_just_current_usage() {
         &sample.data,
         Activity::default(),
         super::gpu::Reading::Unavailable,
+        vec![],
     );
     let mut current = reading(now + Duration::from_secs(1), Some(30.0), vec![]);
     history.append_sample(&mut current);
@@ -750,9 +787,15 @@ fn desktop_cpu_strip_fits_individual_cores_or_groups_them_without_hiding_peaks()
     use super::gpu::{Gpu, Memory, Reading as GpuReading};
 
     let at = Instant::now();
-    let sample = |cpu, loads| {
+    let sample = |cpu, loads: Vec<Option<f32>>| {
         let mut sample = reading(at, cpu, vec![process(5, "worker", 32.0)]);
-        sample.cpus = CpuReadings::Loads(loads);
+        sample.history.set_cpus(
+            loads
+                .into_iter()
+                .enumerate()
+                .map(|(i, load)| (format!("cpu{i}"), load))
+                .collect(),
+        );
         *sample.history.graphics_mut() = GpuReading::Devices(vec![Gpu {
             id: Some("gpu0".into()),
             name: "Graphics".into(),

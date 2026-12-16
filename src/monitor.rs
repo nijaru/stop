@@ -10,6 +10,7 @@ mod state;
 mod storage;
 #[cfg(test)]
 mod tests;
+mod thermal;
 mod tree;
 mod view;
 
@@ -107,16 +108,15 @@ fn collect(
             let usage = cpu.cpu_usage();
             (data.system.cpu_percent.is_some() && (0.0..=100.0).contains(&usage)).then_some(usage)
         };
-        let cpus = if matches!(view, ViewRequest::Cpus) {
-            CpuReadings::Named(
-                sampler
-                    .cpus()
-                    .iter()
-                    .map(|cpu| (cpu.name().to_owned(), load(cpu)))
-                    .collect(),
-            )
+        let cpus: CpuReadings = sampler
+            .cpus()
+            .iter()
+            .map(|cpu| (cpu.name().to_owned(), load(cpu)))
+            .collect();
+        let temperatures = if matches!(view, ViewRequest::Cpus) {
+            thermal::sample(&cpus)
         } else {
-            CpuReadings::Loads(sampler.cpus().iter().map(load).collect())
+            Default::default()
         };
         let command = match view {
             ViewRequest::Command(target) => Some(CommandReading {
@@ -131,7 +131,7 @@ fn collect(
         }
         let memory = storage::memory();
         let graphics = gpu.sample();
-        timeline.push(at, &data, activity, graphics);
+        timeline.push(at, &data, activity, graphics, cpus);
         let host = host::Host::sample(hostname.clone());
         *latest
             .lock()
@@ -139,7 +139,7 @@ fn collect(
             at,
             data,
             host,
-            cpus,
+            temperatures,
             command,
             memory,
             filesystems: capacity.clone(),

@@ -51,7 +51,7 @@ look up keys without leaving the current view.
 | `t` | Toggle the process tree; ← folds a branch or goes to its parent, → opens it or goes to its first child |
 | Enter | Inspect the selected process and its command; ↑ / ↓ scrolls |
 | `g` | Expand CPU and RAM history and show host details and swap |
-| `c` in graphs | Show current usage by logical CPU; ↑ / ↓ scrolls |
+| `c` in graphs | Show logical CPU histories, usage and available temperatures; ↑ / ↓ scrolls |
 | `v` | Show history, memory, and available engine counters for each GPU |
 | `d` / `n` | Open disk or network activity; ↑ / ↓ selects a device, `a` shows all |
 | `f` in disk activity | Show filesystem capacity; ↑ / ↓ selects a mount |
@@ -74,9 +74,17 @@ The CPU strip shows current usage by logical CPU. A dot means idle and a
 dash means unavailable. When there are more CPUs than bars, each bar shows
 the busiest observed CPU in its group. With space to the right, `Max` shows
 the busiest logical CPU’s **current** usage, not the minute’s peak.
-For named CPUs and exact percentages, press `g`, then `c`. The graph view
-and the wide overview also show the host name, uptime, and 1-, 5-, and
-15-minute load averages.
+Press `g`, then `c` for the last minute and current usage of each logical
+CPU. History starts when the dashboard opens. With enough space, each
+trace gets a second row and a separate meter shows current load.
+The graph view and wide overview also show the host name, uptime, and
+1-, 5-, and 15-minute load averages.
+
+On Linux, the CPU page reads temperatures from supported hardware monitors.
+`Pkg` shows the hottest reported Intel package or AMD die. Intel threads
+on the same physical core share a temperature. A dash marks a missing
+reading. Without supported sensors, including on macOS, the page uses
+the space for history instead.
 
 The process table bolds the active sort column and inverts the selected
 row, even with `NO_COLOR`. Wide tables show a minute of CPU history beside

@@ -141,8 +141,8 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
         } else {
             fit_name(&name, width).trim_end().to_owned()
         }
-    } else if mode == "GPU" {
-        "GPU · 60s".into()
+    } else if mode == "GPU" || mode == "CPU" {
+        format!("{mode} · 60s")
     } else if mode == "overview" && !wide {
         "stop · 60s".into()
     } else if area.width >= 30 {

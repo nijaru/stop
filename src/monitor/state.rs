@@ -20,7 +20,7 @@ pub(super) struct Reading {
     pub at: Instant,
     pub data: Collection,
     pub host: Host,
-    pub cpus: CpuReadings,
+    pub temperatures: super::thermal::Temperatures,
     pub command: Option<CommandReading>,
     pub memory: Memory,
     pub filesystems: Filesystems,
@@ -29,21 +29,11 @@ pub(super) struct Reading {
     pub history: History,
 }
 
-pub(super) enum CpuReadings {
-    Loads(Vec<Option<f32>>),
-    Named(Vec<(String, Option<f32>)>),
-}
+pub(super) type CpuReadings = Vec<(String, Option<f32>)>;
 
-impl CpuReadings {
-    pub fn loads(&self) -> impl ExactSizeIterator<Item = Option<f32>> + '_ {
-        let len = match self {
-            Self::Loads(loads) => loads.len(),
-            Self::Named(cpus) => cpus.len(),
-        };
-        (0..len).map(|i| match self {
-            Self::Loads(loads) => loads[i],
-            Self::Named(cpus) => cpus[i].1,
-        })
+impl Reading {
+    pub fn cpus(&self) -> &[(String, Option<f32>)] {
+        self.history.0.back().map_or(&[], |point| &point.cpus)
     }
 }
 
@@ -61,6 +51,7 @@ pub(super) enum Command<'a> {
 #[derive(Clone, Copy)]
 pub(super) enum Metric<'a> {
     Cpu,
+    LogicalCpu(usize, &'a str),
     Ram,
     Gpu(&'a str, gpu::Counter),
     Incoming(ActivitySeries),
@@ -99,6 +90,7 @@ pub(super) struct History(VecDeque<Arc<Point>>);
 
 struct Point {
     at: Instant,
+    cpus: CpuReadings,
     cpu: Option<f32>,
     ram: Option<f32>,
     graphics: gpu::Reading,
@@ -139,6 +131,10 @@ impl History {
         reading.history = self.clone();
     }
 
+    pub(super) fn set_cpus(&mut self, cpus: CpuReadings) {
+        Arc::get_mut(self.0.back_mut().unwrap()).unwrap().cpus = cpus;
+    }
+
     pub(super) fn activity_mut(&mut self) -> &mut Activity {
         &mut Arc::get_mut(self.0.back_mut().unwrap()).unwrap().activity
     }
@@ -155,6 +151,7 @@ impl History {
         data: &Collection,
         activity: Activity,
         graphics: gpu::Reading,
+        cpus: CpuReadings,
     ) {
         let system = &data.system;
         // One index per sample, shared by every visible process trace.
@@ -173,6 +170,7 @@ impl History {
         procs.sort_unstable_by_key(|p| p.pid);
         self.append(Arc::new(Point {
             at,
+            cpus,
             cpu: system.cpu_percent,
             ram: (system.memory_total_bytes > 0).then_some(system.memory_used_percent),
             graphics,
@@ -207,6 +205,12 @@ impl History {
             let from_right = (slot_age * count as u128 / HISTORY.as_nanos()) as usize;
             let value = match metric {
                 Metric::Cpu => point.cpu,
+                Metric::LogicalCpu(index, name) => point
+                    .cpus
+                    .get(index)
+                    .filter(|(id, _)| id == name)
+                    .or_else(|| point.cpus.iter().find(|(id, _)| id == name))
+                    .and_then(|(_, load)| *load),
                 Metric::Ram => point.ram,
                 Metric::Gpu(id, counter) => point.graphics.percent(id, counter),
                 Metric::Incoming(series) => series

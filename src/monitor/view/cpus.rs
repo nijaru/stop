@@ -4,15 +4,20 @@ use ratatui::style::Style;
 use ratatui::widgets::Paragraph;
 use stop::output::safe;
 
-use super::super::state::{App, CpuReadings};
-use super::{BOLD, MUTED, fit, title, top};
+use super::super::state::{App, Metric};
+use super::{BOLD, MUTED, fit, graph, palette::CPU, title, top};
 
-pub(super) fn strip(frame: &mut Frame, area: Rect, cpus: &CpuReadings, color: bool) -> bool {
+pub(super) fn strip(
+    frame: &mut Frame,
+    area: Rect,
+    cpus: &[(String, Option<f32>)],
+    color: bool,
+) -> bool {
     const CORES: &str = "Cores ";
     const GROUPED: &str = "Core max ";
     const BARS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 
-    let mut loads = cpus.loads();
+    let mut loads = cpus.iter().map(|(_, load)| *load);
     let len = loads.len();
     let width = usize::from(area.width);
     let label = if len <= width.saturating_sub(CORES.len()) {
@@ -52,7 +57,7 @@ pub(super) fn strip(frame: &mut Frame, area: Rect, cpus: &CpuReadings, color: bo
     // Spend only leftover cells: never group cores to make room for a number.
     const MAX_WIDTH: u16 = 8; // "Max 100%"
     if area.right() - (x + columns as u16) > MAX_WIDTH {
-        let busiest = cpus.loads().flatten().reduce(f32::max);
+        let busiest = cpus.iter().filter_map(|(_, load)| *load).reduce(f32::max);
         let value = busiest.map_or_else(|| "   —".into(), |n| format!("{n:>3.0}%"));
         buf.set_string(area.right() - MAX_WIDTH, area.y, "Max", MUTED);
         buf.set_string(area.right() - 4, area.y, value, Style::new());
@@ -68,64 +73,94 @@ pub(super) fn render(
     color: bool,
 ) -> usize {
     let (heading, body) = top(area, 1);
-    let cpus = match app.reading.as_ref().map(|r| &r.cpus) {
-        Some(CpuReadings::Named(cpus)) if !cpus.is_empty() => cpus,
-        result => {
-            title(frame, heading, "Logical CPUs", "", BOLD);
-            let note = if matches!(result, Some(CpuReadings::Named(_))) {
-                "CPU data unavailable"
-            } else {
-                "Reading CPU usage…"
-            };
-            frame.render_widget(Paragraph::new(note).style(MUTED), body);
-            return 0;
-        }
+    let Some(reading) = app.reading.as_ref().filter(|r| !r.cpus().is_empty()) else {
+        title(frame, heading, "Logical CPUs", "", BOLD);
+        let note = if app.reading.is_some() {
+            "CPU data unavailable"
+        } else {
+            "Reading CPU usage…"
+        };
+        frame.render_widget(Paragraph::new(note).style(MUTED), body);
+        return 0;
     };
-    let columns = usize::from(body.width / 32).max(1);
-    let height = usize::from(body.height);
-    let page = (height * columns).max(1);
+    let cpus = reading.cpus();
+    let temps = &reading.temperatures;
+    let heat = temps.cores.iter().any(Option::is_some);
+    let rows = usize::from(body.height);
+    // Never add scrolling for a taller plot. Split a wide page only when
+    // each column still has room for the minute and a live meter.
+    let required = cpus.len().div_ceil(rows);
+    let columns = if required > 1 {
+        required.min(usize::from(body.width / 36).max(1))
+    } else if body.width >= 132 && cpus.len() > rows / 2 {
+        2
+    } else {
+        1
+    };
+    let height = cpus.len().div_ceil(columns).min(rows);
+    let plot_rows = if height * 2 <= rows { 2 } else { 1 };
+    let page = height * columns;
     let end = cpus.len().saturating_sub(page);
     let offset = offset.min(end);
     let last = (offset + page).min(cpus.len());
-    title(
-        frame,
-        heading,
-        "Logical CPUs",
-        &format!("{}–{last}/{}", offset + 1, cpus.len()),
-        BOLD,
-    );
-    let levels = super::palette::cpu_levels(color);
+    let range = format!("{}–{last}/{}", offset + 1, cpus.len());
+    let package = temps.package.map(|n| format!("Pkg {n}°C"));
+    let caption = match package {
+        Some(pkg) if heading.width >= 36 => format!("Logical CPUs  {pkg}"),
+        Some(pkg) => pkg,
+        None => "Logical CPUs".into(),
+    };
+    title(frame, heading, &caption, &range, BOLD);
     let column_width = usize::from(body.width) / columns;
-    let bar = column_width - 15;
+    let name_width = if column_width < 32 { 6 } else { 7 };
+    let temp_width = if heat { 6 } else { 0 };
+    let gap = if columns > 1 { 2 } else { 0 };
+    let space = column_width - name_width - 8 - temp_width - gap;
+    let meter = if space >= 42 { (space / 3).min(24) } else { 0 };
+    let width = space - meter - usize::from(meter > 0);
+    let style = CPU.style(color);
     for (i, (name, value)) in cpus[offset..last].iter().enumerate() {
-        let text = if let Some(value) = value {
-            format!("{:>5.1}%", value)
-        } else {
-            "     —".into()
-        };
-        let filled = value.map_or(0, |n| (n * bar as f32 / 100.0).round() as usize);
+        let index = offset + i;
+        let x = body.x + (i / height * column_width) as u16;
+        let y = body.y + (i % height * plot_rows) as u16;
+        let start = x + name_width as u16 + 1;
+        let plot = Rect::new(start, y, width as u16, plot_rows as u16);
+        graph::percent_plot(
+            frame,
+            plot,
+            app,
+            Some(Metric::LogicalCpu(index, name)),
+            style,
+        );
+        let baseline = plot.bottom() - 1;
+        let text = value.map_or_else(|| "     —".into(), |n| format!("{n:>5.1}%"));
         let name = if name.bytes().all(|b| b.is_ascii_digit()) {
             format!("cpu{name}")
         } else {
             safe(name)
         };
-        let x = body.x + (i / height * column_width) as u16;
-        let y = body.y + (i % height) as u16;
         let buf = frame.buffer_mut();
-        buf.set_string(x, y, fit(&name, 7), Style::new());
-        for dot in 0..bar {
-            let (glyph, style) = if dot >= filled {
-                ('·', MUTED)
-            } else if color {
-                ('█', levels[1 + dot * 5 / bar])
-            } else {
-                ('█', BOLD)
-            };
-            buf[(x + 8 + dot as u16, y)]
-                .set_char(glyph)
-                .set_style(style);
+        buf.set_string(x, baseline, fit(&name, name_width), Style::new());
+        let mut current = plot.right() + 1;
+        if meter > 0 {
+            let filled = value.map_or(0, |n| (n * meter as f32 / 100.0).round() as usize);
+            for j in 0..meter {
+                let (glyph, ink) = if j < filled {
+                    ('█', style)
+                } else {
+                    ('·', MUTED)
+                };
+                buf[(current + j as u16, baseline)]
+                    .set_char(glyph)
+                    .set_style(ink);
+            }
+            current += meter as u16 + 1;
         }
-        buf.set_string(x + 9 + bar as u16, y, text, Style::new());
+        buf.set_string(current, baseline, text, BOLD);
+        if heat {
+            let temp = temps.cores[index].map_or_else(|| "    —".into(), |n| format!("{n:>3}°C"));
+            buf.set_string(current + 7, baseline, temp, Style::new());
+        }
     }
     end
 }

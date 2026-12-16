@@ -194,7 +194,7 @@ fn cpu_footer(frame: &mut Frame, area: Rect, app: &App, peak: Option<f32>, color
     let (tag, peak_area) = if let Some(reading) = &app.reading
         && area.width > PEAK_WIDTH + 1
         && let (peak_area, _, strip) = across(area, PEAK_WIDTH, 1)
-        && cpus::strip(frame, strip, &reading.cpus, color)
+        && cpus::strip(frame, strip, reading.cpus(), color)
     {
         ("Pk", peak_area)
     } else {
