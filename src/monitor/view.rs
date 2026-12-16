@@ -218,6 +218,15 @@ fn desktop(
     let (disk, net) = top(rail, rail.height / 2);
     let disk = desktop_panel(frame, disk, outline(palette::READ));
     let net = desktop_panel(frame, net, outline(palette::RX));
+    let disk = if disk.height >= 5
+        && let Some(primary) = filesystems::primary(app)
+    {
+        let (activity, mount) = top(disk, disk.height - 1);
+        filesystems::summary(frame, mount, primary);
+        activity
+    } else {
+        disk
+    };
     activity::history(
         frame,
         disk,
@@ -285,6 +294,15 @@ fn stacked(frame: &mut Frame, body: Rect, app: &App, color: bool) {
     let (ram, mut area) = top(rest, rows);
     system(frame, cpu, app, SystemChart::Cpu, color, label);
     system(frame, ram, app, SystemChart::Ram, color, label);
+    // Add one row at a time, keeping the table header and a dozen processes.
+    let gpu_rows = if graphics.is_some() { rows + 1 } else { 0 };
+    let spare = area.height.saturating_sub(gpu_rows + summary_rows + 2 + 12);
+    let details = body.width >= 32 && spare > 0;
+    if details {
+        let (memory, rest) = top(area, 1);
+        graph::memory_line(frame, memory, app, true);
+        area = rest;
+    }
     if let Some(summary) = graphics {
         let (chart, rest) = top(area, rows);
         gpu::overview(frame, chart, app, summary, color, label);
@@ -296,8 +314,9 @@ fn stacked(frame: &mut Frame, body: Rect, app: &App, color: bool) {
         }
     }
     if area.height >= reserved {
-        let (traffic, inventory) = top(area, summary_rows);
-        activity::overview(frame, traffic, app, color);
+        let capacity = filesystems::primary(app).filter(|_| details && spare >= 2);
+        let (traffic, inventory) = top(area, summary_rows + u16::from(capacity.is_some()));
+        activity::overview(frame, traffic, app, color, capacity);
         area = inventory;
     }
     processes::render(frame, area, app, false);

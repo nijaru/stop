@@ -6,7 +6,7 @@ use ratatui::widgets::Paragraph;
 use stop::model::{SystemMetrics, format_bytes_parts};
 use unicode_width::UnicodeWidthStr;
 
-use super::super::state::{App, HISTORY_SECS, Metric, Supplement};
+use super::super::state::{App, HISTORY_SECS, Metric};
 use super::{BOLD, MUTED, across, compact_bytes, cpus, measurement, palette, title_line, top};
 
 const SCALE_WIDTH: u16 = 6;
@@ -21,12 +21,17 @@ pub(super) enum SystemChart {
 }
 
 pub(super) fn expanded(frame: &mut Frame, area: Rect, app: &App, color: bool) {
-    let (charts_area, readout) = top(area, area.height - 1);
+    let extra = area.height >= 12;
+    let (charts_area, bottom) = top(area, area.height - 1 - u16::from(extra));
+    let (details, readout) = top(bottom, u16::from(extra));
+    if extra {
+        memory_line(frame, details, app, false);
+    }
     let plots = super::host::split(frame, charts_area, app.reading.as_ref().map(|r| &r.host));
     charts(frame, plots, app, color);
-    let label = match app.reading.as_ref().and_then(|r| r.supplement.as_ref()) {
-        Some(Supplement::Swap(Some(swap))) if swap.total == 0 => "Swap: none allocated".into(),
-        Some(Supplement::Swap(Some(swap))) => {
+    let label = match app.reading.as_ref().map(|r| &r.memory.swap) {
+        Some(Some(swap)) if swap.total == 0 => "Swap: none allocated".into(),
+        Some(Some(swap)) => {
             let label = format!("Swap {}", usage(swap.used, swap.total));
             if label.width() <= usize::from(area.width) {
                 label
@@ -38,10 +43,46 @@ pub(super) fn expanded(frame: &mut Frame, area: Rect, app: &App, color: bool) {
                 )
             }
         }
-        Some(Supplement::Swap(None)) => "Swap unavailable".into(),
+        Some(None) => "Swap unavailable".into(),
         _ => "Swap collecting…".into(),
     };
     frame.render_widget(Paragraph::new(Span::styled(label, BOLD)), readout);
+}
+
+pub(super) fn memory_line(frame: &mut Frame, area: Rect, app: &App, include_swap: bool) {
+    let Some(reading) = &app.reading else { return };
+    let memory = &reading.memory;
+    let (first, second) = if cfg!(target_os = "macos") {
+        ("Free", "Files")
+    } else {
+        ("Avail", "Cache")
+    };
+    let value = |bytes: Option<u64>| bytes.map_or_else(|| "—".into(), compact_bytes);
+    let mut line = Line::from(vec![
+        Span::styled(format!("{first} "), MUTED),
+        Span::raw(value(memory.available)),
+    ]);
+    let cache = value(memory.cached);
+    let swap = include_swap.then(|| match &memory.swap {
+        None => "—".into(),
+        Some(swap) if swap.total == 0 => "off".into(),
+        Some(swap) => compact_bytes(swap.used),
+    });
+    // Keep swap ahead of cache on narrow panels. Never clip a unit.
+    let cache_width = second.len() + 1 + cache.len();
+    let swap_width = swap.as_ref().map_or(0, |v| "Swap ".len() + v.len());
+    let remaining = usize::from(area.width).saturating_sub(line.width() + cache_width + swap_width);
+    let gaps = 1 + usize::from(include_swap);
+    let gap = if remaining >= 2 * gaps { "  " } else { " " };
+    if remaining >= gaps {
+        line.push_span(Span::styled(format!("{gap}{second} "), MUTED));
+        line.push_span(cache);
+    }
+    if let Some(swap) = swap {
+        line.push_span(Span::styled(format!("{gap}Swap "), MUTED));
+        line.push_span(swap);
+    }
+    frame.render_widget(Paragraph::new(line), area);
 }
 
 pub(super) fn charts(frame: &mut Frame, area: Rect, app: &App, color: bool) {
@@ -112,34 +153,37 @@ pub(super) fn desktop_system(
 ) {
     let gauge = gauge(app, kind);
     let (chart, stats) = top(area, area.height - 1);
+    let (heading, plot) = top(chart, 1);
     let style = gauge.accent.style(color);
-    let plot = labeled_plot(
-        frame,
-        chart,
-        gauge.name,
-        &percent(gauge.now),
-        style,
-        INLINE_LABEL_WIDTH,
-    );
     let peak = percent_plot(frame, plot, app, Some(gauge.metric), style)
         .into_iter()
         .flatten()
         .reduce(f32::max);
+    let name = format!("{}  ", gauge.name);
+    let now = percent(gauge.now);
+    let mut label = measurement(&name, &now, style);
     match kind {
-        SystemChart::Cpu => cpu_footer(frame, stats, app, peak, color),
+        SystemChart::Cpu => {
+            title_line(frame, heading, label, "60s → now");
+            cpu_footer(frame, stats, app, peak, color);
+        }
         SystemChart::Ram => {
-            let label = gauge.ram.map_or_else(
-                || Span::styled("Memory unavailable", MUTED),
-                |ram| Span::raw(usage(ram.memory_used_bytes, ram.memory_total_bytes)),
-            );
-            let used = label.width();
-            frame.render_widget(Paragraph::new(label), stats);
-            // Never displace the usage or let the peak's own digits hide it.
-            const PEAK_WIDTH: u16 = 11; // "Peak 100.0%"
-            if gauge.ram.is_some() && usize::from(stats.width) > used + usize::from(PEAK_WIDTH) {
-                let (_, _, peak_area) = across(stats, stats.width - PEAK_WIDTH, 0);
-                peak_label(frame, peak_area, "Peak", peak);
+            if let Some(ram) = gauge.ram {
+                let used = ram.memory_used_bytes;
+                let total = ram.memory_total_bytes;
+                let full = usage(used, total);
+                // Reserve space for " Peak 100.0%" when choosing units.
+                let usage = if label.width() + 2 + full.len() + " Peak 100.0%".len()
+                    <= usize::from(heading.width)
+                {
+                    full
+                } else {
+                    format!("{}/{}", compact_bytes(used), compact_bytes(total))
+                };
+                label.push_span(format!("  {usage}"));
             }
+            title_line(frame, heading, label, &format!("Peak {}", percent(peak)));
+            memory_line(frame, stats, app, true);
         }
     }
 }

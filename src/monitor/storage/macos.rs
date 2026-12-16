@@ -2,7 +2,7 @@ use std::ffi::CStr;
 use std::mem::{MaybeUninit, size_of};
 use std::ptr::null_mut;
 
-use super::{Filesystem, Space, Swap};
+use super::{Filesystem, Memory, Space, Swap};
 
 pub(in crate::monitor) fn filesystems() -> Option<Vec<Filesystem>> {
     // Ask for cached mount statistics. Do not make the kernel refresh every
@@ -61,7 +61,53 @@ fn filesystem(stat: &libc::statfs) -> Option<Filesystem> {
     })
 }
 
-pub(in crate::monitor) fn swap() -> Option<Swap> {
+pub(in crate::monitor) fn memory() -> Memory {
+    // Keep one host send right for the process lifetime, not one per sample.
+    static HOST: std::sync::LazyLock<libc::mach_port_t> = std::sync::LazyLock::new(|| {
+        // SAFETY: returns the calling task's host port; no arguments.
+        #[expect(deprecated, reason = "libc exposes the same system call as mach2")]
+        unsafe {
+            libc::mach_host_self()
+        }
+    });
+    let mut stats = MaybeUninit::<libc::vm_statistics64>::zeroed();
+    let mut count = libc::HOST_VM_INFO64_COUNT;
+    let mut memory = Memory {
+        swap: swap(),
+        ..Memory::default()
+    };
+    // SAFETY: the flavor, aligned destination and word count describe the same
+    // VM statistics structure. sysconf takes only the page size selector.
+    let (status, size) = unsafe {
+        (
+            libc::host_statistics64(
+                *HOST,
+                libc::HOST_VM_INFO64,
+                stats.as_mut_ptr().cast(),
+                &mut count,
+            ),
+            libc::sysconf(libc::_SC_PAGESIZE),
+        )
+    };
+    // Older kernels omit fields appended in newer SDKs. Require only the
+    // prefix through external_page_count; Mach reports integer-sized words.
+    let required = std::mem::offset_of!(libc::vm_statistics64, external_page_count)
+        + size_of::<libc::natural_t>();
+    if status == libc::KERN_SUCCESS
+        && count as usize * size_of::<libc::integer_t>() >= required
+        && size > 0
+    {
+        // SAFETY: the kernel wrote the fields we read. The remaining integer
+        // fields were zero-initialized and are not interpreted as observations.
+        let stats = unsafe { stats.assume_init() };
+        let bytes = |pages: u32| u64::from(pages).checked_mul(size as u64);
+        memory.available = bytes(stats.free_count);
+        memory.cached = bytes(stats.external_page_count);
+    }
+    memory
+}
+
+fn swap() -> Option<Swap> {
     let mut mib = [libc::CTL_VM, libc::VM_SWAPUSAGE];
     let mut usage = MaybeUninit::<libc::xsw_usage>::uninit();
     let mut bytes = size_of::<libc::xsw_usage>();

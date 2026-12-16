@@ -1,22 +1,53 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use stop::model::format_bytes_parts;
 use stop::output::safe;
 
-use super::super::state::{App, Supplement};
-use super::super::storage::Filesystems;
-use super::{BOLD, MUTED, compact_bytes, fit_name, title, top};
+use super::super::state::App;
+use super::super::storage::{Filesystems, Space};
+use super::{BOLD, MUTED, compact_bytes, fit, fit_name, title, top};
+
+pub(super) type Primary<'a> = (&'static str, &'a Space);
+
+/// A full temporary mount is not representative of the system disk.
+pub(super) fn primary(app: &App) -> Option<Primary<'_>> {
+    let Filesystems::Ready(rows) = &app.reading.as_ref()?.filesystems else {
+        return None;
+    };
+    let find = |name: &str| rows.iter().find(|row| row.mount == name)?.space.as_ref();
+    if cfg!(target_os = "macos")
+        && let Some(data) = find("/System/Volumes/Data")
+    {
+        return Some(("Data", data));
+    }
+    Some(("/", find("/")?))
+}
+
+pub(super) fn summary(frame: &mut Frame, area: Rect, (mount, space): Primary<'_>) {
+    let percent = space
+        .used_percent
+        .map_or_else(|| "—".into(), |n| format!("{n}%"));
+    let width = usize::from(area.width);
+    let free = compact_bytes(space.available);
+    let mut stats = format!("{} used  {free} free  {percent}", compact_bytes(space.used));
+    if stats.len() + mount.len() + 1 > width {
+        stats = format!("{percent} used  {free} free");
+    }
+    let path = fit(mount, width.saturating_sub(stats.len() + 1));
+    let line = Line::from(vec![Span::styled(path, MUTED), format!(" {stats}").into()]);
+    frame.render_widget(Paragraph::new(line), area);
+}
 
 pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, cursor: usize) -> usize {
-    let rows = match app.reading.as_ref().and_then(|r| r.supplement.as_ref()) {
-        Some(Supplement::Filesystems(Filesystems::Ready(rows))) if !rows.is_empty() => rows,
+    let rows = match app.reading.as_ref().map(|r| &r.filesystems) {
+        Some(Filesystems::Ready(rows)) if !rows.is_empty() => rows,
         result => {
             let notice = match result {
-                Some(Supplement::Filesystems(Filesystems::Ready(_))) => "No local filesystems",
-                Some(Supplement::Filesystems(Filesystems::Unavailable)) => "Capacity unavailable",
+                Some(Filesystems::Ready(_)) => "No local filesystems",
+                Some(Filesystems::Unavailable) => "Capacity unavailable",
                 _ => "Reading filesystems…",
             };
             frame.render_widget(Paragraph::new(notice).style(MUTED), area);

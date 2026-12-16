@@ -8,7 +8,6 @@ use stop::model::{CollectionMetadata, ProcessInfo, SCHEMA_VERSION, SortKey, Syst
 use super::activity::{Activity, Device, DeviceKey, Observation, Rates, Resource};
 use super::state::{
     ActivitySeries, App, Command, CommandReading, CpuReadings, Detail, History, Metric, Reading,
-    Supplement,
 };
 use super::storage::{Filesystem, Filesystems, Space, Swap};
 use super::view;
@@ -65,7 +64,9 @@ fn reading(at: Instant, cpu: Option<f32>, processes: Vec<ProcessInfo>) -> Readin
         at,
         host: Default::default(),
         cpus: CpuReadings::Loads(vec![]),
-        supplement: None,
+        command: None,
+        filesystems: Filesystems::Unavailable,
+        memory: Default::default(),
         history,
         data,
     }
@@ -293,7 +294,7 @@ fn process_command_wraps_and_scrolls_and_old_results_do_not_cross_selections() {
     key(&mut app, KeyCode::Enter);
     assert!(matches!(app.command(), Command::Loading));
     let mut updated = reading(now + Duration::from_secs(1), None, procs());
-    updated.supplement = Some(Supplement::Command(CommandReading {
+    updated.command = Some(CommandReading {
         target: app.command_target().unwrap().clone(),
         args: Some(vec![
             "python".into(),
@@ -303,7 +304,7 @@ fn process_command_wraps_and_scrolls_and_old_results_do_not_cross_selections() {
             "nonbreaking-".repeat(20),
             "last-argument".into(),
         ]),
-    }));
+    });
     app.observe(updated);
     let (first, end) = draw_with_scroll(&app, 32, 16);
     assert!(end > 0);
@@ -740,7 +741,7 @@ fn desktop_ram_peak_reflects_history_not_just_current_usage() {
     let mut app = App::default();
     app.observe(current);
     let desktop = draw(&app, 140, 30);
-    assert!(desktop[6].contains("12.0 / 16.0 GiB") && desktop[6].contains("Peak 93.8%"));
+    assert!(desktop[1].contains("12.0 / 16.0 GiB") && desktop[1].contains("Peak 93.8%"));
     assert!(!draw(&app, 45, 37).join("\n").contains("Peak 93.8%"));
 }
 
@@ -931,7 +932,8 @@ fn stacked_histories_put_the_same_samples_in_the_same_columns() {
             measured
         };
         let plot_height = ram - cpu;
-        assert_eq!(gpu - ram, plot_height);
+        let ram_end = ram + plot_height;
+        assert_eq!(gpu - ram_end, usize::from(rows[ram_end].contains("Swap")));
         let gpu_columns = columns(&rows[gpu..gpu + plot_height]);
         assert_eq!(gpu_columns.last(), Some(&true));
         for heading in [cpu, ram, gpu] {
@@ -1006,6 +1008,62 @@ fn gpu_history_joins_only_the_same_adapter_and_keeps_missing_samples() {
 }
 
 #[test]
+fn overview_spends_spare_rows_on_memory_and_the_system_volume() {
+    let mut app = App::default();
+    let workers = (1..=32).map(|pid| process(pid, "worker", 20.0)).collect();
+    let mut sample = reading(Instant::now(), Some(25.0), workers);
+    sample.memory.available = Some(4 << 30);
+    sample.memory.cached = Some(2 << 30);
+    sample.memory.swap = Some(Swap {
+        total: 4 << 30,
+        used: 256 << 20,
+    });
+    sample.filesystems = Filesystems::Ready(
+        ["/tmp/image", "/"]
+            .into_iter()
+            .map(|mount| Filesystem {
+                mount: mount.into(),
+                space: Some(Space {
+                    used: 12 << 30,
+                    available: 4 << 30,
+                    used_percent: Some(if mount == "/" { 75 } else { 99 }),
+                }),
+            })
+            .collect(),
+    );
+    app.observe(sample);
+    // Tall phones have room for context without shrinking the plots.
+    for (width, height) in [(45, 37), (110, 30), (140, 40)] {
+        let rows = draw(&app, width, height);
+        let screen = rows.join("\n");
+        assert!(screen.contains("Swap 256.0M"), "{screen}");
+        assert!(screen.contains("12.0G used  4.0G free  75%"), "{screen}");
+        assert!(!screen.contains("/tmp/image"));
+        if width == 45 {
+            let disk = rows.iter().position(|row| row.starts_with("Disk")).unwrap();
+            assert!(rows[disk + 1].starts_with('/') && rows[disk + 2].starts_with("Net"));
+            let memory = rows.iter().find(|row| row.contains("Swap")).unwrap();
+            assert!(memory.contains("4.0G") && memory.contains("2.0G"));
+        }
+    }
+    for height in [9, 16, 22] {
+        let small = draw(&app, 45, height).join("\n");
+        assert!(!small.contains("Swap") && !small.contains("4.0G free"));
+        assert!(small.contains("worker"));
+    }
+
+    // With two three-row charts, two I/O rows and two table headings,
+    // the first extra line fits at 25 rows and the second at 26.
+    for height in [24, 25, 26] {
+        let rows = draw(&app, 45, height);
+        let screen = rows.join("\n");
+        assert_eq!(screen.contains("Swap"), height >= 25, "{screen}");
+        assert_eq!(screen.contains("4.0G free"), height >= 26, "{screen}");
+        assert_eq!(screen.matches("worker").count(), 12);
+    }
+}
+
+#[test]
 fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
     use super::gpu::{Engine, Gpu, Memory, Reading as GpuReading};
 
@@ -1069,7 +1127,6 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
     }
     let portrait = draw(&app, 45, 37);
     assert!(portrait[0].contains("gpu-host"));
-    // Phone charts stay compact; the surplus height goes to the process list.
     assert!(
         portrait.iter().any(|row| row.starts_with("CPU")),
         "{portrait:?}"
@@ -1103,7 +1160,7 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
     // The three panels share plot rows and a line of readouts beneath them.
     assert_eq!(wide[2].matches("100% ┤").count(), 3);
     assert_eq!(wide[5].matches("  0% ┤").count(), 3);
-    assert!(wide[6].contains("Peak") && wide[6].contains("12.0 / 16.0 GiB"));
+    assert!(wide[1].contains("12.0G/16.0G") && wide[6].contains("Swap"));
     for height in [21, 30, 40, 55] {
         let desktop = draw(&app, 110, height);
         assert_eq!(desktop[2].matches("100% ┤").count(), 3);
@@ -1128,7 +1185,7 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
             desktop[1].starts_with("╭─CPU")
                 && desktop[1].contains("RAM")
                 && desktop[1].contains("GPU 1  0%")
-                && desktop[1].matches("60s → now").count() == 3
+                && desktop[1].matches("60s → now").count() == 2
         );
         assert!(
             desktop
@@ -1255,10 +1312,10 @@ fn swap_is_readable_with_both_charts_at_the_phone_floor() {
     let mut app = App::default();
     let now = Instant::now();
     let mut sample = reading(now, Some(22.0), vec![]);
-    sample.supplement = Some(Supplement::Swap(Some(Swap {
+    sample.memory.swap = Some(Swap {
         used: 256 << 20,
         total: 4 << 30,
-    })));
+    });
     app.observe(sample);
     assert!(!draw(&app, 24, 9).join("\n").contains("Swap"));
     key(&mut app, KeyCode::Char('g'));
@@ -1266,7 +1323,7 @@ fn swap_is_readable_with_both_charts_at_the_phone_floor() {
     assert!(expanded.contains("Swap 256.0 MiB / 4.0 GiB"), "{expanded}");
     assert!(expanded.contains("CPU") && expanded.contains("RAM"));
     let mut sample = reading(now + Duration::from_secs(1), None, vec![]);
-    sample.supplement = Some(Supplement::Swap(Some(Swap { total: 0, used: 0 })));
+    sample.memory.swap = Some(Swap { total: 0, used: 0 });
     app.observe(sample);
     assert!(
         draw(&app, 24, 9)
@@ -1274,7 +1331,7 @@ fn swap_is_readable_with_both_charts_at_the_phone_floor() {
             .contains("Swap: none allocated")
     );
     let mut sample = reading(now + Duration::from_secs(2), None, vec![]);
-    sample.supplement = Some(Supplement::Swap(None));
+    sample.memory.swap = None;
     app.observe(sample);
     assert!(draw(&app, 24, 9).join("\n").contains("Swap unavailable"));
 }
@@ -1323,7 +1380,7 @@ fn widening_keeps_the_filter_and_process_details() {
     let wide = draw(&app, 110, 30);
     assert!(wide[1].starts_with("╭─CPU  25.0%"));
     assert!(wide[1].contains("RAM  75.0%"));
-    assert!(wide[6].contains("Peak 25.0%") && wide[6].contains("12.0 / 16.0 GiB"));
+    assert!(wide[6].contains("Peak 25.0%") && wide[1].contains("12.0 / 16.0 GiB"));
     assert!(
         wide.iter()
             .any(|line| line.contains("Processes 1/2") && line.contains("Process 14"))
@@ -1423,7 +1480,7 @@ fn filesystem_capacity_restores_disk_selection_and_keeps_the_mount_on_resize() {
     let mut app = App::default();
     let mut timeline = Timeline::default();
     let now = Instant::now();
-    let sample = |seconds, supplement| {
+    let sample = |seconds, filesystems| {
         let mut sample = reading(now + Duration::from_secs(seconds), None, vec![]);
         sample.history.activity_mut().disk = Some(Observation::new(
             vec![Device {
@@ -1433,29 +1490,34 @@ fn filesystem_capacity_restores_disk_selection_and_keeps_the_mount_on_resize() {
             }],
             false,
         ));
-        sample.supplement = supplement;
+        sample.filesystems = filesystems;
         sample
     };
     let filesystems = |mounts: [&str; 2]| {
-        Some(Supplement::Filesystems(Filesystems::Ready(
+        Filesystems::Ready(
             mounts
                 .into_iter()
                 .map(|mount| Filesystem {
                     mount: mount.into(),
                     space: Some(Space {
+                        used: 20 << 30,
                         available: 2 << 30,
                         used_percent: Some(91),
                     }),
                 })
                 .collect(),
-        )))
+        )
     };
-    timeline.observe(&mut app, sample(0, None));
+    timeline.observe(&mut app, sample(0, Filesystems::Unavailable));
     key(&mut app, KeyCode::Char('d'));
     key(&mut app, KeyCode::Down);
     assert!(draw(&app, 24, 9).join("\n").contains("›disk0"));
     key(&mut app, KeyCode::Char('f'));
-    assert!(draw(&app, 24, 9).join("\n").contains("Reading filesystems"));
+    assert!(
+        draw(&app, 24, 9)
+            .join("\n")
+            .contains("Capacity unavailable")
+    );
     timeline.observe(
         &mut app,
         sample(1, filesystems(["/", "/System/Volumes/Data"])),

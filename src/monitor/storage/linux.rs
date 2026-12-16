@@ -4,7 +4,7 @@ use std::mem::MaybeUninit;
 use std::os::fd::AsRawFd;
 use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt};
 
-use super::{Filesystem, Space, Swap};
+use super::{Filesystem, Memory, Space, Swap};
 
 pub(in crate::monitor) fn filesystems() -> Option<Vec<Filesystem>> {
     let mounts = fs::read("/proc/self/mountinfo").ok()?;
@@ -125,35 +125,34 @@ fn mount_space(path: &OsStr, id: &str) -> Result<Option<Space>, NotDirectoryMoun
     Ok(space)
 }
 
-pub(in crate::monitor) fn swap() -> Option<Swap> {
-    parse_swap(&fs::read_to_string("/proc/meminfo").ok()?)
+pub(in crate::monitor) fn memory() -> Memory {
+    fs::read_to_string("/proc/meminfo")
+        .map_or_else(|_| Memory::default(), |info| parse_memory(&info))
 }
 
-fn parse_swap(info: &str) -> Option<Swap> {
-    let mut total = None;
-    let mut free = None;
-    for line in info.lines() {
-        let (number, dest) = if let Some(value) = line.strip_prefix("SwapTotal:") {
-            (value, &mut total)
-        } else if let Some(value) = line.strip_prefix("SwapFree:") {
-            (value, &mut free)
-        } else {
-            continue;
-        };
-        let mut fields = number.split_ascii_whitespace();
+fn parse_memory(info: &str) -> Memory {
+    let bytes = |key: &str| {
+        let mut fields = info
+            .lines()
+            .find_map(|line| line.strip_prefix(key))?
+            .split_ascii_whitespace();
         let kib = fields.next()?.parse::<u64>().ok()?;
-        if fields.next()? != "kB" {
+        if fields.next()? != "kB" || fields.next().is_some() {
             return None;
         }
-        *dest = Some(kib.checked_mul(1024)?);
-        if let (Some(total), Some(free)) = (total, free) {
-            return Some(Swap {
-                total,
-                used: total.checked_sub(free)?,
-            });
-        }
+        kib.checked_mul(1024)
+    };
+    let swap = bytes("SwapTotal:").and_then(|total| {
+        Some(Swap {
+            total,
+            used: total.checked_sub(bytes("SwapFree:")?)?,
+        })
+    });
+    Memory {
+        available: bytes("MemAvailable:"),
+        cached: bytes("Cached:"),
+        swap,
     }
-    None
 }
 
 #[cfg(test)]
@@ -172,6 +171,11 @@ mod tests {
 
     #[test]
     fn swap_distinguishes_zero_from_missing_or_invalid() {
+        let partial = parse_memory("MemAvailable: 42 kB\nCached: 9 kB\nSwapCached: 3 kB\n");
+        assert_eq!(partial.available, Some(42 * 1024));
+        assert_eq!(partial.cached, Some(9 * 1024));
+        assert!(partial.swap.is_none());
+        let parse_swap = |info: &str| parse_memory(info).swap;
         let enabled = parse_swap("SwapFree:  3 kB\nSwapTotal: 4 kB\n").unwrap();
         assert_eq!((enabled.used, enabled.total), (1024, 4096));
         let disabled = parse_swap("SwapTotal: 0 kB\nSwapFree: 0 kB\n").unwrap();

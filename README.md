@@ -34,8 +34,11 @@ cargo install --path .
 Run `stop` in an interactive terminal. The overview fits in 24 columns
 by 9 rows, with CPU and RAM sparklines and three process rows at that minimum
 (two when the GPU summary is visible). Taller terminals give CPU, RAM, and GPU
-their own headings and full-width histories when stacked. If an on-screen keyboard leaves fewer rows, the dashboard gives that space
-to the process list and filter. `stty size` prints rows first, then columns.
+their own headings and full-width histories when stacked. With room for
+at least 12 processes, the overview can add a memory breakdown under RAM
+and disk space under the transfer rates. If the keyboard leaves fewer rows,
+the process list and filter take priority. `stty size` prints rows first,
+then columns.
 Resizing does not reset the charts, filter, or selection. Press `?` to
 look up keys without leaving the current view.
 
@@ -61,7 +64,11 @@ They use a fixed 0–100% scale and keep peaks when space is tight. A faint
 track marks missing readings; a filled dot at the baseline is a measured
 zero or very low usage. On wide screens, framed panels separate the charts,
 I/O, and process list. The CPU and RAM panels show the past minute’s peak
-when there’s room. The RAM panel also shows used and total memory.
+when there’s room. The RAM panel shows used and total memory. On Linux,
+`Avail` and `Cache` come from `MemAvailable` and `Cached`. On macOS,
+`Free` counts free pages and `Files` counts file-backed pages. These
+figures overlap with other memory categories; don’t add them together.
+`Swap` shows how much swap is in use. Press `g` to see the allocated size too.
 
 The CPU strip shows current usage by logical CPU. A dot means idle and a
 dash means unavailable. When there are more CPUs than bars, each bar shows
@@ -103,13 +110,14 @@ devices, not volumes or partitions. Network totals sum non-loopback
 interfaces; traffic through multiple layers, such as a VPN, can appear on
 more than one interface. Unavailable rates show as a dash, not zero.
 
-Filesystem capacity shows local mounts, fullest first. Free space is what an
-ordinary user can allocate; the used percentage excludes reserved blocks.
+The overview shows space on `/` (on macOS, the writable `Data` volume
+when present). Press `d`, then `f` to see local mounts, fullest first.
+Free space is what an ordinary user can allocate. The used percentage
+excludes reserved blocks.
 APFS volumes can report shared container fullness, not just their own usage.
-The page never adds mount capacities together. It checks local mounts every
-five seconds while open. Linux skips network, FUSE, and other non-storage
-mounts; macOS uses cached mount statistics, which can lag. The `g` view shows
-used and allocated swap, not swap I/O.
+The dashboard checks local mounts every five seconds and never adds their
+capacities together. Linux skips network, FUSE, and other non-storage
+mounts; macOS uses cached mount statistics, which can lag.
 
 System CPU is across all cores; process CPU can exceed 100%. A process’s
 RAM is its resident set size (RSS): memory currently in physical RAM,

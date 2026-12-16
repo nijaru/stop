@@ -9,7 +9,7 @@ use stop::model::{ProcessIdentity, ProcessInfo, SortKey};
 use super::activity::{Activity, Device, DeviceKey, Rates, Resource};
 use super::gpu;
 use super::host::Host;
-use super::storage::{Filesystems, Swap};
+use super::storage::{Filesystems, Memory};
 use super::tree::{Branch, Row, Tree};
 
 pub(super) const PERIOD: Duration = Duration::from_secs(1);
@@ -21,7 +21,9 @@ pub(super) struct Reading {
     pub data: Collection,
     pub host: Host,
     pub cpus: CpuReadings,
-    pub supplement: Option<Supplement>,
+    pub command: Option<CommandReading>,
+    pub memory: Memory,
+    pub filesystems: Filesystems,
     /// Collector-owned timeline snapshot. It travels with the reading so a
     /// UI stall that drops readings cannot drop historical observations.
     pub history: History,
@@ -43,12 +45,6 @@ impl CpuReadings {
             Self::Named(cpus) => cpus[i].1,
         })
     }
-}
-
-pub(super) enum Supplement {
-    Command(CommandReading),
-    Filesystems(Filesystems),
-    Swap(Option<Swap>),
 }
 
 pub(super) struct CommandReading {
@@ -355,10 +351,10 @@ impl App {
             focus.rank = rank + 1;
         }
         if let Focus::Filesystems { cursor, .. } = &mut self.focus
-            && let Some(Supplement::Filesystems(Filesystems::Ready(next))) = &reading.supplement
+            && let Filesystems::Ready(next) = &reading.filesystems
         {
-            let previous = self.reading.as_ref().and_then(|r| r.supplement.as_ref());
-            if let Some(Supplement::Filesystems(Filesystems::Ready(previous))) = previous
+            if let Some(Filesystems::Ready(previous)) =
+                self.reading.as_ref().map(|r| &r.filesystems)
                 && !std::sync::Arc::ptr_eq(previous, next)
                 && let Some(selected) = previous.get(*cursor)
                 && let Some(rank) = next.iter().position(|row| row.mount == selected.mount)
@@ -577,10 +573,10 @@ impl App {
         let Some(target) = self.command_target() else {
             return Command::Unavailable;
         };
-        if let Some(Supplement::Command(command)) = self
+        if let Some(command) = self
             .reading
             .as_ref()
-            .and_then(|reading| reading.supplement.as_ref())
+            .and_then(|reading| reading.command.as_ref())
             && command.target == *target
         {
             return command

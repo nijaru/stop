@@ -15,13 +15,23 @@ use super::{
 
 const DIRECTIONS: [(&str, &str); 2] = [("Read", "Write"), ("RX", "TX")];
 
-pub(super) fn overview(frame: &mut Frame, area: Rect, app: &App, color: bool) {
+pub(super) fn overview(
+    frame: &mut Frame,
+    area: Rect,
+    app: &App,
+    color: bool,
+    capacity: Option<super::filesystems::Primary<'_>>,
+) {
     let (disk, network) = if area.width >= 64 {
         let (disk, _, network) = across(area, (area.width - 2) / 2, 2);
         (disk, network)
     } else {
-        top(area, area.height / 2)
+        top(area, 1 + u16::from(capacity.is_some()))
     };
+    let (disk, mount) = top(disk, 1);
+    if let Some(primary) = capacity {
+        super::filesystems::summary(frame, mount, primary);
+    }
     for (pane, resource) in [(disk, Resource::Disk), (network, Resource::Network)] {
         summary(frame, pane, app, resource, color);
     }

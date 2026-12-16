@@ -28,7 +28,7 @@ use stop::collector::{Request, Sampler};
 use stop::error::StopError;
 use stop::runtime::Cancellation;
 
-use state::{App, CommandReading, CpuReadings, History, Identity, PERIOD, Reading, Supplement};
+use state::{App, CommandReading, CpuReadings, History, Identity, PERIOD, Reading};
 use storage::Filesystems;
 
 const CAPACITY_PERIOD: Duration = Duration::from_secs(5);
@@ -38,8 +38,6 @@ enum ViewRequest {
     #[default]
     None,
     Command(Identity),
-    Filesystems,
-    Swap,
     Cpus,
 }
 
@@ -88,7 +86,8 @@ fn collect(
         ..Request::default()
     });
     let mut traffic = activity::Sampler::default();
-    let mut capacity: Option<(Instant, Filesystems)> = None;
+    let mut capacity = Filesystems::Unavailable;
+    let mut refresh_capacity = Instant::now();
     let mut gpu = gpu::Sampler::default();
     let mut timeline = History::default();
     let hostname = sysinfo::System::host_name().filter(|name| !name.is_empty());
@@ -119,30 +118,18 @@ fn collect(
         } else {
             CpuReadings::Loads(sampler.cpus().iter().map(load).collect())
         };
-        let supplement = match view {
-            ViewRequest::None | ViewRequest::Cpus => None,
-            ViewRequest::Command(target) => Some(Supplement::Command(CommandReading {
+        let command = match view {
+            ViewRequest::Command(target) => Some(CommandReading {
                 args: stop::collector::command_line(&target.scope, &target.process),
                 target,
-            })),
-            ViewRequest::Filesystems => {
-                if capacity
-                    .as_ref()
-                    .is_some_and(|(at, _)| at.elapsed() >= CAPACITY_PERIOD)
-                {
-                    capacity = None;
-                }
-                let (_, reading) = capacity.get_or_insert_with(|| {
-                    let reading = Filesystems::sample();
-                    (Instant::now(), reading)
-                });
-                Some(Supplement::Filesystems(reading.clone()))
-            }
-            ViewRequest::Swap => Some(Supplement::Swap(storage::swap())),
+            }),
+            _ => None,
         };
-        if !matches!(supplement, Some(Supplement::Filesystems(_))) {
-            capacity = None;
+        if at >= refresh_capacity {
+            capacity = Filesystems::sample();
+            refresh_capacity = at + CAPACITY_PERIOD;
         }
+        let memory = storage::memory();
         let graphics = gpu.sample();
         timeline.push(at, &data, activity, graphics);
         let host = host::Host::sample(hostname.clone());
@@ -153,7 +140,9 @@ fn collect(
             data,
             host,
             cpus,
-            supplement,
+            command,
+            memory,
+            filesystems: capacity.clone(),
             history: timeline.clone(),
         });
         next += PERIOD;
@@ -237,12 +226,8 @@ fn interact(
                                 *view = ViewRequest::Command(target.clone());
                             }
                         } else {
-                            *view = if app.filesystem_cursor().is_some() {
-                                ViewRequest::Filesystems
-                            } else if app.cpu_offset().is_some() {
+                            *view = if app.cpu_offset().is_some() {
                                 ViewRequest::Cpus
-                            } else if app.graphs() {
-                                ViewRequest::Swap
                             } else {
                                 ViewRequest::None
                             };
