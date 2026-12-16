@@ -122,21 +122,25 @@ pub(super) fn desktop_system(
         style,
         INLINE_LABEL_WIDTH,
     );
-    let peaks = percent_plot(frame, plot, app, Some(gauge.metric), &shades);
+    let peak = percent_plot(frame, plot, app, Some(gauge.metric), &shades)
+        .into_iter()
+        .flatten()
+        .reduce(f32::max);
     match kind {
-        SystemChart::Cpu => cpu_footer(
-            frame,
-            stats,
-            app,
-            peaks.into_iter().flatten().reduce(f32::max),
-            color,
-        ),
+        SystemChart::Cpu => cpu_footer(frame, stats, app, peak, color),
         SystemChart::Ram => {
             let label = gauge.ram.map_or_else(
                 || Span::styled("Memory unavailable", MUTED),
                 |ram| Span::raw(usage(ram.memory_used_bytes, ram.memory_total_bytes)),
             );
+            let used = label.width();
             frame.render_widget(Paragraph::new(label), stats);
+            // Never displace the usage or let the peak's own digits hide it.
+            const PEAK_WIDTH: u16 = 11; // "Peak 100.0%"
+            if gauge.ram.is_some() && usize::from(stats.width) > used + usize::from(PEAK_WIDTH) {
+                let (_, _, peak_area) = across(stats, stats.width - PEAK_WIDTH, 0);
+                peak_label(frame, peak_area, "Peak", peak);
+            }
         }
     }
 }
@@ -153,6 +157,10 @@ fn cpu_footer(frame: &mut Frame, area: Rect, app: &App, peak: Option<f32>, color
     } else {
         ("Peak", area)
     };
+    peak_label(frame, peak_area, tag, peak);
+}
+
+fn peak_label(frame: &mut Frame, peak_area: Rect, tag: &str, peak: Option<f32>) {
     let label = Line::from(vec![
         Span::styled(format!("{tag} "), MUTED),
         Span::raw(percent(peak)),

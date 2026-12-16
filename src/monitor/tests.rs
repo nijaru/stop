@@ -723,6 +723,28 @@ fn host_summary_and_cpu_page_work_without_changing_the_phone_overview() {
 }
 
 #[test]
+fn desktop_ram_peak_reflects_history_not_just_current_usage() {
+    let now = Instant::now();
+    let mut sample = reading(now, Some(20.0), vec![]);
+    let mut history = History::default();
+    sample.data.system.memory_used_percent = 93.75;
+    sample.data.system.memory_used_bytes = 15 << 30;
+    history.push(
+        now,
+        &sample.data,
+        Activity::default(),
+        super::gpu::Reading::Unavailable,
+    );
+    let mut current = reading(now + Duration::from_secs(1), Some(30.0), vec![]);
+    history.append_sample(&mut current);
+    let mut app = App::default();
+    app.observe(current);
+    let desktop = draw(&app, 140, 30);
+    assert!(desktop[6].contains("12.0 / 16.0 GiB") && desktop[6].contains("Peak 93.8%"));
+    assert!(!draw(&app, 45, 37).join("\n").contains("Peak 93.8%"));
+}
+
+#[test]
 fn desktop_cpu_strip_fits_individual_cores_or_groups_them_without_hiding_peaks() {
     use super::gpu::{Gpu, Memory, Reading as GpuReading};
 
@@ -748,6 +770,12 @@ fn desktop_cpu_strip_fits_individual_cores_or_groups_them_without_hiding_peaks()
     let desktop = draw(&each, 110, 30);
     assert!(desktop[6].contains("Pk 75.0%"));
     assert!(desktop[6].contains("Cores —·▁█▄▄▄▄▄▄▄▄▄▄▄▄"));
+    assert!(!desktop[6].contains("Max "));
+    let roomy = draw(&each, 140, 30);
+    assert!(roomy[6].contains("Cores —·▁█▄▄▄▄▄▄▄▄▄▄▄▄"));
+    assert!(roomy[6].contains("Max 100%"));
+    assert!(draw(&sample(None, vec![None; 16]), 140, 30)[6].contains("Max    —"));
+    assert!(draw(&sample(Some(0.0), vec![Some(0.0); 16]), 140, 30)[6].contains("Max   0%"));
     let plain = sample(Some(75.0), vec![]);
     assert_eq!(draw(&each, 45, 37), draw(&plain, 45, 37));
     assert_eq!(draw(&each, 24, 9), draw(&plain, 24, 9));

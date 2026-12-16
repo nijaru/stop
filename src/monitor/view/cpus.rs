@@ -50,6 +50,14 @@ pub(super) fn strip(frame: &mut Frame, area: Rect, cpus: &CpuReadings, color: bo
             .set_char(symbol)
             .set_style(style);
     }
+    // Spend only leftover cells: never group cores to make room for a number.
+    const MAX_WIDTH: u16 = 8; // "Max 100%"
+    if area.right() - (x + columns as u16) > MAX_WIDTH {
+        let busiest = cpus.loads().flatten().reduce(f32::max);
+        let value = busiest.map_or_else(|| "   —".into(), |n| format!("{n:>3.0}%"));
+        buf.set_string(area.right() - MAX_WIDTH, area.y, "Max", MUTED);
+        buf.set_string(area.right() - 4, area.y, value, Style::new());
+    }
     true
 }
 

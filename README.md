@@ -60,13 +60,16 @@ The CPU and RAM graphs show the last minute, with newer data to the right.
 They use a fixed 0–100% scale and keep peaks when space is tight. A faint
 track marks missing readings; a filled dot at the baseline is a measured
 zero or very low usage. On wide screens, framed panels separate the charts,
-I/O, and process list. When there’s room, the CPU panel shows the minute’s
-peak and the RAM panel shows used and total memory below the plot. The CPU
-footer also shows current logical CPU usage as a strip of bars. A dot is idle
-and a dash is unavailable. When there are more CPUs than bars, each bar shows
-the busiest observed CPU in its group. For named CPUs and exact percentages,
-press `g`, then `c`. The graph view and the wide overview also show the host
-name, uptime, and 1-, 5-, and 15-minute load averages.
+I/O, and process list. The CPU and RAM panels show the past minute’s peak
+when there’s room. The RAM panel also shows used and total memory.
+
+The CPU strip shows current usage by logical CPU. A dot means idle and a
+dash means unavailable. When there are more CPUs than bars, each bar shows
+the busiest observed CPU in its group. With space to the right, `Max` shows
+the busiest logical CPU’s **current** usage, not the minute’s peak.
+For named CPUs and exact percentages, press `g`, then `c`. The graph view
+and the wide overview also show the host name, uptime, and 1-, 5-, and
+15-minute load averages.
 
 The process table bolds the active sort column and inverts the selected
 row, even with `NO_COLOR`. Wide tables show a minute of CPU history beside
