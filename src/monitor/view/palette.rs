@@ -15,11 +15,20 @@ enum Depth {
 }
 
 static DEPTH: LazyLock<Depth> = LazyLock::new(|| {
+    // Static Noir's pastels are intended for dark backgrounds. If the
+    // terminal advertises a light one, let its own palette supply contrast.
+    if std::env::var("COLORFGBG").is_ok_and(|value| light_background(&value)) {
+        return Depth::Ansi;
+    }
     // SSH often forwards TERM but not COLORTERM.
     let term = std::env::var("TERM").unwrap_or_default();
     let colorterm = std::env::var("COLORTERM").unwrap_or_default();
     depth(&term, &colorterm, crossterm::style::available_color_count())
 });
+
+fn light_background(value: &str) -> bool {
+    matches!(value.rsplit_once(';'), Some((_, "7" | "15" | "231")))
+}
 
 fn depth(term: &str, colorterm: &str, count: u16) -> Depth {
     if count > 256
@@ -39,30 +48,30 @@ fn depth(term: &str, colorterm: &str, count: u16) -> Depth {
 #[derive(Clone, Copy)]
 pub(super) struct Accent([Color; 2], [Rgb; 2]);
 
-// Basalt Shore accents. The terminal still owns the background and text.
+// Static Noir accents. The terminal still owns the background and text.
 pub(super) const CPU: Accent = Accent(
     [Color::Blue, Color::LightBlue],
-    [[114, 159, 192], [143, 184, 212]],
+    [[127, 178, 232], [157, 199, 242]],
 );
 pub(super) const RAM: Accent = Accent(
     [Color::Magenta, Color::LightMagenta],
-    [[166, 143, 192], [188, 170, 212]],
+    [[208, 147, 208], [224, 174, 222]],
 );
 pub(super) const GPU: Accent = Accent(
     [Color::Green, Color::LightGreen],
-    [[124, 191, 160], [151, 213, 183]],
+    [[159, 208, 138], [183, 226, 163]],
 );
 pub(super) const READ: Accent = Accent(
     [Color::Yellow, Color::LightYellow],
-    [[210, 176, 113], [227, 199, 142]],
+    [[230, 193, 92], [242, 212, 124]],
 );
 pub(super) const WRITE: Accent = Accent(
     [Color::Red, Color::LightRed],
-    [[221, 122, 114], [234, 148, 141]],
+    [[255, 77, 66], [255, 110, 100]],
 );
 pub(super) const RX: Accent = Accent(
     [Color::Cyan, Color::LightCyan],
-    [[102, 194, 181], [134, 217, 204]],
+    [[116, 207, 209], [147, 225, 226]],
 );
 pub(super) const TX: Accent = CPU;
 
@@ -78,10 +87,6 @@ impl Accent {
 
     pub fn style(self, enabled: bool) -> Style {
         self.gradient(enabled).at(1., 0.)
-    }
-
-    pub fn secondary(self, enabled: bool) -> Style {
-        self.gradient(enabled).at(0., 0.)
     }
 }
 
@@ -148,6 +153,14 @@ pub(super) fn cpu_levels(enabled: bool) -> &'static [Style; 6] {
 }
 
 #[test]
+fn explicit_light_backgrounds_use_native_colors() {
+    assert!(light_background("0;7"));
+    assert!(light_background("0;default;15"));
+    assert!(!light_background("15;0"));
+    assert!(!light_background("unknown"));
+}
+
+#[test]
 fn depth_uses_advertised_color_support_even_without_colorterm_over_ssh() {
     assert!(matches!(depth("xterm-ghostty", "", 8), Depth::Truecolor));
     assert!(matches!(
@@ -161,9 +174,9 @@ fn depth_uses_advertised_color_support_even_without_colorterm_over_ssh() {
 #[test]
 fn height_and_age_vary_independently_without_setting_a_background() {
     let rgb = Gradient(Some((CPU, Depth::Truecolor)));
-    assert_eq!(rgb.at(0., 0.), Style::new().fg(Color::Rgb(114, 159, 192)));
-    assert_eq!(rgb.at(0.5, 0.), Style::new().fg(Color::Rgb(129, 172, 202)));
-    assert_eq!(rgb.at(1., 1.), Style::new().fg(Color::Rgb(86, 110, 127)));
+    assert_eq!(rgb.at(0., 0.), Style::new().fg(Color::Rgb(127, 178, 232)));
+    assert_eq!(rgb.at(0.5, 0.), Style::new().fg(Color::Rgb(142, 189, 237)));
+    assert_eq!(rgb.at(1., 1.), Style::new().fg(Color::Rgb(94, 119, 145)));
     let indexed = Gradient(Some((CPU, Depth::Indexed)));
     assert!(matches!(indexed.at(1., 0.).fg, Some(Color::Indexed(_))));
     assert_ne!(indexed.at(1., 0.), indexed.at(1., 1.));
@@ -185,7 +198,7 @@ fn memory_shades_follow_size_without_changing_the_resource_hue() {
 fn paired_traces_keep_their_label_color_at_every_height() {
     for enabled in [false, true] {
         for (plot, label) in [
-            (swap(enabled), RAM.secondary(enabled)),
+            (swap(enabled), RAM.gradient(enabled).at(0., 0.)),
             (cache(enabled), TX.style(enabled)),
             (READ.direction(enabled), READ.style(enabled)),
             (WRITE.direction(enabled), WRITE.style(enabled)),

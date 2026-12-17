@@ -835,7 +835,8 @@ fn cpu_history_precedes_focus_and_follows_names_across_reordering() {
         "{tiny:?}"
     );
     let wide = draw(&app, 140, 40);
-    assert!(wide[19].contains('█') && wide[19].contains(braille));
+    let core = wide.iter().find(|row| row.starts_with("cpu1 ")).unwrap();
+    assert!(core.contains('█') && core.contains(braille));
     assert_eq!(draw(&app, 45, 37), phone);
 }
 
@@ -869,8 +870,73 @@ fn hardware_dashboard_borrows_only_enough_width_for_complete_cpu_columns() {
         );
     }
     let narrow = draw(&app, 109, 30);
-    assert!(narrow.iter().any(|row| row.contains("1–17/48")));
+    assert!(narrow.iter().any(|row| row.contains("Logical CPUs (48)")));
     assert!(narrow[1].contains("RAM  12.0 / 16.0 GiB"));
+}
+
+#[test]
+fn core_plots_have_equal_height_and_direct_shortcuts_return_to_overview() {
+    let mut app = App::default();
+    let mut sample = reading(Instant::now(), Some(20.), vec![]);
+    sample
+        .history
+        .set_cpus((0..16).map(|i| (format!("cpu{i}"), Some(100.))).collect());
+    app.observe(sample);
+    for shortcut in ['c', 'g'] {
+        key(&mut app, KeyCode::Char(shortcut));
+        for (w, h) in [(80, 24), (110, 68), (110, 30), (140, 40)] {
+            let screen = draw(&app, w, h);
+            let positions: Vec<_> = screen
+                .iter()
+                .enumerate()
+                .filter_map(|(i, line)| line.starts_with("cpu").then_some(i))
+                .collect();
+            assert_eq!(positions.len(), 16);
+            assert!(positions.windows(3).all(|p| p[1] - p[0] == p[2] - p[1]));
+        }
+        key(&mut app, KeyCode::Char('q'));
+        assert!(app.at_overview());
+    }
+    key(&mut app, KeyCode::Char('v'));
+    key(&mut app, KeyCode::Char('q'));
+    assert!(app.at_overview());
+}
+
+#[test]
+fn overflow_grid_keeps_the_last_busy_cpu_visible_and_details_scroll() {
+    for count in [64, 128, 256] {
+        let mut app = App::default();
+        let mut sample = reading(Instant::now(), Some(20.), vec![]);
+        sample.history.set_cpus(
+            (0..count)
+                .map(|i| {
+                    (
+                        format!("cpu{i}"),
+                        Some(if i + 1 == count { 100. } else { 0. }),
+                    )
+                })
+                .collect(),
+        );
+        app.observe(sample);
+        key(&mut app, KeyCode::Char('g'));
+        let screen = draw(&app, 110, 30);
+        let start = screen
+            .iter()
+            .position(|line| line.starts_with("Logical CPUs"))
+            .unwrap();
+        assert!(screen[start + 1..].iter().any(|line| {
+            let left = line.chars().take(72).collect::<String>();
+            left.contains("100") || left.contains('█')
+        }));
+        key(&mut app, KeyCode::Char('c'));
+        let (_, end) = draw_with_scroll(&app, 45, 37);
+        assert!(app.scroll(KeyEvent::new(KeyCode::End, KeyModifiers::NONE), end));
+        assert!(
+            draw(&app, 45, 37)
+                .iter()
+                .any(|row| row.starts_with(&format!("cpu{}", count - 1)))
+        );
+    }
 }
 
 #[test]
@@ -1594,6 +1660,16 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
             .iter()
             .any(|row| row.contains("Decoder 73%"))
     );
+    // Fifteen spare rows across four traces used to switch only some
+    // engines to a different layout at the four-row threshold.
+    let intermediate = draw(&app, 45, 22);
+    for label in ["GPU usage", "VRAM", "Encoder", "Decoder"] {
+        assert!(
+            intermediate
+                .iter()
+                .any(|line| line.starts_with(label) && line.ends_with(braille))
+        );
+    }
     let zoom = draw(&app, 110, 68);
     assert!(zoom[66].contains(braille));
     key(&mut app, KeyCode::Esc);
@@ -1885,6 +1961,9 @@ fn activity_uses_same_history_in_overview_and_phone_focus() {
     assert!(mobile.iter().any(|row| row.contains("worker")));
 
     key(&mut app, KeyCode::Char('n'));
+    let wide = draw(&app, 110, 30);
+    assert!(wide[2].starts_with("RX ") && wide[2].contains("TX "));
+    assert!(wide[28].contains("en2"));
     let focus = draw(&app, 24, 9).join("\n");
     assert!(
         focus.contains("Scale 1.0M/s") && focus.contains("en0"),
@@ -2177,7 +2256,7 @@ fn desktop_contrast_separates_live_values_from_labels_and_outlines() {
         assert_eq!(delayed.symbol(), "d");
         assert!(delayed.modifier.contains(Modifier::BOLD));
     }
-    assert_ne!(rich[(0, 1)].fg, Color::Reset);
+    assert_eq!(rich[(0, 1)].fg, Color::Reset);
     assert_ne!(rich[(139, 0)].fg, Color::Reset);
 
     // The newest full-height reading reaches the label color at its peak.

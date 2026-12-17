@@ -2,7 +2,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
 use ratatui::style::Style;
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use stop::model::format_bytes_parts;
 use stop::output::safe;
@@ -84,10 +84,14 @@ pub(super) fn focused(
 ) {
     // Keep at least two list rows when possible. The list and graph must
     // both be usable at the overview's 24×9 floor.
-    let graph_height = (area.height / 2).max(3).min(area.height - 3);
+    let devices_needed = app.devices(series.resource()).map_or(3, |devices| {
+        (devices.len() + 2).clamp(3, usize::from(u16::MAX)) as u16
+    });
+    let table_height = devices_needed.min(area.height.div_ceil(2));
+    let graph_height = area.height - table_height;
     let (charts, rows) = top(area, graph_height);
     history(frame, charts, app, series, color);
-    devices(frame, rows, app, series);
+    devices(frame, rows, app, series, color);
 }
 
 pub(super) fn history(
@@ -99,12 +103,13 @@ pub(super) fn history(
 ) {
     let resource = series.resource();
     let (heading, area) = top(area, 1);
-    let (first, second) = if area.height < 4 {
-        let (left, _, right) = across(area, (area.width - 2) / 2, 2);
-        (left, right)
-    } else {
-        top(area, area.height / 2)
-    };
+    let (first, second) =
+        if area.height < 4 || (app.active_resource().is_some() && area.width >= 86) {
+            let (left, _, right) = across(area, (area.width - 2) / 2, 2);
+            (left, right)
+        } else {
+            top(area, area.height / 2)
+        };
     let bins = |pane: Rect| (usize::from(pane.width) * 2).min(HISTORY_SECS);
     let mut incoming = app.peaks(Metric::Incoming(series), bins(first));
     let mut outgoing = app.peaks(Metric::Outgoing(series), bins(second));
@@ -190,7 +195,7 @@ pub(super) fn history(
     }
 }
 
-fn devices(frame: &mut Frame, area: Rect, app: &App, series: ActivitySeries) {
+fn devices(frame: &mut Frame, area: Rect, app: &App, series: ActivitySeries, color: bool) {
     let resource = series.resource();
     let (heading, rows) = top(area, 1);
     let Some(devices) = app.devices(resource) else {
@@ -241,7 +246,17 @@ fn devices(frame: &mut Frame, area: Rect, app: &App, series: ActivitySeries) {
     let name_width = usize::from(rows.width) - 1 - 2 * (number + 1);
     let name = fit(label, name_width + 1);
     frame.render_widget(
-        Paragraph::new(format!("{name} {incoming:>number$} {outgoing:>number$}")).style(MUTED),
+        Paragraph::new(Line::from(vec![
+            Span::styled(name, MUTED),
+            Span::styled(
+                format!(" {incoming:>number$}"),
+                accent(resource, true).style(color),
+            ),
+            Span::styled(
+                format!(" {outgoing:>number$}"),
+                accent(resource, false).style(color),
+            ),
+        ])),
         heading,
     );
     let total = app.activity_rates(ActivitySeries::Total(resource));

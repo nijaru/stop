@@ -293,7 +293,10 @@ enum Focus {
     #[default]
     Overview,
     Graphs,
-    Cpus(usize),
+    Cpus {
+        offset: usize,
+        from_graphs: bool,
+    },
     Gpu {
         offset: usize,
         from_graphs: bool,
@@ -628,7 +631,7 @@ impl App {
 
     pub fn cpu_offset(&self) -> Option<usize> {
         match self.focus {
-            Focus::Cpus(offset) => Some(offset),
+            Focus::Cpus { offset, .. } => Some(offset),
             _ => None,
         }
     }
@@ -705,7 +708,7 @@ impl App {
             match &mut self.focus {
                 Focus::Process(_) => &mut self.detail_offset,
                 Focus::Filesystems { cursor, .. } => cursor,
-                Focus::Cpus(offset) | Focus::Gpu { offset, .. } => offset,
+                Focus::Cpus { offset, .. } | Focus::Gpu { offset, .. } => offset,
                 _ => return false,
             }
         };
@@ -837,14 +840,23 @@ impl App {
             return true;
         }
         match (&self.focus, key.code) {
-            (Focus::Overview | Focus::Graphs, KeyCode::Char('v')) => {
-                self.focus = Focus::Gpu {
-                    offset: 0,
-                    from_graphs: self.graphs(),
+            (Focus::Overview | Focus::Graphs, KeyCode::Char(key @ ('c' | 'v'))) => {
+                let from_graphs = self.graphs();
+                self.focus = if key == 'c' {
+                    Focus::Cpus {
+                        offset: 0,
+                        from_graphs,
+                    }
+                } else {
+                    Focus::Gpu {
+                        offset: 0,
+                        from_graphs,
+                    }
                 };
                 return true;
             }
-            (Focus::Gpu { from_graphs, .. }, KeyCode::Esc | KeyCode::Char('b' | 'v')) => {
+            (Focus::Gpu { from_graphs, .. }, KeyCode::Esc | KeyCode::Char('b' | 'v'))
+            | (Focus::Cpus { from_graphs, .. }, KeyCode::Esc | KeyCode::Char('b' | 'c')) => {
                 self.focus = if *from_graphs {
                     Focus::Graphs
                 } else {
@@ -852,11 +864,7 @@ impl App {
                 };
                 return true;
             }
-            (Focus::Graphs, KeyCode::Char('c')) => {
-                self.focus = Focus::Cpus(0);
-                return true;
-            }
-            (Focus::Cpus(_), KeyCode::Esc | KeyCode::Char('b' | 'c' | 'g')) => {
+            (Focus::Cpus { .. } | Focus::Gpu { .. }, KeyCode::Char('g')) => {
                 self.focus = Focus::Graphs;
                 return true;
             }

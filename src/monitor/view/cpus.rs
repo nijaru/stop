@@ -66,14 +66,109 @@ pub(super) fn strip(
 }
 
 const COLUMN_WIDTH: u16 = 36;
+const MIN_MEMORY_WIDTH: u16 = 36;
+pub(super) const DASHBOARD_WIDTH: u16 = COLUMN_WIDTH + 2 + MIN_MEMORY_WIDTH;
 
 /// Borrow width from memory only when it buys another complete CPU column.
 pub(super) fn panel_width(available: u16, rows: u16, count: usize) -> u16 {
     let needed = count.div_ceil(usize::from(rows));
-    const MIN_MEMORY_WIDTH: u16 = 36;
     let capacity = available.saturating_sub(MIN_MEMORY_WIDTH) / COLUMN_WIDTH;
     let columns = needed.min(usize::from(capacity)) as u16;
     (available / 2).max(columns * COLUMN_WIDTH)
+}
+
+/// Share the aggregate height with RAM. Use the leftover rows here rather
+/// than giving identical loads different heights on different cores.
+pub(super) fn dashboard(
+    frame: &mut Frame,
+    area: Rect,
+    app: &App,
+    cpus: &[(String, Option<f32>)],
+    preferred: u16,
+    color: bool,
+) -> u16 {
+    let capacity = usize::from(area.width / COLUMN_WIDTH);
+    let available = usize::from(area.height - 1); // logical CPU heading
+    let minimum = cpus.len().div_ceil(capacity);
+    // A shorter aggregate can fit all 16 histories at 80×24.
+    if minimum + 4 > available {
+        let (chart, grid) = top(area, preferred);
+        aggregate(frame, chart, app, color);
+        load_grid(frame, grid, cpus, color);
+        return preferred;
+    }
+    let rows = (available - usize::from(preferred)).max(minimum);
+    let columns = cpus.len().div_ceil(rows);
+    let height = cpus.len().div_ceil(columns);
+    let used = rows - rows % height;
+    let (chart, cores) = top(area, (available - used) as u16);
+    aggregate(frame, chart, app, color);
+    render(frame, cores, app, 0, color);
+    chart.height
+}
+
+fn aggregate(frame: &mut Frame, area: Rect, app: &App, color: bool) {
+    graph::system(
+        frame,
+        area,
+        app,
+        graph::SystemChart::Cpu,
+        color,
+        graph::INLINE_LABEL_WIDTH,
+        false,
+    );
+}
+
+fn load_grid(frame: &mut Frame, area: Rect, cpus: &[(String, Option<f32>)], color: bool) {
+    let (heading, body) = top(area, 1);
+    let rows = usize::from(body.height);
+    let width = usize::from(body.width);
+    let needed = cpus.len().div_ceil(rows);
+    // Use a name per CPU when possible, otherwise label the first CPU
+    // in each row and keep the remaining percentages in collection order.
+    let named = width / needed >= 12;
+    let gutter = if named { 0 } else { 8 };
+    let cell = (width - gutter) / needed;
+    if cell < 4 {
+        // Even percentages won't fit. Preserve spikes with grouped maxima.
+        title(frame, heading, "Logical CPUs", "c details", BOLD);
+        for (row, group) in cpus.chunks(needed).enumerate() {
+            strip(
+                frame,
+                Rect::new(body.x, body.y + row as u16, body.width, 1),
+                group,
+                color,
+            );
+        }
+        return;
+    }
+    let cols = (width - gutter) / cell;
+    let caption = format!("Logical CPUs ({})  Usage %", cpus.len());
+    title(frame, heading, &caption, "c details", BOLD);
+    let levels = super::palette::cpu_levels(color);
+    let buf = frame.buffer_mut();
+    for (i, (name, value)) in cpus.iter().enumerate() {
+        let x = body.x + (gutter + (i % cols) * cell) as u16;
+        let y = body.y + (i / cols) as u16;
+        if named {
+            buf.set_string(x, y, fit(&cpu_name(name), cell - 5), MUTED);
+        } else if i % cols == 0 {
+            buf.set_string(body.x, y, fit(&cpu_name(name), gutter - 1), MUTED);
+        }
+        let (text, style) = match value {
+            Some(n) => (format!("{n:>3.0}"), levels[(*n / 20.).min(5.) as usize]),
+            None => ("  —".into(), MUTED),
+        };
+        buf.set_string(x + cell as u16 - 3, y, text, style);
+    }
+}
+
+fn cpu_name(name: &str) -> String {
+    if name.bytes().all(|b| b.is_ascii_digit()) {
+        format!("cpu{name}")
+    } else {
+        safe(name)
+    }
 }
 
 pub(super) fn render(
@@ -83,8 +178,8 @@ pub(super) fn render(
     offset: usize,
     color: bool,
 ) -> usize {
-    let (heading, body) = top(area, 1);
     let Some(reading) = app.reading.as_ref().filter(|r| !r.cpus().is_empty()) else {
+        let (heading, body) = top(area, 1);
         title(frame, heading, "Logical CPUs", "", BOLD);
         let note = if app.reading.is_some() {
             "CPU data unavailable"
@@ -97,20 +192,24 @@ pub(super) fn render(
     let cpus = reading.cpus();
     let temps = &reading.temperatures;
     let heat = temps.cores.iter().any(Option::is_some);
-    let rows = usize::from(body.height);
-    // Never add scrolling for a taller plot. Split a wide page only when
-    // each column still has room for the minute and a live meter.
+    let rows = usize::from(area.height - 1);
+    let capacity = usize::from(area.width / COLUMN_WIDTH).max(1);
     let required = cpus.len().div_ceil(rows);
     let columns = if required > 1 {
-        required.min(usize::from(body.width / COLUMN_WIDTH).max(1))
-    } else if body.width >= 132 && cpus.len() > rows / 2 {
+        required.min(capacity)
+    } else if !app.graphs() && area.width >= 132 && cpus.len() > rows / 2 {
         2
     } else {
         1
     };
     let height = cpus.len().div_ceil(columns).min(rows);
     // Keep at least one row per CPU before increasing history resolution.
-    let boundary = |row: usize| body.y + (row * rows / height) as u16;
+    let plot_height = rows / height;
+    let (chart, list) = top(area, (rows % height) as u16);
+    if chart.height > 0 {
+        aggregate(frame, chart, app, color);
+    }
+    let (heading, body) = top(list, 1);
     let page = height * columns;
     let end = cpus.len().saturating_sub(page);
     let offset = offset.min(end);
@@ -135,9 +234,9 @@ pub(super) fn render(
         let index = offset + i;
         let x = body.x + (i / height * column_width) as u16;
         let row = i % height;
-        let y = boundary(row);
+        let y = body.y + (row * plot_height) as u16;
         let start = x + name_width as u16 + 1;
-        let plot = Rect::new(start, y, width as u16, boundary(row + 1) - y);
+        let plot = Rect::new(start, y, width as u16, plot_height as u16);
         graph::history_plot(
             frame,
             plot,
@@ -147,11 +246,7 @@ pub(super) fn render(
         );
         let baseline = plot.bottom() - 1;
         let text = value.map_or_else(|| "     —".into(), |n| format!("{n:>5.1}%"));
-        let name = if name.bytes().all(|b| b.is_ascii_digit()) {
-            format!("cpu{name}")
-        } else {
-            safe(name)
-        };
+        let name = cpu_name(name);
         let buf = frame.buffer_mut();
         buf.set_string(x, baseline, fit(&name, name_width), Style::new());
         let mut current = plot.right() + 1;

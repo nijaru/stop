@@ -20,7 +20,7 @@ pub(super) enum SystemChart {
 
 pub(super) fn expanded(frame: &mut Frame, area: Rect, app: &App, color: bool) {
     let host = app.reading.as_ref().map(|r| &r.host);
-    if area.width >= 84
+    if area.width >= cpus::DASHBOARD_WIDTH
         && area.height >= 22
         && let Some(reading) = app.reading.as_ref().filter(|r| !r.cpus().is_empty())
     {
@@ -30,17 +30,7 @@ pub(super) fn expanded(frame: &mut Frame, area: Rect, app: &App, color: bool) {
         let width = cpus::panel_width(area.width - 2, rows, reading.cpus().len());
         let (left, _, right) = across(area, width, 2);
         let left = super::host::split(frame, left, host);
-        let (cpu, cores) = top(left, main);
-        system(
-            frame,
-            cpu,
-            app,
-            SystemChart::Cpu,
-            color,
-            INLINE_LABEL_WIDTH,
-            false,
-        );
-        cpus::render(frame, cores, app, 0, color);
+        let main = cpus::dashboard(frame, left, app, reading.cpus(), main, color);
 
         let ram = if app.recent_gpus().is_some() {
             let (ram, rest) = top(right, main);
@@ -597,7 +587,10 @@ fn five_dot_swap_bar_matches_the_label_across_both_cells() {
         assert_eq!((top.symbol(), bottom.symbol()), ("⣀", "⣿"));
         assert_eq!(top.fg, bottom.fg);
     }
-    assert_eq!(Some(buf[(1, 1)].fg), palette::RAM.secondary(true).fg);
+    assert_eq!(
+        Some(buf[(1, 1)].fg),
+        palette::RAM.gradient(true).at(0., 0.).fg
+    );
 }
 
 fn braille(left: usize, right: usize) -> char {

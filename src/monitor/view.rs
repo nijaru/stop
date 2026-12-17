@@ -190,12 +190,12 @@ fn desktop(
     if let Some(detail) = detail {
         let detail_width = (inventory.width / 5 * 2).clamp(26, 44);
         let (table, _, detail_area) = across(inventory, inventory.width - detail_width - 1, 1);
-        let table = desktop_panel(frame, table, MUTED);
-        let detail_area = desktop_panel(frame, detail_area, MUTED);
+        let table = desktop_panel(frame, table);
+        let detail_area = desktop_panel(frame, detail_area);
         processes::render(frame, table, app, color);
         detail::render(frame, detail_area, detail, app)
     } else {
-        let inventory = desktop_panel(frame, inventory, MUTED);
+        let inventory = desktop_panel(frame, inventory);
         processes::render(frame, inventory, app, color)
     }
 }
@@ -230,12 +230,11 @@ fn monitoring(frame: &mut Frame, rail: Rect, app: &App, color: bool) {
     let base = main / count;
     let remainder = main % count;
     let (cpu, rest) = top(rail, base + u16::from(remainder > 0));
-    let outline = |accent: palette::Accent| accent.secondary(color).patch(MUTED);
-    let cpu = desktop_panel(frame, cpu, outline(palette::CPU));
+    let cpu = desktop_panel(frame, cpu);
     desktop_system(frame, cpu, app, SystemChart::Cpu, color);
     let rest = if let Some(summary) = graphics {
         let (gpu, rest) = top(rest, base + u16::from(remainder > 1));
-        let gpu = desktop_panel(frame, gpu, outline(palette::GPU));
+        let gpu = desktop_panel(frame, gpu);
         let (chart, memory) = top(gpu, gpu.height - 1);
         gpu::overview(frame, chart, app, summary, color, INLINE_LABEL_WIDTH);
         gpu::memory(frame, memory, summary, color);
@@ -244,7 +243,7 @@ fn monitoring(frame: &mut Frame, rail: Rect, app: &App, color: bool) {
         rest
     };
     let (ram, traffic) = top(rest, base + trace_rows);
-    let ram = desktop_panel(frame, ram, outline(palette::RAM));
+    let ram = desktop_panel(frame, ram);
     desktop_system(frame, ram, app, SystemChart::Ram, color);
     if !histories {
         activity::overview(frame, traffic, app, color, capacity);
@@ -255,13 +254,12 @@ fn monitoring(frame: &mut Frame, rail: Rect, app: &App, color: bool) {
 
 fn io_histories(frame: &mut Frame, traffic: Rect, app: &App, color: bool) {
     let capacity = filesystems::primary(app);
-    let outline = |accent: palette::Accent| accent.secondary(color).patch(MUTED);
     let (disk, net) = top(
         traffic,
         (traffic.height + u16::from(capacity.is_some())) / 2,
     );
-    let mut disk = desktop_panel(frame, disk, outline(palette::READ));
-    let net = desktop_panel(frame, net, outline(palette::RX));
+    let mut disk = desktop_panel(frame, disk);
+    let net = desktop_panel(frame, net);
     if let Some(primary) = capacity {
         let (activity, mount) = top(disk, disk.height - 1);
         filesystems::summary(frame, mount, primary);
@@ -272,11 +270,11 @@ fn io_histories(frame: &mut Frame, traffic: Rect, app: &App, color: bool) {
     }
 }
 
-fn desktop_panel(frame: &mut Frame, area: Rect, border: Style) -> Rect {
+fn desktop_panel(frame: &mut Frame, area: Rect) -> Rect {
     frame.render_widget(
         Block::bordered()
             .border_type(BorderType::Rounded)
-            .border_style(border),
+            .border_style(MUTED),
         area,
     );
     // The view's existing heading occupies the top border, rather than
@@ -391,7 +389,7 @@ fn title(frame: &mut Frame, area: Rect, label: &str, suffix: &str, style: Style)
 }
 
 // Color identifies the signal. Keep the number in the terminal's own
-// high-contrast foreground, even on a tinted panel border.
+// high-contrast foreground, regardless of the terminal theme.
 fn measurement<'a>(label: &'a str, value: &'a str, accent: Style) -> Line<'a> {
     let value_style = if value == "—" { MUTED } else { BOLD };
     Line::from(vec![
@@ -534,7 +532,7 @@ fn key_guide(frame: &mut Frame, area: Rect, offset: usize) -> usize {
     let focused = [
         ("", "Focused views"),
         ("g", "CPU/RAM + swap"),
-        ("c", "Graphs: CPUs"),
+        ("c", "Logical CPUs"),
         ("v", "GPU engines"),
         ("d / n", "Disk / network"),
         ("f", "Disk: capacity"),
@@ -646,11 +644,7 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool) {
             },
             MUTED,
         )]
-    } else if detail {
-        vec![Line::styled("↑↓ scroll  b back  ? q", MUTED)]
-    } else if app.cpu_offset().is_some() {
-        vec![Line::styled("↑↓ scroll  b graphs ? q", MUTED)]
-    } else if app.gpu_offset().is_some() {
+    } else if detail || app.cpu_offset().is_some() || app.gpu_offset().is_some() {
         vec![Line::styled("↑↓ scroll  b back  ? q", MUTED)]
     } else if app.graphs() {
         vec![Line::styled("c CPUs v GPU q back ?", MUTED)]
@@ -667,16 +661,16 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool) {
         vec![Line::styled("←→ fold  t list / s ? q", MUTED)]
     } else if width < 38 {
         let shortcuts = if gpu::busiest(app).is_some() {
-            "↑↓ / ↵ d/n g v GPU ? q"
+            "↑↓ /↵ d/n g c v GPU ? q"
         } else {
-            "↑↓ / ↵ d/n g t ? help q"
+            "↑↓ / ↵ d/n g c ? help q"
         };
         vec![Line::styled(shortcuts, MUTED)]
-    } else if width < 82 {
+    } else if width < 88 {
         let shortcuts = if gpu::busiest(app).is_some() {
-            "↑↓ /find ↵info t d/n g v GPU ? help q"
+            "↑↓ /find ↵info t d/n g c v GPU ? q"
         } else {
-            "↑↓ /find ↵info t tree d/n g s ? help q"
+            "↑↓ /find ↵info t tree d/n g c s ? q"
         };
         vec![Line::styled(shortcuts, MUTED)]
     } else {
@@ -689,11 +683,12 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool) {
             ("d", " disk"),
             ("n", " net"),
             ("g", " graphs"),
+            ("c", " CPUs"),
             ("v", " GPU"),
             ("?", " help"),
             ("q", " quit"),
         ];
-        let gap = if width >= 96 { "  " } else { " " };
+        let gap = if width >= 100 { "  " } else { " " };
         let mut spans = Vec::with_capacity(keys.len() * 3);
         for (key, label) in keys {
             if !spans.is_empty() {

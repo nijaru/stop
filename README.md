@@ -54,7 +54,7 @@ look up keys without leaving the current view.
 | `t` | Toggle the process tree; ← folds a branch or goes to its parent, → opens it or goes to its first child |
 | Enter | Inspect the selected process, command, runtime, and thread count; ↑ / ↓ scrolls |
 | `g` | Expand CPU and RAM history and show host details and swap |
-| `c` in graphs | Show logical CPU histories, usage and available temperatures; ↑ / ↓ scrolls |
+| `c` | Show logical CPU histories, usage and available temperatures; ↑ / ↓ scrolls |
 | `v` | Show history, memory, and available engine counters for each GPU |
 | `d` / `n` | Open disk or network activity; ↑ / ↓ selects a device, `a` shows all |
 | `f` in disk activity | Show filesystem capacity; ↑ / ↓ selects a mount |
@@ -76,19 +76,21 @@ figures overlap with other memory categories; don’t add them together.
 With room below RAM, stop plots the last minute of swap usage and cached
 memory. Swap is a percentage of allocated swap at each
 sample, and cache is a percentage of physical RAM. Gaps mean no reading
-or no allocated swap. Press `g` for larger graphs. On roomy terminals, this view shows logical
-CPU histories below CPU usage and groups swap and cache with RAM. GPU
-readings appear below memory when available. Press `c` or `v` to give
-CPUs or GPUs the full screen.
+or no allocated swap. Press `g` for larger graphs. On roomy terminals,
+this view shows logical CPU histories below CPU usage and groups swap
+and cache with RAM. GPU readings appear below memory when available.
+If all CPU histories won’t fit, a grid shows current loads instead.
+Press `c` or `v` from the overview or graphs for full-screen CPU or GPU
+details. Going back returns to the view you came from.
 `Swap` shows how much swap is in use. Press `g` to see the allocated size too.
 
 The CPU strip shows current usage by logical CPU. A dot means idle and a
 dash means unavailable. When there are more CPUs than bars, each bar shows
 the busiest observed CPU in its group. With space to the right, `Max` shows
 the busiest logical CPU’s **current** usage, not the minute’s peak.
-Press `g`, then `c` for the last minute and current usage of each logical
-CPU. History starts when the dashboard opens. With enough space, each
-trace gets a second row and a separate meter shows current load.
+Press `c` for the last minute and current usage of each logical CPU.
+History starts when the dashboard opens. Each CPU gets the same plot
+height. Wide terminals also show a meter for current load.
 The graph view and wide overview also show the host name, uptime, and
 1-, 5-, and 15-minute load averages.
 
@@ -114,13 +116,14 @@ or the process’s peak, whichever is higher. A dash means stop couldn’t
 verify the process’s identity. On desktop, CPU and RAM values use the
 same colors as their charts.
 
-The dashboard uses accents inspired by Basalt Shore. Processes that use
-more memory show a brighter shade of lavender in the RAM column.
+The dashboard uses accents inspired by Static Noir. Processes that use
+more memory show a brighter shade of mauve in the RAM column.
 CPU, GPU, and RAM graphs use brighter colors higher up and dim older
 samples toward the left. Swap, cache, and I/O use one hue per trace.
 stop uses smooth gradients on truecolor terminals, approximates them with
 256 colors where available, and otherwise uses your terminal’s ANSI palette.
-It leaves the background alone. Set `NO_COLOR=1` for monochrome.
+It leaves the background alone and uses native ANSI colors when
+`COLORFGBG` reports a white background. Set `NO_COLOR=1` for monochrome.
 
 The process tree uses parent relationships from the current snapshot.
 Sorting ranks siblings; filtering keeps matching processes and their
@@ -140,9 +143,10 @@ readings show as a dash.
 
 Disk and network show bytes per second. Each pair of directions shares
 a scale that follows the last minute’s peak. Taller plots show each direction’s
-peak rate separately. Device lists put the busiest
-rows first. Selecting a disk or interface shows its name and history and
-keeps it selected even if the order changes. Disk totals sum observed whole
+peak rate separately. In the disk and network views, wide terminals show
+both directions side by side. Device lists put the busiest rows first.
+Selecting a disk or interface shows its name and history and keeps it
+selected even if the order changes. Disk totals sum observed whole
 devices, not volumes or partitions. Network totals sum non-loopback
 interfaces; traffic through multiple layers, such as a VPN, can appear on
 more than one interface. Unavailable rates show as a dash, not zero.

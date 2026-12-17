@@ -11,7 +11,7 @@ use super::super::gpu::{Counter, Memory, Reading};
 use super::super::state::{App, Metric};
 use super::{
     BOLD, MUTED, fit_name,
-    graph::{INLINE_LABEL_WIDTH, labeled_plot, percent_plot},
+    graph::{INLINE_LABEL_WIDTH, history_plot, labeled_plot, percent_plot},
     palette::GPU,
 };
 
@@ -174,6 +174,14 @@ pub(super) fn render(
     // Distribute only spare rows. Scrolling still advances by one logical line.
     let mut spare = height.saturating_sub(lines.len());
     let mut plots = lines.iter().filter(|(_, metric)| metric.is_some()).count();
+    // Pick one layout for the whole panel. A remainder row must not
+    // switch just the last engine to a full-width chart or add an axis.
+    let scaled = plots > 0 && spare >= 4 * plots;
+    let separate = scaled
+        || (spare >= plots
+            && lines
+                .iter()
+                .any(|(line, metric)| metric.is_some() && line.width() + 5 > width));
     let mut y = area.y;
     for (line, metric) in lines.into_iter().skip(offset).take(height) {
         let extra = if metric.is_some() {
@@ -186,7 +194,6 @@ pub(super) fn render(
         };
         // Keep a common sparkline column for usage, VRAM and engines when possible.
         let start = (line.width() + 1).max(22.min(width.saturating_sub(4)));
-        let separate = extra >= 4 || (extra > 0 && width < start + 4);
         let label_y = if separate { y } else { y + extra };
         frame.render_widget(
             Paragraph::new(line),
@@ -195,10 +202,14 @@ pub(super) fn render(
         if let Some(metric) = metric {
             if separate {
                 let plot = Rect::new(area.x, y + 1, area.width, extra);
-                percent_plot(frame, plot, app, Some(metric), GPU.gradient(color));
+                if scaled {
+                    percent_plot(frame, plot, app, Some(metric), GPU.gradient(color));
+                } else {
+                    history_plot(frame, plot, app, Some(metric), GPU.gradient(color));
+                }
             } else if width >= start + 4 {
                 let plot = Rect::new(area.x + start as u16, y, (width - start) as u16, extra + 1);
-                percent_plot(frame, plot, app, Some(metric), GPU.gradient(color));
+                history_plot(frame, plot, app, Some(metric), GPU.gradient(color));
             }
         }
         y += 1 + extra;
