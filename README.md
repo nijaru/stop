@@ -116,9 +116,10 @@ or the process’s peak, whichever is higher. A dash means stop couldn’t
 verify the process’s identity. On desktop, CPU and RAM values use the
 same colors as their charts.
 
-CPU, GPU, and RAM graphs change hue with height and dim older samples
-toward the left. CPU runs from cyan through yellow to red. The process
-RAM column follows the memory graph from violet to pink as usage rises. Swap, cache, and I/O use one hue per trace.
+Processes that use more memory show a brighter shade of violet in the
+RAM column.
+CPU, GPU, and RAM graphs use brighter colors higher up and dim older
+samples toward the left. Swap, cache, and I/O use one hue per trace.
 stop uses smooth gradients on truecolor terminals, approximates them with
 256 colors where available, and otherwise uses your terminal’s ANSI palette.
 It leaves the background alone and uses native ANSI colors when
