@@ -15,7 +15,7 @@ enum Depth {
 }
 
 static DEPTH: LazyLock<Depth> = LazyLock::new(|| {
-    // Static Noir's pastels are intended for dark backgrounds. If the
+    // Cobalt Foundry’s accents are intended for dark backgrounds. If the
     // terminal advertises a light one, let its own palette supply contrast.
     if std::env::var("COLORFGBG").is_ok_and(|value| light_background(&value)) {
         return Depth::Ansi;
@@ -48,30 +48,30 @@ fn depth(term: &str, colorterm: &str, count: u16) -> Depth {
 #[derive(Clone, Copy)]
 pub(super) struct Accent([Color; 2], [Rgb; 2]);
 
-// Static Noir accents. The terminal still owns the background and text.
+// Cobalt Foundry accents. The terminal still owns the background and text.
 pub(super) const CPU: Accent = Accent(
     [Color::Blue, Color::LightBlue],
-    [[127, 178, 232], [157, 199, 242]],
+    [[79, 149, 224], [116, 174, 236]],
 );
 pub(super) const RAM: Accent = Accent(
     [Color::Magenta, Color::LightMagenta],
-    [[208, 147, 208], [224, 174, 222]],
+    [[157, 133, 207], [181, 160, 224]],
 );
 pub(super) const GPU: Accent = Accent(
     [Color::Green, Color::LightGreen],
-    [[159, 208, 138], [183, 226, 163]],
+    [[129, 179, 102], [156, 201, 131]],
 );
 pub(super) const READ: Accent = Accent(
     [Color::Yellow, Color::LightYellow],
-    [[230, 193, 92], [242, 212, 124]],
+    [[212, 169, 95], [229, 192, 126]],
 );
 pub(super) const WRITE: Accent = Accent(
     [Color::Red, Color::LightRed],
-    [[255, 77, 66], [255, 110, 100]],
+    [[229, 115, 115], [239, 143, 143]],
 );
 pub(super) const RX: Accent = Accent(
     [Color::Cyan, Color::LightCyan],
-    [[116, 207, 209], [147, 225, 226]],
+    [[86, 179, 196], [120, 203, 218]],
 );
 pub(super) const TX: Accent = CPU;
 
@@ -174,9 +174,9 @@ fn depth_uses_advertised_color_support_even_without_colorterm_over_ssh() {
 #[test]
 fn height_and_age_vary_independently_without_setting_a_background() {
     let rgb = Gradient(Some((CPU, Depth::Truecolor)));
-    assert_eq!(rgb.at(0., 0.), Style::new().fg(Color::Rgb(127, 178, 232)));
-    assert_eq!(rgb.at(0.5, 0.), Style::new().fg(Color::Rgb(142, 189, 237)));
-    assert_eq!(rgb.at(1., 1.), Style::new().fg(Color::Rgb(94, 119, 145)));
+    assert_eq!(rgb.at(0., 0.), Style::new().fg(Color::Rgb(79, 149, 224)));
+    assert_eq!(rgb.at(0.5, 0.), Style::new().fg(Color::Rgb(98, 162, 230)));
+    assert_eq!(rgb.at(1., 1.), Style::new().fg(Color::Rgb(70, 104, 142)));
     let indexed = Gradient(Some((CPU, Depth::Indexed)));
     assert!(matches!(indexed.at(1., 0.).fg, Some(Color::Indexed(_))));
     assert_ne!(indexed.at(1., 0.), indexed.at(1., 1.));
