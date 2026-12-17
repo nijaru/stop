@@ -4,12 +4,35 @@ use crate::monitor::io_kit::{Entries, dictionary_number};
 
 use super::{Engine, Gpu, Memory, Reading, percent};
 
-#[derive(Default)]
-pub(super) struct Sampler;
+#[path = "macos/energy.rs"]
+mod energy;
+
+pub(super) struct Sampler {
+    energy: Option<energy::Subscription>,
+}
+
+impl Default for Sampler {
+    fn default() -> Self {
+        Self {
+            energy: energy::Subscription::new(),
+        }
+    }
+}
 
 impl Sampler {
     pub(super) fn sample(&mut self, _: bool) -> Reading {
-        sample().unwrap_or(Reading::Unavailable)
+        let power = self
+            .energy
+            .as_mut()
+            .and_then(energy::Subscription::power_mw);
+        let mut reading = sample().unwrap_or(Reading::Unavailable);
+        // Energy Model reports one system-wide GPU counter, not per-device power.
+        if let Reading::Devices(rows) = &mut reading
+            && let [gpu] = rows.as_mut_slice()
+        {
+            gpu.sensors.power_mw = power;
+        }
+        reading
     }
 }
 
