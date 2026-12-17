@@ -218,7 +218,10 @@ impl Sampler {
                     .into(),
                 );
             }
+            // A sampler has one immutable observation scope. Without it,
+            // even matching PID and birth tokens cannot form a baseline.
             if self.request.cpu
+                && self.scope_id.is_some()
                 && let Some(counter) = p.cpu_counter
                 && let Some(birth) = &birth_id
             {
@@ -437,6 +440,21 @@ fn state_name(status: ProcessStatus) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn missing_scope_prevents_process_cpu_correlation() {
+        let mut sampler = Sampler::new(Request {
+            pid: Some(std::process::id()),
+            cpu: true,
+            ..Request::default()
+        });
+        sampler.scope_id = None;
+        let data = sampler.sample().unwrap();
+        assert!(data.processes[0].birth_id.is_some());
+        assert!(sampler.baselines.is_empty());
+        assert!(sampler.system_baseline.is_some());
+    }
+
     #[test]
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn dashboard_counters_do_not_require_inspect_or_leak_into_inventory() {

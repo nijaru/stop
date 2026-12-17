@@ -319,9 +319,9 @@ pub(super) struct Sampler {
 
 impl Sampler {
     pub fn sample(&mut self) -> Activity {
-        let at = Instant::now();
+        let at = super::clock::now();
         let disk = self.disk.observe(at, platform::disks());
-        let at = Instant::now();
+        let at = super::clock::now();
         let network = self.network.observe(at, platform::network());
         Activity { disk, network }
     }
@@ -367,6 +367,26 @@ mod tests {
             )
             .unwrap();
         assert_eq!(settled.total.incoming, Some(10.0));
+    }
+
+    #[test]
+    fn reappearance_never_bridges_a_missing_device_or_a_failed_scan() {
+        let mut baseline = Baseline::default();
+        let start = Instant::now();
+        let mut observe = |t, rows| baseline.observe(start + Duration::from_secs(t), rows);
+        let disk = |n| sample(vec![record("disk0", 1, n, n)]);
+        let first = observe(0, disk(10)).unwrap();
+        observe(1, sample(vec![]));
+        let back = observe(2, disk(20)).unwrap();
+        assert_ne!(first.devices[0].key, back.devices[0].key);
+        assert_eq!(back.total.incoming, None);
+        assert!(observe(3, None).is_none());
+        let recovered = observe(4, disk(30)).unwrap();
+        assert_ne!(back.devices[0].key, recovered.devices[0].key);
+        assert_eq!(recovered.total.incoming, None);
+        let later = observe(65, disk(152)).unwrap();
+        assert_eq!(later.devices[0].key, recovered.devices[0].key);
+        assert_eq!(later.total.incoming, Some(2.0));
     }
 
     #[test]

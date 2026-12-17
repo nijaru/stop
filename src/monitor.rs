@@ -2,6 +2,7 @@
 //! and the history timeline, so a stalled terminal cannot drop observations.
 
 mod activity;
+mod clock;
 mod cpu_sensors;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod energy;
@@ -93,7 +94,7 @@ fn collect(
     });
     let mut traffic = activity::Sampler::default();
     let mut capacity = Filesystems::Unavailable;
-    let mut refresh_capacity = Instant::now();
+    let mut refresh_capacity = clock::now();
     let mut gpu = gpu::Sampler::default();
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     let mut energy = energy::Subscription::new();
@@ -105,7 +106,7 @@ fn collect(
     let hostname = sysinfo::System::host_name().filter(|name| !name.is_empty());
     let mut next = Instant::now();
     loop {
-        let at = Instant::now();
+        let at = clock::now();
         let data = sampler.sample()?;
         let activity = traffic.sample();
         // Snapshot the request without holding the lock over native reads.
@@ -166,7 +167,7 @@ fn collect(
             refresh_capacity = at + CAPACITY_PERIOD;
         }
         let (mut memory, counters) = storage::memory();
-        memory.swap_rates = swap.update(Instant::now(), counters);
+        memory.swap_rates = swap.update(clock::now(), counters);
         let graphics = gpu.sample(graphs, gpu_details.then_some(&data));
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         let graphics = {
@@ -244,7 +245,7 @@ fn interact(
     let mut app = App::default();
     let mut changed = true;
     let mut scroll_end = 0;
-    let started = Instant::now();
+    let started = clock::now();
     loop {
         if cancel.interrupted() {
             return Err(StopError::Interrupted);
@@ -260,7 +261,8 @@ fn interact(
             app.observe(reading);
             changed = true;
         }
-        let stale = app.reading.as_ref().map_or(started, |r| r.at).elapsed() >= 3 * PERIOD;
+        let stale = clock::now().duration_since(app.reading.as_ref().map_or(started, |r| r.at))
+            >= 3 * PERIOD;
         changed |= stale != app.stale;
         app.stale = stale;
         if changed {
