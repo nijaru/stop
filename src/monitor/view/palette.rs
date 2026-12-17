@@ -15,7 +15,7 @@ enum Depth {
 }
 
 static DEPTH: LazyLock<Depth> = LazyLock::new(|| {
-    // Merino Dark’s accents are intended for dark backgrounds. If the
+    // The dashboard accents are intended for dark backgrounds. If the
     // terminal advertises a light one, let its own palette supply contrast.
     if std::env::var("COLORFGBG").is_ok_and(|value| light_background(&value)) {
         return Depth::Ansi;
@@ -48,32 +48,35 @@ fn depth(term: &str, colorterm: &str, count: u16) -> Depth {
 #[derive(Clone, Copy)]
 pub(super) struct Accent([Color; 2], [Rgb; 2]);
 
-// Merino Dark accents. The terminal still owns the background and text.
+// Saturated low values and brighter peaks. Text and background stay terminal-native.
 pub(super) const CPU: Accent = Accent(
     [Color::Blue, Color::LightBlue],
-    [[88, 166, 255], [121, 192, 255]],
+    [[57, 132, 255], [101, 223, 255]],
 );
 pub(super) const RAM: Accent = Accent(
     [Color::Magenta, Color::LightMagenta],
-    [[188, 140, 255], [210, 168, 255]],
+    [[144, 92, 255], [218, 154, 255]],
 );
 pub(super) const GPU: Accent = Accent(
     [Color::Green, Color::LightGreen],
-    [[63, 185, 80], [86, 211, 100]],
+    [[25, 184, 137], [101, 255, 178]],
 );
 pub(super) const READ: Accent = Accent(
     [Color::Yellow, Color::LightYellow],
-    [[210, 153, 34], [227, 179, 65]],
+    [[235, 149, 47], [255, 209, 102]],
 );
 pub(super) const WRITE: Accent = Accent(
     [Color::Red, Color::LightRed],
-    [[255, 123, 114], [255, 161, 152]],
+    [[239, 101, 101], [255, 153, 128]],
 );
 pub(super) const RX: Accent = Accent(
     [Color::Cyan, Color::LightCyan],
-    [[57, 197, 207], [86, 212, 221]],
+    [[22, 186, 188], [101, 245, 236]],
 );
-pub(super) const TX: Accent = CPU;
+pub(super) const TX: Accent = Accent(
+    [Color::Blue, Color::LightBlue],
+    [[101, 117, 255], [168, 184, 255]],
+);
 
 impl Accent {
     pub fn gradient(self, enabled: bool) -> Gradient {
@@ -113,7 +116,7 @@ impl Gradient {
         let [r, g, b] = [0, 1, 2].map(|i| {
             let start = f32::from(low[i]);
             let value = start + (f32::from(high[i]) - start) * level;
-            (value * (1. - 0.4 * age)).round() as u8
+            (value * (1. - 0.2 * age)).round() as u8
         });
         let color = if matches!(depth, Depth::Truecolor) {
             Color::Rgb(r, g, b)
@@ -174,9 +177,9 @@ fn depth_uses_advertised_color_support_even_without_colorterm_over_ssh() {
 #[test]
 fn height_and_age_vary_independently_without_setting_a_background() {
     let rgb = Gradient(Some((CPU, Depth::Truecolor)));
-    assert_eq!(rgb.at(0., 0.), Style::new().fg(Color::Rgb(88, 166, 255)));
-    assert_eq!(rgb.at(0.5, 0.), Style::new().fg(Color::Rgb(105, 179, 255)));
-    assert_eq!(rgb.at(1., 1.), Style::new().fg(Color::Rgb(73, 115, 153)));
+    assert_eq!(rgb.at(0., 0.), Style::new().fg(Color::Rgb(57, 132, 255)));
+    assert_eq!(rgb.at(0.5, 0.), Style::new().fg(Color::Rgb(79, 178, 255)));
+    assert_eq!(rgb.at(1., 1.), Style::new().fg(Color::Rgb(81, 178, 204)));
     let indexed = Gradient(Some((CPU, Depth::Indexed)));
     assert!(matches!(indexed.at(1., 0.).fg, Some(Color::Indexed(_))));
     assert_ne!(indexed.at(1., 0.), indexed.at(1., 1.));

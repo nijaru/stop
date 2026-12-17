@@ -116,8 +116,8 @@ or the process’s peak, whichever is higher. A dash means stop couldn’t
 verify the process’s identity. On desktop, CPU and RAM values use the
 same colors as their charts.
 
-The dashboard uses accents inspired by Merino Dark. Processes that use
-more memory show a brighter shade of violet in the RAM column.
+Processes that use more memory show a brighter shade of violet in the
+RAM column.
 CPU, GPU, and RAM graphs use brighter colors higher up and dim older
 samples toward the left. Swap, cache, and I/O use one hue per trace.
 stop uses smooth gradients on truecolor terminals, approximates them with
