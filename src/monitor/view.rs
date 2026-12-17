@@ -52,8 +52,10 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
         let (notice, input) = top(area, area.height - u16::from(searching));
         let message = if searching || area.height >= MIN_HEIGHT {
             "Resize to 24 × 9"
+        } else if app.at_overview() {
+            "Resize to 24 × 9\nq quit"
         } else {
-            "Resize to 24 × 9\nb back · q quit"
+            "Resize to 24 × 9\nq back · ^C quit"
         };
         frame.render_widget(Paragraph::new(message).wrap(Wrap { trim: true }), notice);
         // A phone's keyboard can temporarily push the overview off-screen.
@@ -542,7 +544,8 @@ fn key_guide(frame: &mut Frame, area: Rect, offset: usize) -> usize {
         ("Esc / b", "Go back"),
         ("", "Anywhere outside filter"),
         ("?", "Toggle help"),
-        ("q", "Quit"),
+        ("q", "Back; quit at top"),
+        ("Ctrl-C", "Quit"),
     ];
     let columns = body.width >= 52;
     let count = if columns {
@@ -650,7 +653,7 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool) {
     } else if app.gpu_offset().is_some() {
         vec![Line::styled("↑↓ scroll  b back  ? q", MUTED)]
     } else if app.graphs() {
-        vec![Line::styled("c CPUs v GPU b back ? q", MUTED)]
+        vec![Line::styled("c CPUs v GPU q back ?", MUTED)]
     } else if !app.filter.is_empty() {
         let hint = if width < 32 {
             "Esc clear  ?"

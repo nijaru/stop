@@ -213,6 +213,7 @@ fn interact(
                     if key.code == KeyCode::Char('q')
                         && key.modifiers.is_empty()
                         && !app.searching()
+                        && app.at_overview()
                     {
                         return Ok(());
                     }

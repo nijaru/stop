@@ -686,7 +686,7 @@ impl App {
         {
             return false;
         }
-        if self.help_offset.is_none() && matches!(self.focus, Focus::Overview) {
+        if self.at_overview() {
             if max == 0 {
                 return false;
             }
@@ -786,7 +786,11 @@ impl App {
         true
     }
 
-    pub fn key(&mut self, key: KeyEvent) -> bool {
+    pub fn at_overview(&self) -> bool {
+        self.help_offset.is_none() && matches!(self.focus, Focus::Overview)
+    }
+
+    pub fn key(&mut self, mut key: KeyEvent) -> bool {
         if key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
@@ -816,6 +820,9 @@ impl App {
                 _ => return false,
             }
             return true;
+        }
+        if key.code == KeyCode::Char('q') && key.modifiers.is_empty() {
+            key.code = KeyCode::Char('b');
         }
         if self.help_offset.is_some() {
             if matches!(key.code, KeyCode::Esc | KeyCode::Char('?' | 'b')) {

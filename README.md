@@ -60,7 +60,8 @@ look up keys without leaving the current view.
 | `f` in disk activity | Show filesystem capacity; ↑ / ↓ selects a mount |
 | Esc or `b` | Go back (from capacity, return to disk activity) |
 | `?` | Open or close the key guide; ↑ / ↓ scrolls, Esc returns to the current view |
-| `q` or Ctrl-C | Quit |
+| `q` | Go back one level, or quit from the overview |
+| Ctrl-C | Quit from any view |
 
 The CPU and RAM graphs show the last minute, with newer data to the right.
 They use a fixed 0–100% scale and keep peaks when space is tight. A faint

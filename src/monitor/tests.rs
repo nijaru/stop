@@ -1553,6 +1553,23 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
 }
 
 #[test]
+fn q_backs_out_one_level_and_remains_text_during_search() {
+    let mut app = App::default();
+    for c in ['g', 'c', '?'] {
+        key(&mut app, KeyCode::Char(c));
+    }
+    key(&mut app, KeyCode::Char('q'));
+    assert!(app.cpu_offset().is_some());
+    key(&mut app, KeyCode::Char('q'));
+    assert!(app.graphs() && !app.at_overview());
+    key(&mut app, KeyCode::Char('q'));
+    assert!(app.at_overview());
+    key(&mut app, KeyCode::Char('/'));
+    key(&mut app, KeyCode::Char('q'));
+    assert_eq!(app.filter, "q");
+}
+
+#[test]
 fn expanded_charts_fill_from_baseline_and_show_current_and_peak_readings() {
     let mut app = App::default();
     let mut timeline = Timeline::default();
@@ -1564,12 +1581,21 @@ fn expanded_charts_fill_from_baseline_and_show_current_and_peak_readings() {
         );
     }
     key(&mut app, KeyCode::Char('g'));
-    let wide = draw(&app, 110, 30);
-    assert!(wide[1].starts_with("CPU ─") && wide[1].contains("60s → now ┬"));
-    assert!(wide[2].contains("Now") && wide[3].contains("0.0%"));
-    assert!(wide[5].contains("Peak 100.0%"));
-    assert!(wide.iter().any(|row| row.contains("12.0 GiB used")));
-    assert!(wide.iter().any(|row| row.contains("16.0 GiB total")));
+    let tall = draw(&app, 110, 68);
+    assert!(tall[1].starts_with("CPU  0.0%") && tall[1].contains("Peak 100.0%"));
+    assert!(
+        tall.iter()
+            .any(|row| row.starts_with("RAM  12.0 / 16.0 GiB"))
+    );
+    assert!(
+        tall.iter()
+            .filter(|row| row.starts_with("  0%"))
+            .all(|row| row.ends_with(braille))
+    );
+
+    let wide = draw(&app, 74, 30);
+    assert!(wide[1].contains("CPU  0.0%") && wide[1].contains("RAM  12.0 / 16.0 GiB"));
+    assert_eq!(wide[1].matches("60s → now").count(), 2);
 
     // Two adjacent cells: a full right half, then a missing left half
     // and a measured zero on the final dot. No interpolation bridges them.
@@ -1588,6 +1614,7 @@ fn expanded_charts_fill_from_baseline_and_show_current_and_peak_readings() {
         .iter()
         .position(|row| row.starts_with("  0%  "))
         .unwrap();
+    assert_eq!(wide[bottom].matches("  0%  ").count(), 2);
     assert_eq!(columns(bottom), "⢸⢀", "{wide:?}");
 }
 

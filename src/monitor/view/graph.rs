@@ -10,7 +10,6 @@ use super::super::state::{App, HISTORY_SECS, History, Metric};
 use super::{BOLD, MUTED, across, compact_bytes, cpus, measurement, palette, title_line, top};
 
 const SCALE_WIDTH: u16 = 6;
-const SUMMARY_WIDTH: u16 = 17;
 pub(super) const TRACK: char = '▁';
 pub(super) const INLINE_LABEL_WIDTH: u16 = 12;
 
@@ -166,13 +165,21 @@ pub(super) fn memory_line(
     frame.render_widget(Paragraph::new(line), area);
 }
 
-pub(super) fn charts(frame: &mut Frame, area: Rect, app: &App, color: bool) {
-    let (cpu, ram) = if area.width >= 64 {
+fn charts(frame: &mut Frame, area: Rect, app: &App, color: bool) {
+    // Terminal cells are roughly twice as tall as they are wide.
+    let side_by_side = area.width >= 64 && area.width / 2 >= area.height;
+    let (mut cpu, ram) = if side_by_side {
         let (left, _, right) = across(area, (area.width - 2) / 2, 2);
         (left, right)
     } else {
         top(area, area.height / 2)
     };
+    let height = ram.height.saturating_sub(1);
+    let budget = (height / 2).min(height.saturating_sub(4)).min(6);
+    let ram = memory_footer(frame, ram, app, color, budget);
+    if side_by_side {
+        cpu.height = ram.height;
+    }
     system(
         frame,
         cpu,
@@ -358,49 +365,12 @@ pub(super) fn system(
     let window = format!("{HISTORY_SECS}s");
     let timeline = format!("{window} → now");
 
-    // Leave at least 30 plot columns (60 dots after the scale) before using a
-    // separate readout. It takes width, not rows from the process table.
-    let with_summary = area.height >= 7 && area.width >= SCALE_WIDTH + 30 + 1 + SUMMARY_WIDTH;
-    let (panel, divider, summary) = if with_summary {
-        across(area, area.width - SUMMARY_WIDTH - 1, 1)
-    } else {
-        across(area, area.width, 0)
-    };
-    let (heading, graph) = top(panel, 1);
-    // Split after reserving the readout so every memory plot has the same time axis.
-    let graph = if matches!(kind, SystemChart::Ram) && graph.height > 4 {
-        let budget = (graph.height / 2).min(graph.height - 4).min(6);
-        memory_footer(frame, graph, app, color, budget)
-    } else if align_traces {
+    let (heading, graph) = top(area, 1);
+    let graph = if align_traces && graph.height < 4 {
         across(graph, SCALE_WIDTH, 0).2
     } else {
         graph
     };
-    if with_summary {
-        panel_title(frame, heading, name, &timeline, style);
-    } else {
-        let mut value = ram.map_or_else(
-            || percent(now),
-            |ram| usage(ram.memory_used_bytes, ram.memory_total_bytes),
-        );
-        let label = format!("{name}  ");
-        let room = usize::from(heading.width).saturating_sub(label.width() + timeline.width());
-        if ram.is_some()
-            && let Some(now) = now
-        {
-            let utilization = format!("  {now:.0}%");
-            if value.width() + utilization.width() < room {
-                value.push_str(&utilization);
-            }
-        }
-        let suffix = if value.width() < room {
-            &timeline
-        } else {
-            &window
-        };
-        title_line(frame, heading, measurement(&label, &value, style), suffix);
-    }
-
     let peaks = percent_plot(
         frame,
         graph,
@@ -408,10 +378,30 @@ pub(super) fn system(
         Some(metric),
         gauge.accent.gradient(color),
     );
-    if with_summary {
-        let peak = peaks.iter().flatten().copied().reduce(f32::max);
-        readout(frame, divider, summary, now, peak, ram, style);
+    let mut value = ram.map_or_else(
+        || percent(now),
+        |ram| usage(ram.memory_used_bytes, ram.memory_total_bytes),
+    );
+    let label = format!("{name}  ");
+    let room = usize::from(heading.width).saturating_sub(label.width() + timeline.width());
+    if ram.is_some()
+        && let Some(now) = now
+    {
+        let utilization = format!("  {now:.0}%");
+        if value.width() + utilization.width() < room {
+            value.push_str(&utilization);
+        }
     }
+    let peak = peaks.into_iter().flatten().reduce(f32::max);
+    let with_peak = format!("Peak {}  {timeline}", percent(peak));
+    let suffix = if label.width() + value.width() + with_peak.width() < usize::from(heading.width) {
+        &with_peak
+    } else if value.width() < room {
+        &timeline
+    } else {
+        &window
+    };
+    title_line(frame, heading, measurement(&label, &value, style), suffix);
 }
 
 pub(super) fn percent_plot(
@@ -446,15 +436,6 @@ fn usage(used: u64, total: u64) -> String {
     } else {
         format!("{used} {used_unit} / {total} {total_unit}")
     }
-}
-
-fn panel_title(frame: &mut Frame, area: Rect, name: &str, window: &str, style: Style) {
-    let rule = "─".repeat(usize::from(area.width) - name.width() - window.width() - 3);
-    let line = Line::from(vec![
-        Span::styled(name, style.patch(BOLD)),
-        Span::styled(format!(" {rule} {window} "), MUTED),
-    ]);
-    frame.render_widget(Paragraph::new(line), area);
 }
 
 fn scale(frame: &mut Frame, axis: Rect) {
@@ -568,45 +549,4 @@ fn braille(left: usize, right: usize) -> char {
     // fills upward from the bottom dots, numbered 7 and 8.
     let mask = [0, 0x40, 0x44, 0x46, 0x47][left] | [0, 0x80, 0xa0, 0xb0, 0xb8][right];
     char::from_u32(0x2800 + mask).expect("eight-dot Braille mask")
-}
-
-fn readout(
-    frame: &mut Frame,
-    divider: Rect,
-    area: Rect,
-    now: Option<f32>,
-    peak: Option<f32>,
-    ram: Option<&SystemMetrics>,
-    accent: Style,
-) {
-    let buf = frame.buffer_mut();
-    for row in 0..divider.height {
-        buf[(divider.x, divider.y + row)]
-            .set_char(if row == 0 { '┬' } else { '│' })
-            .set_style(MUTED);
-    }
-    buf.set_string(area.x, area.y, "─".repeat(usize::from(area.width)), MUTED);
-    let (_, area) = top(area, 1);
-    let width = usize::from(area.width) - 1;
-    let filled = now.map_or(0, |v| quantize(v, width));
-    let meter = Line::from(vec![
-        Span::styled("━".repeat(filled), accent),
-        Span::styled("┄".repeat(width - filled), MUTED),
-    ]);
-    let mut lines = vec![
-        Line::styled("Now", MUTED),
-        Line::styled(percent(now), accent.patch(BOLD)),
-        meter,
-        Line::raw(format!("Peak {}", percent(peak))),
-    ];
-    if let Some(ram) = ram {
-        let (used, used_unit) = format_bytes_parts(ram.memory_used_bytes);
-        let (total, total_unit) = format_bytes_parts(ram.memory_total_bytes);
-        lines.push(Line::raw(format!("{used} {used_unit} used")));
-        lines.push(Line::styled(format!("{total} {total_unit} total"), MUTED));
-    }
-    frame.render_widget(
-        Paragraph::new(lines),
-        Rect::new(area.x + 1, area.y, area.width - 1, area.height),
-    );
 }
