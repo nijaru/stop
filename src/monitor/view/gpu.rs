@@ -121,8 +121,12 @@ fn watts(mw: u32) -> String {
     }
 }
 
-fn sensor_lines(s: &super::super::gpu::Sensors, width: usize) -> Vec<String> {
-    let mut fields = Vec::new();
+fn sensor_lines(
+    s: &super::super::gpu::Sensors,
+    memory: Option<String>,
+    width: usize,
+) -> Vec<String> {
+    let mut fields: Vec<_> = memory.into_iter().collect();
     let mut add = |label: &str, value: String| fields.push(format!("{label} {value}"));
     if let Some(v) = s.power_mw {
         add("Power", watts(v));
@@ -184,19 +188,20 @@ pub(super) fn render(
                 }
                 let busy = (Line::raw(usage_label), metric(Counter::Busy));
                 let memory = memory_label(&gpu.memory, width, Style::default());
-                if matches!(gpu.memory, Memory::Dedicated { .. }) {
-                    lines.push(busy);
-                    lines.push((memory, metric(Counter::Vram)));
-                } else {
-                    lines.push((memory, None));
-                    lines.push(busy);
-                }
+                let dedicated = matches!(gpu.memory, Memory::Dedicated { .. });
                 if !app.graphs() {
+                    let shared = (!dedicated).then(|| memory.to_string());
                     lines.extend(
-                        sensor_lines(&gpu.sensors, width)
+                        sensor_lines(&gpu.sensors, shared, width)
                             .into_iter()
                             .map(|line| (Line::raw(line), None)),
                     );
+                } else if !dedicated {
+                    lines.push((memory.clone(), None));
+                }
+                lines.push(busy);
+                if dedicated {
+                    lines.push((memory, metric(Counter::Vram)));
                 }
                 if !app.graphs() && !gpu.clients.is_empty() {
                     lines.push((Line::styled("    PID   SM   VRAM Name", MUTED), None));

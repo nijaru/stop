@@ -269,10 +269,7 @@ pub(super) fn render(
     let gap = if columns > 1 { 2 } else { 0 };
     let space = column_width - name_width - 8 - temp_width - gap;
     let clocks = space >= 20 && temps.mhz.iter().any(Option::is_some);
-    let space = space - if clocks { 9 } else { 0 };
-    let meter = if space >= 42 { (space / 3).min(24) } else { 0 };
-    let width = space - meter - usize::from(meter > 0);
-    let style = CPU.style(color);
+    let width = space - if clocks { 9 } else { 0 };
     for (i, (name, value)) in cpus[offset..last].iter().enumerate() {
         let index = offset + i;
         let x = body.x + (i / height * column_width) as u16;
@@ -293,20 +290,6 @@ pub(super) fn render(
         let buf = frame.buffer_mut();
         buf.set_string(x, baseline, fit(&name, name_width), Style::new());
         let mut current = plot.right() + 1;
-        if meter > 0 {
-            let filled = value.map_or(0, |n| (n * meter as f32 / 100.0).round() as usize);
-            for j in 0..meter {
-                let (glyph, ink) = if j < filled {
-                    ('█', style)
-                } else {
-                    ('·', MUTED)
-                };
-                buf[(current + j as u16, baseline)]
-                    .set_char(glyph)
-                    .set_style(ink);
-            }
-            current += meter as u16 + 1;
-        }
         if clocks {
             let clock =
                 temps.mhz[index].map_or_else(|| "       —".into(), |n| format!("{n:>4} MHz"));

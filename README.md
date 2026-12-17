@@ -103,7 +103,7 @@ the busiest observed CPU in its group. With space to the right, `Max` shows
 the busiest logical CPU’s **current** usage, not the window’s peak.
 Press `c` for the history and current usage of each logical CPU.
 History starts when the dashboard opens. Each CPU gets the same plot
-height. Wide terminals also show a meter for current load.
+height.
 The graph view and wide overview also show the host name, uptime, and
 1-, 5-, and 15-minute load averages.
 

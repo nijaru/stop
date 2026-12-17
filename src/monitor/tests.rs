@@ -1063,7 +1063,8 @@ fn cpu_history_precedes_focus_and_follows_names_across_reordering() {
     );
     let wide = draw(&app, 140, 40);
     let core = wide.iter().find(|row| row.starts_with("│ cpu1 ")).unwrap();
-    assert!(core.contains('█') && core.contains(braille));
+    assert!(core.contains(braille) && core.contains("100.0%"));
+    assert!(!core.contains(['█', '·']));
     assert_eq!(draw(&app, 45, 37), phone);
 }
 
@@ -1492,7 +1493,9 @@ fn gpu_sparkline_keeps_its_columns_when_usage_changes() {
             .any(|row| row.contains("Shared RAM 1.0G  0.23W") && row.contains("Apple M3 Max"))
     );
     key(&mut app, KeyCode::Char('v'));
-    assert!(draw(&app, 45, 37).join("\n").contains("Power 0.23W"));
+    let detail = draw(&app, 45, 37);
+    assert!(detail[2].contains("Shared RAM 1.0G  Power 0.23W"));
+    assert!(detail[3].starts_with("╭─GPU usage"));
 }
 
 #[test]
