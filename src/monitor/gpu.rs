@@ -112,11 +112,16 @@ pub(super) enum Memory {
 pub(super) struct Sampler(platform::Sampler);
 
 impl Sampler {
-    pub fn sample(&mut self, details: Option<&stop::collector::Collection>) -> Reading {
+    pub fn sample(
+        &mut self,
+        graphs: bool,
+        clients: Option<&stop::collector::Collection>,
+    ) -> Reading {
+        let sensors = graphs || clients.is_some();
         #[cfg(target_os = "linux")]
-        return self.0.sample(details);
+        return self.0.sample(sensors, clients);
         #[cfg(not(target_os = "linux"))]
-        self.0.sample(details.is_some())
+        self.0.sample(sensors)
     }
 }
 

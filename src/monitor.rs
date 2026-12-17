@@ -41,6 +41,7 @@ enum ViewRequest {
     #[default]
     None,
     Command(Identity),
+    Graphs,
     Cpus,
     Gpu,
 }
@@ -123,7 +124,8 @@ fn collect(
             .iter()
             .map(|cpu| (cpu.name().to_owned(), load(cpu)))
             .collect();
-        let cpu_details = matches!(view, ViewRequest::Cpus);
+        let graphs = matches!(view, ViewRequest::Graphs);
+        let cpu_details = graphs || matches!(view, ViewRequest::Cpus);
         let mut cpu_sensors = if cpu_details {
             sensors.sample(&cpus)
         } else {
@@ -165,7 +167,7 @@ fn collect(
         }
         let (mut memory, counters) = storage::memory();
         memory.swap_rates = swap.update(Instant::now(), counters);
-        let graphics = gpu.sample(gpu_details.then_some(&data));
+        let graphics = gpu.sample(graphs, gpu_details.then_some(&data));
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         let graphics = {
             use io_kit::temperature::{Domain, hottest};
@@ -187,7 +189,9 @@ fn collect(
                     device.sensors.power_mw = power.gpu_mw;
                     device.sensors.graphics_mhz = power.graphics_mhz;
                 }
-                if gpu_details && let Some(info) = &cpu_sensors.info {
+                if (graphs || gpu_details)
+                    && let Some(info) = &cpu_sensors.info
+                {
                     device.sensors.temp_c =
                         hottest(&info.model, Domain::Gpu).and_then(|c| u32::try_from(c).ok());
                 }
@@ -294,6 +298,8 @@ fn interact(
                                 ViewRequest::Cpus
                             } else if app.gpu_offset().is_some() {
                                 ViewRequest::Gpu
+                            } else if app.graphs() {
+                                ViewRequest::Graphs
                             } else {
                                 ViewRequest::None
                             };

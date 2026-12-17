@@ -1187,6 +1187,7 @@ fn cpu_groups_follow_native_slots_and_keep_unknowns() {
         assert!(screen.contains(field), "{screen}");
     }
     assert!(screen.find("cpu2").unwrap() < screen.find("cpu0").unwrap());
+    assert!(screen.contains("├─Efficiency") && !screen.contains("1–2/2"));
     let (_, end) = draw_with_scroll(&app, 24, 9);
     assert!(app.scroll(KeyEvent::new(KeyCode::End, KeyModifiers::NONE), end));
     assert!(draw(&app, 24, 9).join("\n").contains("cpu0"));
@@ -1911,7 +1912,10 @@ fn gpu_sensors_wrap_without_replacing_charts_or_inventing_missing_values() {
         name: "Adapter".into(),
         busy: Some(87),
         memory: Memory::DedicatedUnknown,
-        engines: vec![],
+        engines: vec![super::gpu::Engine {
+            name: "Encoder",
+            busy: 12,
+        }],
         clients: vec![super::gpu::Client {
             pid: 123,
             name: "job".into(),
@@ -1927,9 +1931,12 @@ fn gpu_sensors_wrap_without_replacing_charts_or_inventing_missing_values() {
             memory_mhz: None,
         },
     }]);
+    sample.history.set_cpus(vec![("cpu0".into(), Some(25.))]);
     timeline.observe(&mut app, sample);
     key(&mut app, KeyCode::Char('g'));
-    assert!(!draw(&app, 110, 50).join("\n").contains("157.5W"));
+    let dashboard = draw(&app, 110, 50).join("\n");
+    assert!(dashboard.contains("GPU usage 87%  157.5W  72°C  2130MHz"));
+    assert!(!dashboard.contains("Encoder") && !dashboard.contains("job"));
     key(&mut app, KeyCode::Char('v'));
     for width in [24, 45, 110] {
         let page = draw(&app, width, 37).join("\n");
@@ -1939,12 +1946,18 @@ fn gpu_sensors_wrap_without_replacing_charts_or_inventing_missing_values() {
             "Limit 300.0W",
             "Temp 72°C",
             "Fan 0%",
-            "Core 2130 MHz",
+            "Core 2130MHz",
             "123   0%      — job",
         ] {
             assert!(page.contains(value), "{page}");
         }
         assert!(!page.contains("Mem "));
+        let row = |label: &str| page.lines().position(|line| line.contains(label)).unwrap();
+        let usage = row("GPU usage");
+        let engine = row("Encoder");
+        let clients = row("PID");
+        assert!(row("Power") < usage && usage < engine && engine < clients);
+        assert!(engine - usage > clients - engine, "{page}");
     }
 }
 
@@ -2208,6 +2221,7 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
         }
         assert!(left.contains("Logical CPUs") && left.contains("cpu15"));
         assert!(!left.contains("Swap") && !left.contains("Cache"));
+        assert!(!right.contains("Decoder") && !right.contains("Encoder"));
         let mut rest = right.as_str();
         for label in [
             "RAM",
@@ -2215,7 +2229,7 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
             "Cache",
             "RTX 4090",
             "GPU usage 60%",
-            "Decoder 73%",
+            "VRAM 22.0 / 24.0 GiB",
         ] {
             rest = rest
                 .split_once(label)
@@ -2307,7 +2321,7 @@ fn expanded_charts_fill_from_baseline_and_show_current_and_peak_readings() {
 
     let wide = draw(&app, 82, 30);
     assert!(wide[1].contains("CPU  0.0%") && wide[1].contains("RAM  12.0 / 16.0 GiB"));
-    assert_eq!(wide[1].matches("60s → now").count(), 2);
+    assert_eq!(wide[1].matches("60s → now").count(), 1);
 
     // Two adjacent cells: a full right half, then a missing left half
     // and a measured zero on the final dot. No interpolation bridges them.

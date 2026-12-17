@@ -317,12 +317,22 @@ pub(super) fn render(
                 }
                 caption.push_str(&format!("  {n}MHz"));
             }
-            let range = format!(
-                "{}–{}/{}",
-                start * columns + 1,
-                (stop * columns).min(indices.len()),
-                indices.len()
-            );
+            if framed && y > list.y {
+                // Reuse the second heading as a divider instead of taking
+                // a row from either group's histories.
+                let divider = format!("├{}┤", "─".repeat(usize::from(area.width - 2)));
+                frame.buffer_mut().set_string(area.x, y, divider, MUTED);
+            }
+            let range = if start == 0 && stop == count {
+                String::new()
+            } else {
+                format!(
+                    "{}–{}/{}",
+                    start * columns + 1,
+                    (stop * columns).min(indices.len()),
+                    indices.len()
+                )
+            };
             title(
                 frame,
                 Rect::new(list.x, y, list.width, 1),
@@ -398,8 +408,8 @@ fn summary(
             .map_or_else(|| "—".into(), |p| format!("{p}%"));
         fields.push(format!("Bat {percent}  {}", battery.status.unwrap_or("—")));
     }
-    fields.extend(load);
     fields.extend(s.power_policy.clone());
+    fields.extend(load);
     for (i, line) in super::field_rows(fields, area.width.into())
         .into_iter()
         .take(area.height.into())

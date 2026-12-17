@@ -26,8 +26,8 @@ pub(super) fn expanded(frame: &mut Frame, area: Rect, app: &App, color: bool) {
     {
         let area = super::host::split(frame, area, host);
         let width = (area.width - 2) / 2;
-        let gpu = app.recent_gpus().is_some();
-        let core_width = if gpu { width } else { area.width };
+        let gpu = super::gpu::busiest(app);
+        let core_width = if gpu.is_some() { width } else { area.width };
         let lower = cpus::dashboard_height(core_width, area.height, reading.cpus().len());
         let (upper, lower) = top(area, area.height - lower);
         let (cpu, _, ram) = across(upper, width, 2);
@@ -53,10 +53,10 @@ pub(super) fn expanded(frame: &mut Frame, area: Rect, app: &App, color: bool) {
             false,
         );
 
-        let cores = if gpu {
+        let cores = if let Some(gpu) = gpu {
             let (cores, _, graphics) = across(lower, width, 2);
             let graphics = super::desktop_panel(frame, graphics);
-            super::gpu::render(frame, graphics, app, 0, color);
+            super::gpu::dashboard(frame, graphics, app, gpu, color);
             cores
         } else {
             lower
@@ -489,8 +489,13 @@ pub(super) fn system(
         percent_plot(frame, plot, app, Some(metric), gauge.accent.gradient(color));
         return;
     }
-    let window = format!("{}s", app.window_secs());
-    let timeline = format!("{window} → now");
+    // The compact overview and CPU detail already name the window in
+    // their page heading. On g the CPU chart carries it for all panels.
+    let timeline = if app.graphs() && matches!(kind, SystemChart::Cpu) {
+        format!("{}s → now", app.window_secs())
+    } else {
+        String::new()
+    };
 
     let (heading, graph) = top(area, 1);
     let graph = if align_traces && graph.height < 4 {
@@ -513,11 +518,18 @@ pub(super) fn system(
     let room = usize::from(heading.width).saturating_sub(label.width() + timeline.width());
     if matches!(kind, SystemChart::Cpu)
         && app.cpu_offset().is_none()
-        && let Some(mw) = app.reading.as_ref().and_then(|r| r.cpu_sensors.cpu_mw)
+        && let Some(s) = app.reading.as_ref().map(|r| &r.cpu_sensors)
     {
-        let power = format!("  {}", super::watts(mw));
-        if value.width() + power.width() < room {
-            value.push_str(&power);
+        let power = s
+            .cpu_mw
+            .map(super::watts)
+            .or_else(|| s.package_w.map(|n| format!("{n:.1}W")));
+        let temperature = s.die_c.or(s.package).map(|n| format!("{n}°C"));
+        for item in [power, temperature].into_iter().flatten() {
+            if value.width() + 2 + item.width() < room {
+                value.push_str("  ");
+                value.push_str(&item);
+            }
         }
     }
     if ram.is_some()
@@ -531,13 +543,12 @@ pub(super) fn system(
     let peak = peaks.into_iter().flatten().reduce(f32::max);
     let with_peak = format!("Peak {}  {timeline}", percent(peak));
     let suffix = if matches!(kind, SystemChart::Cpu)
-        && label.width() + value.width() + with_peak.width() < usize::from(heading.width)
+        && peak > now
+        && label.width() + value.width() + with_peak.trim_end().width() < usize::from(heading.width)
     {
-        &with_peak
-    } else if value.width() < room {
-        &timeline
+        with_peak.trim_end()
     } else {
-        &window
+        &timeline
     };
     title_line(frame, heading, measurement(&label, &value, style), suffix);
 }

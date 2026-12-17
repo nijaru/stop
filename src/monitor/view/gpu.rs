@@ -36,6 +36,8 @@ pub(super) struct Summary<'a> {
     busy: Option<u8>,
     memory: Option<&'a Memory>,
     power_mw: Option<u32>,
+    temp_c: Option<u32>,
+    clock: Option<u32>,
 }
 
 pub(super) fn busiest(app: &App) -> Option<Summary<'_>> {
@@ -56,6 +58,8 @@ pub(super) fn busiest(app: &App) -> Option<Summary<'_>> {
         busy: current.then_some(device.busy).flatten(),
         memory: current.then_some(&device.memory),
         power_mw: current.then_some(device.sensors.power_mw).flatten(),
+        temp_c: current.then_some(device.sensors.temp_c).flatten(),
+        clock: current.then_some(device.sensors.graphics_mhz).flatten(),
     })
 }
 
@@ -134,12 +138,61 @@ fn sensor_lines(
         add("Fan", format!("{v}%"));
     }
     if let Some(v) = s.graphics_mhz {
-        add("Core", format!("{v} MHz"));
+        add("Core", format!("{v}MHz"));
     }
     if let Some(v) = s.memory_mhz {
-        add("Mem", format!("{v} MHz"));
+        add("Mem", format!("{v}MHz"));
     }
     super::field_rows(fields, width)
+}
+
+// A single stable panel on g. Engine graphs and clients belong on v.
+pub(super) fn dashboard(frame: &mut Frame, area: Rect, app: &App, gpu: Summary<'_>, color: bool) {
+    let (heading, body) = super::top(area, 1);
+    let (status, body) = super::top(body, 1);
+    let (plot, facts) = super::top(body, body.height - 1);
+    let width = usize::from(area.width);
+    let tag = if gpu.count > 1 {
+        format!("GPU {}", gpu.index)
+    } else {
+        "GPU".into()
+    };
+    let name = format!("{tag} · {}", safe(gpu.name));
+    super::title(frame, heading, fit_name(&name, width).trim_end(), "", BOLD);
+    let mut label = format!("GPU usage {}", usage(gpu.busy));
+    for field in [
+        gpu.power_mw.map(watts),
+        gpu.temp_c.map(|n| format!("{n}°C")),
+        gpu.clock.map(|n| format!("{n}MHz")),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if label.width() + 2 + field.width() <= width {
+            label.push_str("  ");
+            label.push_str(&field);
+        }
+    }
+    frame.render_widget(Paragraph::new(label), status);
+    let metric = |counter| gpu.id.map(|id| Metric::Gpu(id, counter));
+    percent_plot(frame, plot, app, metric(Counter::Busy), GPU.gradient(color));
+    let Some(memory) = gpu.memory else {
+        frame.render_widget(Paragraph::new("GPU unavailable").style(MUTED), facts);
+        return;
+    };
+    let text = memory_label(memory, width, GPU.style(color));
+    let start = text.width() + 2;
+    frame.render_widget(Paragraph::new(text), facts);
+    if matches!(memory, Memory::Dedicated { .. }) && start + 6 <= width {
+        let trace = super::across(facts, start as u16, 0).2;
+        history_plot(
+            frame,
+            trace,
+            app,
+            metric(Counter::Vram),
+            GPU.gradient(color),
+        );
+    }
 }
 
 pub(super) fn render(
@@ -164,39 +217,32 @@ pub(super) fn render(
                     name
                 };
                 let metric = |counter| gpu.id.as_deref().map(|id| Metric::Gpu(id, counter));
-                let name = if app.graphs() && i == 0 {
-                    format!("GPU · {name}")
-                } else {
-                    name
-                };
                 lines.push((
                     Line::styled(fit_name(&name, width).trim_end().to_owned(), BOLD),
                     None,
                 ));
-                let mut usage_label = format!("GPU usage {}", usage(gpu.busy));
-                if app.graphs()
-                    && let Some(mw) = gpu.sensors.power_mw
-                {
-                    usage_label.push_str(&format!("  {}", watts(mw)));
-                }
-                let busy = (Line::raw(usage_label), metric(Counter::Busy));
                 let memory = memory_label(&gpu.memory, width, Style::default());
                 let dedicated = matches!(gpu.memory, Memory::Dedicated { .. });
-                if !app.graphs() {
-                    let shared = (!dedicated).then(|| memory.to_string());
-                    lines.extend(
-                        sensor_lines(&gpu.sensors, shared, width)
-                            .into_iter()
-                            .map(|line| (Line::raw(line), None)),
-                    );
-                } else if !dedicated {
-                    lines.push((memory.clone(), None));
-                }
-                lines.push(busy);
+                let shared = (!dedicated).then(|| memory.to_string());
+                lines.extend(
+                    sensor_lines(&gpu.sensors, shared, width)
+                        .into_iter()
+                        .map(|line| (Line::raw(line), None)),
+                );
+                lines.push((
+                    Line::raw(format!("GPU usage {}", usage(gpu.busy))),
+                    metric(Counter::Busy),
+                ));
                 if dedicated {
                     lines.push((memory, metric(Counter::Vram)));
                 }
-                if !app.graphs() && !gpu.clients.is_empty() {
+                for engine in &gpu.engines {
+                    lines.push((
+                        Line::raw(format!("{} {}%", engine.name, engine.busy)),
+                        metric(Counter::Engine(engine.name)),
+                    ));
+                }
+                if !gpu.clients.is_empty() {
                     lines.push((Line::styled("    PID   SM   VRAM Name", MUTED), None));
                     for client in &gpu.clients {
                         let bytes = client
@@ -208,12 +254,6 @@ pub(super) fn render(
                         let name = fit_name(&safe(&client.name), room);
                         lines.push((Line::raw(format!("{prefix} {name}")), None));
                     }
-                }
-                for engine in &gpu.engines {
-                    lines.push((
-                        Line::raw(format!("{} {}%", engine.name, engine.busy)),
-                        metric(Counter::Engine(engine.name)),
-                    ));
                 }
             }
         }
@@ -227,18 +267,6 @@ pub(super) fn render(
     }
     let height = usize::from(area.height);
     let end = lines.len().saturating_sub(height);
-    // The embedded panel cannot scroll. Show the busiest device rather than
-    // cutting off a device or losing the last trace during a collection gap.
-    if app.graphs()
-        && (end > 0
-            || !matches!(app.graphics(), Some(Reading::Devices(devices)) if !devices.is_empty()))
-        && let Some(device) = busiest(app)
-    {
-        let (plot, facts) = super::top(area, area.height - 1);
-        overview(frame, plot, app, device, color, INLINE_LABEL_WIDTH);
-        memory(frame, facts, device, color);
-        return 0;
-    }
     let offset = offset.min(end);
     // Distribute only spare rows. Scrolling still advances by one logical line.
     let mut spare = height.saturating_sub(lines.len());
@@ -246,8 +274,7 @@ pub(super) fn render(
     // Pick one layout for the whole panel. A remainder row must not
     // switch just the last engine to a full-width chart or add an axis.
     let scaled = plots > 0 && spare >= 4 * plots;
-    let framed = !app.graphs()
-        && scaled
+    let framed = scaled
         && spare >= 5 * plots
         && lines
             .iter()
@@ -257,10 +284,27 @@ pub(super) fn render(
             && lines
                 .iter()
                 .any(|(line, metric)| metric.is_some() && line.width() + 5 > width));
+    // Once every plot has its axis and border, give the main utilization
+    // and VRAM histories twice the weight of individual engines.
+    let minimum = if framed {
+        5
+    } else if scaled {
+        4
+    } else {
+        0
+    };
+    let weight = |metric: &Option<Metric<'_>>| match metric {
+        Some(Metric::Gpu(_, Counter::Busy | Counter::Vram)) if scaled => 2,
+        Some(_) => 1,
+        None => 0,
+    };
+    let mut weights = lines.iter().map(|(_, m)| weight(m)).sum::<usize>();
     let mut y = area.y;
     for (line, metric) in lines.into_iter().skip(offset).take(height) {
         let extra = if metric.is_some() {
-            let extra = spare / plots;
+            let share = weight(&metric);
+            let extra = minimum + ((spare - minimum * plots) * share).div_ceil(weights);
+            weights -= share;
             spare -= extra;
             plots -= 1;
             extra as u16

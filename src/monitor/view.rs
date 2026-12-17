@@ -722,11 +722,18 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool, scrollable: 
         let mut hints = action.to_owned();
         if app.filesystem_cursor().is_none() && !detail {
             let room = width - back.len() - 1;
-            for options in [
-                "g graphs  c CPUs  v GPU  d disk  n net  h span",
-                "g c v d n  h span",
-                "h span",
-            ] {
+            let related = if app.graphs() {
+                "c CPUs  v GPU  h span"
+            } else if app.cpu_offset().is_some() {
+                "g graphs  v GPU  h span"
+            } else if app.gpu_offset().is_some() {
+                "g graphs  c CPUs  h span"
+            } else if app.active_resource() == Some(Resource::Disk) {
+                "n net  h span"
+            } else {
+                "d disk  h span"
+            };
+            for options in [related, "h span"] {
                 let label = if action.is_empty() {
                     options.to_owned()
                 } else {

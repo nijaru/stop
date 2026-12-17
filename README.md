@@ -81,8 +81,8 @@ memory. Swap is a percentage of allocated swap at each
 sample, and cache is a percentage of physical RAM. Gaps mean no reading
 or no allocated swap. Press `g` for larger graphs. On roomy terminals,
 CPU and RAM share the top row, with swap and cache inside the RAM panel.
-Logical CPUs and GPU share the bottom row. Without a GPU, logical CPUs
-use the full width.
+Logical CPUs and the busiest GPU share the bottom row. The GPU panel
+shows overall usage and memory. Without a GPU, logical CPUs use the full width.
 If all CPU histories won’t fit, a grid shows current loads instead.
 Use `g`, `c`, `v`, `d`, or `n` to switch directly between monitoring views.
 Repeat the current shortcut or press Esc to go back. If you opened a
@@ -105,7 +105,7 @@ Press `c` for the history and current usage of each logical CPU.
 History starts when the dashboard opens. Each CPU gets the same plot
 height. On Linux and macOS, `User` includes nice time and `Sys` includes
 interrupt time where reported. Both show shares of total CPU time between
-two readings on this page. They stay hidden until a valid interval is available.
+two readings on `c` or `g`. They stay hidden until a valid interval is available.
 
 When the Apple device registry or Linux hybrid CPU counters identify every
 logical CPU as performance or efficiency, each group shows its mean usage
@@ -188,7 +188,8 @@ busiest GPU. The GPU chart sits between CPU and RAM. GPU memory gets its
 own line when there's room. When height is tight, all three charts switch
 to inline sparklines.
 
-Press `v` to see each GPU separately. On Linux, stop reads AMD and Intel
+Press `v` to see each GPU separately, with more space for usage and VRAM
+than for individual engines. On Linux, stop reads AMD and Intel
 cards from DRM sysfs. AMD drivers can report utilization and VRAM. The
 detail page also shows available temperatures, power readings, and clocks,
 including Intel i915 and Xe core clocks. A clock speed isn’t a measure of
@@ -196,11 +197,11 @@ utilization: if the driver exposes no busy counter, usage stays unknown.
 
 On Linux, NVML can report NVIDIA GPU
 utilization, dedicated VRAM, memory I/O, and video encoder and decoder
-utilization. While `v` is open, stop also asks NVML for power draw, enforced
+utilization. While `g` or `v` is open, stop also asks NVML for power draw, enforced
 power limit, GPU temperature, fan 0 speed (% of intended maximum), and
 core and memory clocks. Unsupported sensors are omitted.
 
-Below the sensors, NVIDIA process rows show VRAM and the latest streaming
+Below the graphs on `v`, NVIDIA process rows show VRAM and the latest streaming
 multiprocessor utilization (`SM`) when available. Use ↑ / ↓ to scroll.
 Rows require a current compute or graphics client and a verified process
 birth ID in the host PID namespace. SM readings need two consecutive

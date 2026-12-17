@@ -15,8 +15,11 @@ pub(super) struct Sampler {
 }
 
 impl Sampler {
-    pub(super) fn sample(&mut self, data: Option<&stop::collector::Collection>) -> Reading {
-        let details = data.is_some();
+    pub(super) fn sample(
+        &mut self,
+        details: bool,
+        data: Option<&stop::collector::Collection>,
+    ) -> Reading {
         let nvml = self.nvml.get_or_insert_with(Nvml::init).as_ref().ok();
         let count = nvml.and_then(|api| api.device_count().ok());
         let current = data
