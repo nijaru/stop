@@ -772,7 +772,7 @@ impl App {
         }
         match (key, row.branch) {
             (KeyCode::Right, Branch::Open) => self.move_to(self.cursor() + 1),
-            (KeyCode::Right, Branch::Closed) => {
+            (KeyCode::Right, Branch::Closed(_)) => {
                 let selection = Identity::new(data, process);
                 self.tree.open(process.pid);
                 self.move_to(self.cursor());

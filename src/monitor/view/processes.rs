@@ -73,7 +73,10 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) -> u
         let process = &data.processes[row.index];
         let selected = offset + index == selected;
         if let Some(trace) = cols.trace {
-            if let Some(id) = Identity::new(data, process) {
+            if let Some(totals) = row.branch.totals() {
+                // History belongs to one identity, not a changing set of descendants.
+                trace.right(buf, origin, &format!("Σ {}", totals.count), MUTED);
+            } else if let Some(id) = Identity::new(data, process) {
                 let line = sparkline(
                     history,
                     Metric::ProcessCpu(&id),
@@ -253,7 +256,11 @@ impl Columns {
         }
         let name = display_name(process, row, usize::from(self.name.width));
         self.name.left(buf, at, &name, Style::new());
-        let cpu = match process.cpu_percent {
+        let (usage, memory) = row
+            .branch
+            .totals()
+            .map_or((process.cpu_percent, process.rss_bytes), |t| (t.cpu, t.rss));
+        let cpu = match usage {
             Some(n) if n.is_finite() && n > 0.0 => {
                 let shade = match n {
                     100.0.. => 5,
@@ -268,10 +275,9 @@ impl Columns {
             }
             _ => subtle,
         };
-        self.cpu
-            .right(buf, at, &cpu_value(process.cpu_percent), cpu);
+        self.cpu.right(buf, at, &cpu_value(usage), cpu);
         if let Some(rss) = self.rss {
-            let value = process.rss_bytes.map(compact_bytes);
+            let value = memory.map(compact_bytes);
             rss.right(
                 buf,
                 at,
@@ -330,7 +336,7 @@ fn display_name(process: &ProcessInfo, row: Row, width: usize) -> String {
     let branch = match row.branch {
         Branch::Leaf => '·',
         Branch::Open => '▾',
-        Branch::Closed => '▸',
+        Branch::Closed(_) => 'Σ',
     };
     let guide = if depth > indent {
         format!("…{}", " ".repeat(indent - 1))

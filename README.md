@@ -129,8 +129,13 @@ It leaves the background alone and uses native ANSI colors when
 `COLORFGBG` reports a white background. Set `NO_COLOR=1` for monochrome.
 
 The process tree uses parent relationships from the current snapshot.
-Sorting ranks siblings; filtering keeps matching processes and their
-ancestors, temporarily opening folded branches.
+Fold a branch with ← to see its combined CPU and RAM marked `Σ`. On wide
+screens the process count replaces the CPU sparkline. Totals include the
+parent and all observed descendants. A dash means a reading was missing;
+summed RSS can count shared pages more than once. Enter still inspects the
+parent. Sorting ranks siblings by their individual values so folding doesn’t
+reorder them. Filtering keeps matching processes and their ancestors,
+temporarily opening folded branches.
 
 The overview shows current utilization and 60 seconds of history for the
 busiest GPU. The GPU chart sits between CPU and RAM. GPU memory gets its

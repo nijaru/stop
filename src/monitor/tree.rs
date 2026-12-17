@@ -3,14 +3,42 @@
 use std::collections::HashMap;
 
 use stop::collector::Collection;
+use stop::model::ProcessInfo;
 
 use super::state::{Identity, ProcessFilter};
 
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) enum Branch {
     Leaf,
     Open,
-    Closed,
+    Closed(Totals),
+}
+
+impl Branch {
+    pub fn totals(self) -> Option<Totals> {
+        match self {
+            Self::Closed(totals) => Some(totals),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Totals {
+    pub count: usize,
+    pub cpu: Option<f32>,
+    pub rss: Option<u64>,
+}
+
+impl Totals {
+    fn add(&mut self, process: &ProcessInfo) {
+        self.count += 1;
+        self.cpu = self.cpu.zip(process.cpu_percent).map(|(a, b)| a + b);
+        self.rss = self
+            .rss
+            .zip(process.rss_bytes)
+            .and_then(|(a, b)| a.checked_add(b));
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -100,29 +128,43 @@ impl Tree {
         let roots = (0..processes.len()).filter(|&i| parent[i].is_none());
         // Visit roots in rank order. Rootless cycles have a deterministic break.
         for root in roots.chain(0..processes.len()) {
-            pending.push((root, None, 0, false));
-            while let Some((i, upstream, depth, hidden)) = pending.pop() {
+            pending.push((root, None::<usize>, 0));
+            while let Some((i, upstream, depth)) = pending.pop() {
                 if visited[i] || !shown[i] {
                     continue;
                 }
                 visited[i] = true;
                 let start = pending.len();
-                let position = rows.len();
+                // Hidden descendants all belong to the outermost folded row,
+                // even when a nested fold will be restored on reopening.
+                let folded = if let Some(owner) = upstream
+                    && let Branch::Closed(totals) = &mut rows[owner].branch
+                {
+                    totals.add(&processes[i]);
+                    Some(owner)
+                } else {
+                    None
+                };
+                let position = folded.unwrap_or(rows.len());
                 let closed = filter.is_empty() && self.closed.contains_key(&processes[i].pid);
                 let mut child = first_child[i];
                 while let Some(c) = child {
                     if !visited[c] && shown[c] {
-                        pending.push((c, Some(position), depth + 1, hidden || closed));
+                        pending.push((c, Some(position), depth + 1));
                     }
                     child = next_sibling[c];
                 }
                 // Siblings were linked in rank order. The stack pops in reverse.
                 pending[start..].reverse();
-                if !hidden {
+                if folded.is_none() {
                     let branch = if pending.len() == start {
                         Branch::Leaf
                     } else if closed {
-                        Branch::Closed
+                        Branch::Closed(Totals {
+                            count: 1,
+                            cpu: processes[i].cpu_percent,
+                            rss: processes[i].rss_bytes,
+                        })
                     } else {
                         Branch::Open
                     };

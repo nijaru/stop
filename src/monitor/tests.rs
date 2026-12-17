@@ -231,6 +231,45 @@ fn paused_table_survives_resize_but_details_never_follow_a_reused_pid() {
 }
 
 #[test]
+fn nested_folds_sum_each_process_once_and_preserve_unknown_metrics() {
+    let now = Instant::now();
+    let mut app = App::default();
+    let mut child = process(3, "child", 20.0);
+    child.ppid = Some(2);
+    let mut records = vec![process(1, "root", 1.0), process(2, "worker", 30.0), child];
+    app.observe(reading(now, None, records.clone()));
+    key(&mut app, KeyCode::Char('t'));
+    key(&mut app, KeyCode::Left);
+    let totals = app.visible[app.cursor()].branch.totals().unwrap();
+    assert_eq!(
+        (totals.count, totals.cpu, totals.rss),
+        (2, Some(50.0), Some(5 << 20))
+    );
+    for width in [24, 45, 140] {
+        let screen = draw(&app, width, 16);
+        let row = screen.iter().find(|row| row.contains("Σ work")).unwrap();
+        assert!(row.contains("50.0") && row.contains("5.0M"), "{row}");
+    }
+    key(&mut app, KeyCode::Left);
+    key(&mut app, KeyCode::Left);
+    let totals = app.visible[0].branch.totals().unwrap();
+    assert_eq!(
+        (totals.count, totals.cpu, totals.rss),
+        (3, Some(51.0), Some(6 << 20))
+    );
+    records[2].cpu_percent = None;
+    app.observe(reading(now + Duration::from_secs(1), None, records));
+    let totals = app.visible[0].branch.totals().unwrap();
+    assert_eq!((totals.cpu, totals.rss), (None, Some(6 << 20)));
+    key(&mut app, KeyCode::Right);
+    assert!(app.visible[0].branch.totals().is_none());
+    assert_eq!(app.visible[1].branch.totals().unwrap().count, 2);
+    key(&mut app, KeyCode::Right);
+    key(&mut app, KeyCode::Right);
+    assert!(app.visible.iter().all(|row| row.branch.totals().is_none()));
+}
+
+#[test]
 fn tree_filter_finds_a_folded_child_and_folds_do_not_survive_pid_reuse() {
     use super::tree::Branch;
 
@@ -251,7 +290,10 @@ fn tree_filter_finds_a_folded_child_and_folds_do_not_survive_pid_reuse() {
     assert!(screen.contains("Tree 4/4") && screen.contains("job-worker"));
     key(&mut app, KeyCode::Left);
     assert_eq!(app.visible.len(), 3);
-    assert!(app.visible[app.cursor()].branch == Branch::Closed);
+    assert!(matches!(
+        app.visible[app.cursor()].branch,
+        Branch::Closed(_)
+    ));
     key(&mut app, KeyCode::Char('/'));
     for c in "helper".chars() {
         key(&mut app, KeyCode::Char(c));
