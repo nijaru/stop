@@ -6,7 +6,7 @@ use stop::model::format_bytes_parts;
 use stop::output::{command_lines, safe};
 use unicode_width::UnicodeWidthStr;
 
-use super::super::state::{App, Command, Detail, Identity, Metric};
+use super::super::state::{App, Command, Detail, History, Identity, Metric};
 use super::graph::sparkline;
 use super::{BOLD, MUTED, compact_bytes, cpu_value, fit, title, top};
 
@@ -57,9 +57,20 @@ pub(super) fn render(frame: &mut Frame, area: Rect, detail: Detail<'_>, app: &Ap
     // At keyboard height the command stays visible instead.
     if body.height >= 10
         && let Some(target) = app.command_target()
+        && let Some(reading) = &app.reading
     {
-        lines.push(Line::raw(process_sparkline(app, target, width, true)));
-        lines.push(Line::raw(process_sparkline(app, target, width, false)));
+        lines.push(Line::raw(process_sparkline(
+            &reading.history,
+            target,
+            width,
+            true,
+        )));
+        lines.push(Line::raw(process_sparkline(
+            &reading.history,
+            target,
+            width,
+            false,
+        )));
         lines.push(Line::default());
     }
     if body.height > 1 {
@@ -95,6 +106,26 @@ pub(super) fn render(frame: &mut Frame, area: Rect, detail: Detail<'_>, app: &Ap
     ] {
         lines.push(Line::raw(fit(&format!("{label}: {value}"), width)));
     }
+    if matches!(detail, Detail::Live(_)) {
+        let runtime = record.start_time.and_then(|start| {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?;
+            let secs = now.as_secs().checked_sub(start)?;
+            Some(format!(
+                "{}h {:02}m {:02}s",
+                secs / 3600,
+                secs / 60 % 60,
+                secs % 60
+            ))
+        });
+        lines.push(Line::raw(format!(
+            "Runtime: {}",
+            runtime.as_deref().unwrap_or("—")
+        )));
+        let threads = app.threads().map_or_else(|| "—".into(), |n| n.to_string());
+        lines.push(Line::raw(format!("Threads: {threads}")));
+    }
     lines.push(Line::styled("CPU: one core = 100%", MUTED));
 
     let height = usize::from(body.height);
@@ -125,7 +156,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, detail: Detail<'_>, app: &Ap
     end
 }
 
-fn process_sparkline(app: &App, target: &Identity, width: usize, cpu: bool) -> String {
+fn process_sparkline(history: &History, target: &Identity, width: usize, cpu: bool) -> String {
     let label = if cpu { "CPU " } else { "RAM " };
     let cells = width.saturating_sub(label.len());
     let metric = if cpu {
@@ -135,5 +166,5 @@ fn process_sparkline(app: &App, target: &Identity, width: usize, cpu: bool) -> S
     };
     // Keep a one-core scale until a multithreaded process exceeds it.
     let minimum = if cpu { 100.0 } else { 1.0 };
-    format!("{label}{}", sparkline(app, metric, cells, minimum))
+    format!("{label}{}", sparkline(history, metric, cells, minimum))
 }

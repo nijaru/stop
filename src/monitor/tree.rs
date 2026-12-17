@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use stop::collector::Collection;
 
-use super::state::Identity;
+use super::state::{Identity, matches_filter};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Branch {
@@ -81,11 +81,11 @@ impl Tree {
             }
         }
 
-        // Show matching names with their ancestry, regardless of collapse state.
+        // Show matching processes with their ancestry, regardless of collapse state.
         let mut shown = vec![filter.is_empty(); processes.len()];
         if !filter.is_empty() {
             for (i, process) in processes.iter().enumerate() {
-                if process.name_matches(filter) {
+                if matches_filter(process, filter) {
                     let mut current = Some(i);
                     while let Some(index) = current.filter(|&i| !shown[i]) {
                         shown[index] = true;

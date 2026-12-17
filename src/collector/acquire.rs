@@ -40,6 +40,22 @@ pub(super) struct Facts {
     pub io_written_bytes: Option<u64>,
 }
 
+pub(super) fn thread_count(pid: u32) -> Option<u32> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::thread_count(pid)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::task_info(pid)?.pti_threadnum.try_into().ok()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
 pub(super) fn acquire(request: &Request, users: &mut UserNames) -> Result<Acquisition, StopError> {
     #[cfg(target_os = "linux")]
     return linux::acquire(request, users);

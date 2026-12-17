@@ -110,12 +110,12 @@ pub(super) fn history(
     let mut outgoing = app.peaks(Metric::Outgoing(series), bins(second));
     // One scale per pair makes direction comparisons meaningful. Round the
     // observed peak up to a power of two so small changes don't jitter the plot.
-    let peak = incoming
-        .iter()
-        .chain(&outgoing)
-        .flatten()
-        .copied()
-        .fold(0.0_f32, f32::max);
+    let peak_rate = |points: &[Option<f32>]| points.iter().flatten().copied().reduce(f32::max);
+    let peak_in = peak_rate(&incoming);
+    let peak_out = peak_rate(&outgoing);
+    let peak = peak_in
+        .unwrap_or_default()
+        .max(peak_out.unwrap_or_default());
     let scale = peak.max(1.0).log2().ceil().exp2();
     for value in incoming.iter_mut().chain(&mut outgoing).flatten() {
         *value = *value / scale * 100.0;
@@ -154,6 +154,15 @@ pub(super) fn history(
         (second, write, current.outgoing, outgoing, false),
     ] {
         let (heading, plot) = top(area, 1);
+        let plot = if plot.height >= 3 {
+            let (row, rest) = top(plot, 1);
+            let peak = if inbound { peak_in } else { peak_out };
+            let value = compact(peak.map(f64::from));
+            frame.render_widget(Paragraph::new(format!("Peak {value}")).style(MUTED), row);
+            rest
+        } else {
+            plot
+        };
         let style = accent(resource, inbound).style(color);
         let full = rate(now);
         let (tag, value) = if label.len() + 1 + full.len() <= usize::from(heading.width) {

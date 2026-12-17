@@ -45,11 +45,14 @@ look up keys without leaving the current view.
 | Key | Action |
 |---|---|
 | ↑ / ↓ or `k` / `j` | Move through the process list |
-| `/` | Filter by name as you type; ↑ / ↓ moves through matches, Enter keeps the filter, Esc cancels |
+| Page Up / Page Down | Move one visible page through the process list |
+| `/` | Filter by name, `pid:42`, or `user:alice`; ↑ / ↓ moves through matches, Enter keeps the filter, Esc cancels |
 | Esc (in the overview) | Clear the applied filter |
 | `s` | Cycle CPU, RAM, and PID sorting |
+| `r` | Reverse the current sort; unknown values stay last |
+| `p` | Pause or resume the process table and its sparklines |
 | `t` | Toggle the process tree; ← folds a branch or goes to its parent, → opens it or goes to its first child |
-| Enter | Inspect the selected process and its command; ↑ / ↓ scrolls |
+| Enter | Inspect the selected process, command, runtime, and thread count; ↑ / ↓ scrolls |
 | `g` | Expand CPU and RAM history and show host details and swap |
 | `c` in graphs | Show logical CPU histories, usage and available temperatures; ↑ / ↓ scrolls |
 | `v` | Show history, memory, and available engine counters for each GPU |
@@ -91,6 +94,15 @@ on the same physical core share a temperature. A dash marks a missing
 reading. Without supported sensors, including on macOS, the page uses
 the space for history instead.
 
+Name filters match substrings without regard to case. `pid:` matches an
+exact PID. `user:` matches an exact username or numeric UID. These filters
+also work in tree view.
+
+While the table is paused, graphs keep updating. You can still filter,
+sort, and inspect the paused rows. Details follow the live process only
+when stop can verify its identity. Press `p` again to jump to the latest
+reading.
+
 The process table bolds the active sort column and inverts the selected
 row, even with `NO_COLOR`. Wide tables show a minute of CPU history beside
 each process’s current CPU percentage. Each sparkline scales to one core
@@ -130,7 +142,8 @@ counters each driver exposes, not individual GPU cores. Missing device
 readings show as a dash.
 
 Disk and network show bytes per second. Each pair of directions shares
-a scale that follows the last minute’s peak. Device lists put the busiest
+a scale that follows the last minute’s peak. Taller plots show each direction’s
+peak rate separately. Device lists put the busiest
 rows first. Selecting a disk or interface shows its name and history and
 keeps it selected even if the order changes. Disk totals sum observed whole
 devices, not volumes or partitions. Network totals sum non-loopback

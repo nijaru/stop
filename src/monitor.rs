@@ -120,6 +120,7 @@ fn collect(
         };
         let command = match view {
             ViewRequest::Command(target) => Some(CommandReading {
+                threads: stop::collector::thread_count(&target.scope, &target.process),
                 args: stop::collector::command_line(&target.scope, &target.process),
                 target,
             }),

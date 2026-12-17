@@ -6,7 +6,7 @@ use ratatui::widgets::Paragraph;
 use stop::model::{SystemMetrics, format_bytes_parts};
 use unicode_width::UnicodeWidthStr;
 
-use super::super::state::{App, HISTORY_SECS, Metric};
+use super::super::state::{App, HISTORY_SECS, History, Metric};
 use super::{BOLD, MUTED, across, compact_bytes, cpus, measurement, palette, title_line, top};
 
 const SCALE_WIDTH: u16 = 6;
@@ -470,8 +470,13 @@ fn columns(
     (0..width).map(move |x| (level(x * 2), level(x * 2 + 1)))
 }
 
-pub(super) fn sparkline(app: &App, metric: Metric<'_>, width: usize, minimum_scale: f32) -> String {
-    let mut values = app.peaks(metric, (width * 2).min(HISTORY_SECS));
+pub(super) fn sparkline(
+    history: &History,
+    metric: Metric<'_>,
+    width: usize,
+    minimum_scale: f32,
+) -> String {
+    let mut values = history.peaks(metric, (width * 2).min(HISTORY_SECS));
     let scale = values
         .iter()
         .flatten()

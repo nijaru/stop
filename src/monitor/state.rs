@@ -40,6 +40,7 @@ impl Reading {
 pub(super) struct CommandReading {
     pub target: Identity,
     pub args: Option<Vec<String>>,
+    pub threads: Option<u32>,
 }
 
 pub(super) enum Command<'a> {
@@ -203,7 +204,7 @@ impl History {
         self.0.push_back(next);
     }
 
-    fn peaks(&self, metric: Metric<'_>, count: usize) -> Vec<Option<f32>> {
+    pub(super) fn peaks(&self, metric: Metric<'_>, count: usize) -> Vec<Option<f32>> {
         let mut bins: Vec<Option<f32>> = vec![None; count];
         let Some(latest) = self.0.back().filter(|_| count > 0) else {
             return bins;
@@ -318,11 +319,24 @@ struct Search {
     cursor: Option<usize>,
 }
 
+pub(super) fn matches_filter(process: &ProcessInfo, filter: &str) -> bool {
+    if let Some(pid) = filter.strip_prefix("pid:") {
+        pid.parse::<u32>() == Ok(process.pid)
+    } else if let Some(user) = filter.strip_prefix("user:") {
+        !user.is_empty() && process.user_matches(user)
+    } else {
+        process.name_matches(filter)
+    }
+}
+
 pub(super) struct App {
     pub reading: Option<Reading>,
     pub visible: Vec<Row>,
     pub tree: Tree,
     pub sort: SortKey,
+    pub reversed: bool,
+    // Only the table is paused. Details and system graphs use the newest reading.
+    pub paused: Option<(Collection, History)>,
     pub filter: String,
     pub stale: bool,
     pub detail_offset: usize,
@@ -340,6 +354,8 @@ impl Default for App {
             visible: Vec::new(),
             tree: Tree::default(),
             sort: SortKey::Cpu,
+            reversed: false,
+            paused: None,
             filter: String::new(),
             stale: false,
             detail_offset: 0,
@@ -382,7 +398,9 @@ impl App {
             *cursor = (*cursor).min(next.len().saturating_sub(1));
         }
         self.reading = Some(reading);
-        self.rank_and_project(selection);
+        if self.paused.is_none() {
+            self.rank_and_project(selection);
+        }
     }
 
     // Keep the overview slot during brief gaps, never the old counters.
@@ -487,15 +505,41 @@ impl App {
         true
     }
 
+    pub fn table(&self) -> Option<(&Collection, &History)> {
+        match &self.paused {
+            Some((data, history)) => Some((data, history)),
+            None => self.reading.as_ref().map(|r| (&r.data, &r.history)),
+        }
+    }
+
+    fn inventory(&self) -> Option<&Collection> {
+        self.table().map(|(data, _)| data)
+    }
+
     fn selection(&self) -> Option<Identity> {
-        let data = &self.reading.as_ref()?.data;
+        let data = self.inventory()?;
         let row = self.visible.get(self.cursor?)?;
         Identity::new(data, &data.processes[row.index])
     }
 
     fn rank_and_project(&mut self, selection: Option<Identity>) {
-        if let Some(reading) = &mut self.reading {
-            self.sort.sort_processes(&mut reading.data.processes);
+        let data = self
+            .paused
+            .as_mut()
+            .map(|p| &mut p.0)
+            .or_else(|| self.reading.as_mut().map(|r| &mut r.data));
+        if let Some(data) = data {
+            let rows = &mut data.processes;
+            self.sort.sort_processes(rows);
+            if self.reversed {
+                // Unknown measurements stay last in either direction.
+                let known = rows.partition_point(|p| match self.sort {
+                    SortKey::Cpu => p.cpu_percent.is_some(),
+                    SortKey::Mem => p.rss_bytes.is_some(),
+                    _ => true,
+                });
+                rows[..known].reverse();
+            }
         }
         self.project(selection);
     }
@@ -506,17 +550,17 @@ impl App {
         let Some(reading) = &self.reading else {
             return;
         };
-        let data = &reading.data;
-        let filter = self.filter.to_lowercase();
+        let data = self.paused.as_ref().map_or(&reading.data, |p| &p.0);
+        let filter = self.filter.as_str();
         self.visible.clear();
         if self.tree.enabled {
-            self.tree.project(data, &filter, &mut self.visible);
+            self.tree.project(data, filter, &mut self.visible);
         } else {
             self.visible.extend(
                 data.processes
                     .iter()
                     .enumerate()
-                    .filter(|(_, p)| filter.is_empty() || p.name_matches(&filter))
+                    .filter(|(_, p)| filter.is_empty() || matches_filter(p, filter))
                     .map(|(index, _)| Row::flat(index)),
             );
         }
@@ -525,7 +569,7 @@ impl App {
             self.cursor = self
                 .visible
                 .iter()
-                .position(|row| data.processes[row.index].name_matches(&filter));
+                .position(|row| matches_filter(&data.processes[row.index], filter));
         } else if self.cursor.is_some() {
             self.cursor = selection
                 .and_then(|id| {
@@ -587,6 +631,13 @@ impl App {
         }
     }
 
+    pub fn threads(&self) -> Option<u32> {
+        let command = self.reading.as_ref()?.command.as_ref()?;
+        (&command.target == self.command_target()?)
+            .then_some(command.threads)
+            .flatten()
+    }
+
     pub fn command(&self) -> Command<'_> {
         let Some(target) = self.command_target() else {
             return Command::Unavailable;
@@ -611,6 +662,19 @@ impl App {
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
         {
             return false;
+        }
+        if self.help_offset.is_none() && matches!(self.focus, Focus::Overview) {
+            if max == 0 {
+                return false;
+            }
+            let page = max;
+            let row = match key.code {
+                KeyCode::PageUp => self.cursor().saturating_sub(page),
+                KeyCode::PageDown => self.cursor().saturating_add(page),
+                _ => return false,
+            };
+            self.move_to(row);
+            return true;
         }
         let offset = if let Some(offset) = &mut self.help_offset {
             offset
@@ -663,7 +727,7 @@ impl App {
     }
 
     fn tree_key(&mut self, key: KeyCode) -> bool {
-        let Some(data) = self.reading.as_ref().map(|r| &r.data) else {
+        let Some(data) = self.inventory() else {
             return false;
         };
         let Some(row) = self.visible.get(self.cursor()).copied() else {
@@ -820,8 +884,23 @@ impl App {
             KeyCode::Left | KeyCode::Right if self.tree.enabled => {
                 return self.tree_key(key.code);
             }
+            KeyCode::Char('p') => {
+                if self.paused.is_some() {
+                    let selected = self.selection();
+                    self.paused = None;
+                    self.rank_and_project(selected);
+                } else if let Some(r) = &self.reading {
+                    self.paused = Some((r.data.clone(), r.history.clone()));
+                }
+            }
+            KeyCode::Char('r') => {
+                let selection = self.selection();
+                self.reversed = !self.reversed;
+                self.rank_and_project(selection);
+            }
             KeyCode::Char('s') => {
                 let selection = self.selection();
+                self.reversed = false;
                 self.sort = match self.sort {
                     SortKey::Cpu => SortKey::Mem,
                     SortKey::Mem => SortKey::Pid,
@@ -834,7 +913,7 @@ impl App {
             KeyCode::Home => self.move_to(0),
             KeyCode::End => self.move_to(usize::MAX),
             KeyCode::Enter => {
-                let Some(data) = self.reading.as_ref().map(|r| &r.data) else {
+                let Some(data) = self.inventory() else {
                     return false;
                 };
                 let Some(row) = self.visible.get(self.cursor()) else {

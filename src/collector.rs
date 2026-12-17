@@ -67,7 +67,7 @@ impl Request {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub enum TargetObservation {
     #[default]
     NotObserved,
@@ -75,6 +75,7 @@ pub enum TargetObservation {
     Observed(ProcessIdentity),
 }
 
+#[derive(Clone)]
 pub struct Collection {
     pub target: TargetObservation,
     pub metadata: CollectionMetadata,
@@ -357,6 +358,16 @@ pub fn command_line(scope: &str, process: &ProcessIdentity) -> Option<Vec<String
 }
 
 // The backend cannot distinguish inaccessible scalar counters from zero.
+/// Read only for the selected dashboard process, never for inventory.
+pub fn thread_count(scope: &str, process: &ProcessIdentity) -> Option<u32> {
+    let matches = || identity::birth_id(process.pid).as_ref() == Some(&process.birth_id);
+    if identity::scope_id().as_deref() != Some(scope) || !matches() {
+        return None;
+    }
+    let count = acquire::thread_count(process.pid)?;
+    (count > 0 && matches()).then_some(count)
+}
+
 fn nonzero(value: u64) -> Option<u64> {
     (value != 0).then_some(value)
 }
@@ -447,6 +458,7 @@ mod tests {
         let birth_id = identity::birth_id(pid).expect("native test process");
         let target = ProcessIdentity { pid, birth_id };
         assert!(command_line("another scope", &target).is_none());
+        assert!(thread_count("another scope", &target).is_none());
         // Unprivileged Linux runners can read their own argv and birth token
         // but not the namespace link for PID 1. Refuse the join in that case.
         let Some(scope) = identity::scope_id() else {
@@ -454,11 +466,13 @@ mod tests {
             return;
         };
         assert!(command_line(&scope, &target).is_some());
+        assert!(thread_count(&scope, &target).is_some_and(|n| n > 0));
         let reused = ProcessIdentity {
             pid,
             birth_id: "another birth".into(),
         };
         assert!(command_line(&scope, &reused).is_none());
+        assert!(thread_count(&scope, &reused).is_none());
     }
 
     #[test]

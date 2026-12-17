@@ -31,8 +31,8 @@ const BOLD: Style = Style::new()
     .remove_modifier(Modifier::DIM)
     .add_modifier(Modifier::BOLD);
 
-/// Return the last scroll offset of the visible view. Layout determines the
-/// limit; the app owns the user's scroll position.
+/// Return the process page size on the overview or the maximum scroll
+/// offset in a focused view. The app owns the cursor and scroll position.
 pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
     let area = frame.area();
     if let Some(offset) = app.help_offset
@@ -73,8 +73,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
         } else if let Some(detail) = detail {
             detail::render(frame, rows, detail, app)
         } else {
-            processes::render(frame, rows, app, false);
-            0
+            processes::render(frame, rows, app, false)
         };
         controls(frame, footer, app, detail.is_some());
         return end;
@@ -167,13 +166,10 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
         desktop(frame, body, app, detail, color)
     } else if let Some(detail) = detail {
         detail::render(frame, body, detail, app)
+    } else if app.searching() && body.height < 12 {
+        processes::render(frame, body, app, false)
     } else {
-        if app.searching() && body.height < 12 {
-            processes::render(frame, body, app, false);
-        } else {
-            stacked(frame, body, app, color);
-        }
-        0
+        stacked(frame, body, app, color)
     };
     controls(frame, footer, app, detail.is_some());
     end
@@ -249,8 +245,7 @@ fn desktop(
         detail::render(frame, detail_area, detail, app)
     } else {
         let inventory = desktop_panel(frame, inventory, MUTED);
-        processes::render(frame, inventory, app, color);
-        0
+        processes::render(frame, inventory, app, color)
     }
 }
 
@@ -266,7 +261,7 @@ fn desktop_panel(frame: &mut Frame, area: Rect, border: Style) -> Rect {
     Rect::new(area.x + 2, area.y, area.width - 4, area.height - 1)
 }
 
-fn stacked(frame: &mut Frame, body: Rect, app: &App, color: bool) {
+fn stacked(frame: &mut Frame, body: Rect, app: &App, color: bool) -> usize {
     let graphics = gpu::busiest(app);
     let summary_rows = if body.width >= 64 { 1 } else { 2 };
     // Keep the I/O summary and two process rows before expanding the plots
@@ -330,7 +325,7 @@ fn stacked(frame: &mut Frame, body: Rect, app: &App, color: bool) {
         activity::overview(frame, traffic, app, color, capacity);
         area = inventory;
     }
-    processes::render(frame, area, app, false);
+    processes::render(frame, area, app, false)
 }
 
 fn top(area: Rect, height: u16) -> (Rect, Rect) {
@@ -484,18 +479,25 @@ fn key_guide(frame: &mut Frame, area: Rect, offset: usize) -> usize {
         ("Home/End", "First/last row"),
         ("Enter", "Inspect process"),
         ("s", "CPU / RAM / PID"),
+        ("r", "Reverse sort"),
+        ("p", "Pause/resume"),
+        ("PgUp/Dn", "Page processes"),
         ("t", "Toggle tree"),
         ("←/→", "Fold/open"),
         ("/", "Filter by name"),
+        ("/pid:", "Exact PID"),
+        ("/user:", "User or UID"),
         ("Esc", "Clear filter"),
         ("", "While typing a filter"),
         ("↑↓", "Select match"),
         ("Enter", "Apply filter"),
         ("Esc", "Cancel edit"),
+    ];
+    let focused = [
         ("", "Focused views"),
         ("g", "CPU/RAM + swap"),
         ("c", "Graphs: CPUs"),
-        ("v", "GPUs and engines"),
+        ("v", "GPU engines"),
         ("d / n", "Disk / network"),
         ("f", "Disk: capacity"),
         ("↑↓ / jk", "Select device"),
@@ -506,7 +508,12 @@ fn key_guide(frame: &mut Frame, area: Rect, offset: usize) -> usize {
         ("?", "Toggle help"),
         ("q", "Quit"),
     ];
-    let count = rows.len();
+    let columns = body.width >= 52;
+    let count = if columns {
+        rows.len().max(focused.len())
+    } else {
+        rows.len() + focused.len()
+    };
     let height = usize::from(body.height);
     let end = count.saturating_sub(height);
     let offset = offset.min(end);
@@ -516,8 +523,21 @@ fn key_guide(frame: &mut Frame, area: Rect, offset: usize) -> usize {
         String::new()
     };
     title(frame, heading, "stop · keys", &progress, BOLD);
-    for ((keys, action), y) in rows.into_iter().skip(offset).zip(body.y..body.bottom()) {
-        let area = Rect::new(body.x, y, body.width, 1);
+    for (index, (keys, action)) in rows.into_iter().chain(focused).enumerate() {
+        let (x, row) = if columns && index >= rows.len() {
+            (body.width / 2, index - rows.len())
+        } else {
+            (0, index)
+        };
+        if !(offset..offset + height).contains(&row) {
+            continue;
+        }
+        let area = Rect::new(
+            body.x + x,
+            body.y + (row - offset) as u16,
+            if columns { body.width / 2 } else { body.width },
+            1,
+        );
         let line = if keys.is_empty() {
             Line::styled(action, BOLD)
         } else {

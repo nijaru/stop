@@ -15,11 +15,18 @@ use super::{BOLD, MUTED, clip, compact_bytes, cpu_value, fit_name, title, top};
 
 // Only desktop callers enable row colors, to avoid the extra terminal
 // escape sequences while scrolling the narrow overview over SSH.
-pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) {
+pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) -> usize {
     let (heading, rows) = top(area, 1);
-    let data = app.reading.as_ref().map(|r| &r.data);
+    let table = app.table();
+    let data = table.map(|(data, _)| data);
     let count = app.visible.len();
-    let label = if app.tree.enabled {
+    let label = if app.paused.is_some() {
+        if app.tree.enabled {
+            "Paused tree"
+        } else {
+            "Paused"
+        }
+    } else if app.tree.enabled {
         "Tree"
     } else {
         "Processes"
@@ -32,23 +39,26 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) {
     } else {
         format!("{label} {count}/{}", data.map_or(0, |d| d.total_processes))
     };
-    let sort = match app.sort {
-        SortKey::Cpu => "CPU ↓",
-        SortKey::Mem => "RAM ↓",
-        _ => "PID ↑",
+    let sort = match (app.sort, app.reversed) {
+        (SortKey::Cpu, false) => "CPU ↓",
+        (SortKey::Cpu, true) => "CPU ↑",
+        (SortKey::Mem, false) => "RAM ↓",
+        (SortKey::Mem, true) => "RAM ↑",
+        (_, false) => "PID ↑",
+        (_, true) => "PID ↓",
     };
     title(frame, heading, &displayed, sort, BOLD);
 
     let (labels, rows) = top(rows, 1);
     let cols = Columns::new(area.width, app.sort);
     cols.header(frame.buffer_mut(), labels.as_position(), color);
-    let Some(data) = data else {
+    let Some((data, history)) = table else {
         frame.render_widget(Paragraph::new("Collecting processes…"), rows);
-        return;
+        return 0;
     };
     if count == 0 {
         frame.render_widget(Paragraph::new("No matching processes"), rows);
-        return;
+        return 0;
     }
     let selected = app.cursor();
     let height = usize::from(rows.height);
@@ -65,7 +75,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) {
         if let Some(trace) = cols.trace {
             if let Some(id) = Identity::new(data, process) {
                 let line = sparkline(
-                    app,
+                    history,
                     Metric::ProcessCpu(&id),
                     usize::from(trace.width),
                     100.0,
@@ -88,6 +98,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) {
         }
         cols.row(buf, origin, process, *row, selected, color);
     }
+    height
 }
 
 #[derive(Clone, Copy)]

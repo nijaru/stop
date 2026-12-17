@@ -139,7 +139,7 @@ fn timebase_to_ms() -> Option<f64> {
         .then(|| (info.numer as f64 / info.denom as f64) / 1_000_000.)
 }
 
-fn task_info(pid: u32) -> Option<libc::proc_taskinfo> {
+pub(super) fn task_info(pid: u32) -> Option<libc::proc_taskinfo> {
     let pid = libc::pid_t::try_from(pid).ok()?;
     let mut info = MaybeUninit::<libc::proc_taskinfo>::zeroed();
     let size = size_of::<libc::proc_taskinfo>() as libc::c_int;

@@ -220,6 +220,13 @@ impl Status {
     }
 }
 
+pub(super) fn thread_count(pid: u32) -> Option<u32> {
+    let file = std::fs::File::open(format!("/proc/{pid}/status")).ok()?;
+    Status::read(std::io::BufReader::new(file), true, &mut Vec::new())
+        .ok()?
+        .threads
+}
+
 fn read_statm(reader: impl Read, bytes: &mut Vec<u8>) -> io::Result<()> {
     bytes.clear();
     // statm is one line. Seven u64 values and their delimiters fit in one

@@ -98,7 +98,111 @@ fn key(app: &mut App, code: KeyCode) {
 }
 
 fn focused_pid(app: &App) -> u32 {
-    app.reading.as_ref().unwrap().data.processes[app.visible[app.cursor()].index].pid
+    app.table().unwrap().0.processes[app.visible[app.cursor()].index].pid
+}
+
+#[test]
+fn process_filters_apply_to_flat_and_tree_rows() {
+    for query in ["pid:42", "user:Case", "user:123", "WORK"] {
+        for tree in [false, true] {
+            let mut app = App::default();
+            let mut child = process(42, "worker", 10.);
+            child.user = Some("Case".into());
+            child.uid = Some("123".into());
+            app.observe(reading(
+                Instant::now(),
+                None,
+                vec![process(1, "init", 20.), child, process(420, "other", 30.)],
+            ));
+            if tree {
+                key(&mut app, KeyCode::Char('t'));
+            }
+            for c in "/".chars().chain(query.chars()) {
+                key(&mut app, KeyCode::Char(c));
+            }
+            assert_eq!(focused_pid(&app), 42);
+            assert_eq!(app.visible.len(), if tree { 2 } else { 1 });
+            key(&mut app, KeyCode::Esc);
+            assert_eq!(app.visible.len(), 3);
+        }
+    }
+}
+
+#[test]
+fn paging_tracks_layout_and_reverse_sort_keeps_unknowns_last() {
+    let mut app = App::default();
+    let mut rows: Vec<_> = (1..=40)
+        .map(|pid| process(pid, "test", pid as f32))
+        .collect();
+    rows[3].cpu_percent = None;
+    app.observe(reading(Instant::now(), None, rows));
+    key(&mut app, KeyCode::Char('r'));
+    assert_eq!(focused_pid(&app), 1);
+    assert!(draw(&app, 24, 9).join("\n").contains("CPU ↑"));
+    let page = draw_with_scroll(&app, 24, 9).1;
+    assert_eq!(page, 3);
+    assert!(app.scroll(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE), page));
+    assert_eq!(app.cursor(), 3);
+    let bigger = draw_with_scroll(&app, 45, 37).1;
+    assert!(bigger > page);
+    assert!(app.scroll(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE), bigger));
+    assert_eq!(app.cursor(), 0);
+    key(&mut app, KeyCode::End);
+    assert_eq!(focused_pid(&app), 4);
+    key(&mut app, KeyCode::Char('s'));
+    assert!(!app.reversed);
+    assert_eq!(focused_pid(&app), 4);
+}
+
+#[test]
+fn paused_table_survives_resize_but_details_never_follow_a_reused_pid() {
+    let mut app = App::default();
+    let mut timeline = Timeline::default();
+    let now = Instant::now();
+    timeline.observe(
+        &mut app,
+        reading(
+            now,
+            Some(20.),
+            vec![process(12, "old", 70.), process(13, "kept", 10.)],
+        ),
+    );
+    key(&mut app, KeyCode::Char('p'));
+    let before = draw(&app, 140, 40);
+    let mut reused = process(12, "new", 99.);
+    reused.birth_id = Some("replacement".into());
+    timeline.observe(
+        &mut app,
+        reading(
+            now + Duration::from_secs(1),
+            Some(90.),
+            vec![reused, process(13, "kept", 20.)],
+        ),
+    );
+    assert_eq!(app.peaks(Metric::Cpu, 60)[59], Some(90.));
+    let compact = draw(&app, 24, 9).join("\n");
+    assert!(compact.contains("Paused") && compact.contains("old") && !compact.contains("new"));
+    let after = draw(&app, 140, 40);
+    let table = |lines: &[String]| {
+        lines
+            .iter()
+            .find(|row| row.contains("old"))
+            .unwrap()
+            .split("│ ")
+            .last()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(table(&before), table(&after));
+    key(&mut app, KeyCode::Enter);
+    assert!(matches!(app.detail(), Some(Detail::Gone(12))));
+    key(&mut app, KeyCode::Esc);
+    key(&mut app, KeyCode::Down);
+    key(&mut app, KeyCode::Char('r'));
+    assert_eq!(focused_pid(&app), 13);
+    key(&mut app, KeyCode::Char('p'));
+    assert_eq!(focused_pid(&app), 13);
+    assert!(draw(&app, 45, 37).join("\n").contains("new"));
 }
 
 #[test]
@@ -302,6 +406,7 @@ fn process_command_wraps_and_scrolls_and_old_results_do_not_cross_selections() {
     assert!(matches!(app.command(), Command::Loading));
     let mut updated = reading(now + Duration::from_secs(1), None, procs());
     updated.command = Some(CommandReading {
+        threads: Some(7),
         target: app.command_target().unwrap().clone(),
         args: Some(vec![
             "python".into(),
@@ -331,6 +436,7 @@ fn process_command_wraps_and_scrolls_and_old_results_do_not_cross_selections() {
     assert_eq!(app.detail_offset, end);
     let wide = draw(&app, 110, 30).join("\n");
     assert!(wide.contains("last-argument") && wide.contains("Virtual:"));
+    assert!(wide.contains("Threads: 7") && wide.contains("Runtime: —"));
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Down);
     key(&mut app, KeyCode::Enter);
@@ -338,6 +444,7 @@ fn process_command_wraps_and_scrolls_and_old_results_do_not_cross_selections() {
     assert_eq!(app.detail_offset, 0);
     let fresh = draw(&app, 32, 16).join("\n");
     assert!(fresh.contains("Process 18") && !fresh.contains("worker.py"));
+    assert_eq!(app.threads(), None);
 }
 
 #[test]
@@ -1584,6 +1691,11 @@ fn activity_uses_same_history_in_overview_and_phone_focus() {
             .any(|row| row.starts_with("│ Read 1.0 MiB/s"))
     );
     assert!(desktop.iter().any(|row| row.starts_with("│ RX 1.0 MiB/s")));
+    assert!(
+        desktop
+            .iter()
+            .any(|row| row.contains("Peak 1.0M/s") && row.contains("Peak 0B/s"))
+    );
     let mobile = draw(&app, 32, 16);
     assert!(
         mobile
