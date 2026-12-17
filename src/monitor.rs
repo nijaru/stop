@@ -123,7 +123,8 @@ fn collect(
             .iter()
             .map(|cpu| (cpu.name().to_owned(), load(cpu)))
             .collect();
-        let mut cpu_sensors = if matches!(view, ViewRequest::Cpus) {
+        let cpu_details = matches!(view, ViewRequest::Cpus);
+        let mut cpu_sensors = if cpu_details {
             sensors.sample(&cpus)
         } else {
             sensors = Default::default();
@@ -167,17 +168,28 @@ fn collect(
         let graphics = gpu.sample(gpu_details.then_some(&data));
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         let graphics = {
+            use io_kit::temperature::{Domain, hottest};
             let mut graphics = graphics;
-            if let Some(power) = energy.as_mut().and_then(energy::Subscription::sample) {
+            let power = energy.as_mut().and_then(energy::Subscription::sample);
+            if let Some(power) = &power {
                 cpu_sensors.cpu_mw = power.cpu_mw;
                 cpu_sensors.performance_mhz = power.performance_mhz;
                 cpu_sensors.efficiency_mhz = power.efficiency_mhz;
-                // IOReport's GPU channel describes the whole chip, not an adapter.
-                if let gpu::Reading::Devices(rows) = &mut graphics
-                    && let [device] = rows.as_mut_slice()
-                {
+            }
+            if cpu_details && let Some(info) = &cpu_sensors.info {
+                cpu_sensors.die_c = hottest(&info.model, Domain::Cpu);
+            }
+            // IOReport and AppleSMC describe the whole chip, not an adapter.
+            if let gpu::Reading::Devices(rows) = &mut graphics
+                && let [device] = rows.as_mut_slice()
+            {
+                if let Some(power) = power {
                     device.sensors.power_mw = power.gpu_mw;
                     device.sensors.graphics_mhz = power.graphics_mhz;
+                }
+                if gpu_details && let Some(info) = &cpu_sensors.info {
+                    device.sensors.temp_c =
+                        hottest(&info.model, Domain::Gpu).and_then(|c| u32::try_from(c).ok());
                 }
             }
             graphics

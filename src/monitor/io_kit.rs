@@ -1,5 +1,8 @@
 //! Owned I/O Registry handles used by the macOS monitor backends.
 
+#[cfg(target_arch = "aarch64")]
+pub(super) mod temperature;
+
 use std::ffi::CStr;
 
 use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString, CFType};

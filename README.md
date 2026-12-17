@@ -216,6 +216,12 @@ states. The first sample sets a baseline. The page charts the
 counters each driver exposes, not individual GPU cores. Missing device
 readings show as a dash.
 
+On M3 Max, stop reads the hottest available sensor in a verified set for
+each of the CPU and GPU (°C). The GPU page shows this temperature for a
+single GPU. CPU temperature is collected on the CPU page but not displayed.
+These read-only AppleSMC keys are model-specific. Other chips and failed
+reads leave temperatures unknown; `Thermal` is never converted to degrees.
+
 Disk and network show bytes per second. Each pair of directions shares
 a scale set by the higher of the two peaks in the selected window.
 Each direction shows its own peak when it differs from the current rate
