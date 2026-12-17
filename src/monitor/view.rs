@@ -10,7 +10,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use super::activity::Resource;
-use super::state::{ActivitySeries, App, Detail};
+use super::state::{ActivitySeries, App, Detail, Metric};
 
 mod activity;
 mod cpus;
@@ -80,7 +80,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
     }
     let (header, body) = top(area, 1);
     let (body, footer) = top(body, body.height - 1);
-    let wide = body.width >= 96 && body.height >= 19;
+    let wide = body.width >= 96;
     let mode = if gpu_offset.is_some() {
         "GPU"
     } else if cpu_offset.is_some() {
@@ -182,64 +182,9 @@ fn desktop(
     detail: Option<Detail<'_>>,
     color: bool,
 ) -> usize {
-    // A heading, four scaled plot rows, a readout and a bottom border.
-    // Balance the primary row with each I/O panel once 18 processes fit.
-    let rows = (body.height / 3).min(body.height.saturating_sub(21)).max(7);
-    let (primary, lower) = top(body, rows);
-    let graphics = gpu::busiest(app);
-    let count = if graphics.is_some() { 3 } else { 2 };
-    let column_width = (primary.width - count + 1) / count;
-    let (cpu, _, rest) = across(primary, column_width, 1);
-    let (ram, gpu) = if let Some(summary) = graphics {
-        let (ram, _, gpu) = across(rest, (rest.width - 1) / 2, 1);
-        (ram, Some((gpu, summary)))
-    } else {
-        (rest, None)
-    };
-    let outline = |accent: palette::Accent| accent.secondary(color).patch(MUTED);
-    let cpu = desktop_panel(frame, cpu, outline(palette::CPU));
-    let ram = desktop_panel(frame, ram, outline(palette::RAM));
-    desktop_system(frame, cpu, app, SystemChart::Cpu, color);
-    desktop_system(frame, ram, app, SystemChart::Ram, color);
-    if let Some((area, summary)) = gpu {
-        let gpu_area = desktop_panel(frame, area, outline(palette::GPU));
-        let (chart, memory) = top(gpu_area, gpu_area.height - 1);
-        gpu::overview(frame, chart, app, summary, color, INLINE_LABEL_WIDTH);
-        gpu::memory(frame, memory, summary, color);
-    }
-
-    let rail_width = if graphics.is_some() {
-        column_width
-    } else {
-        (lower.width / 3).clamp(40, 64)
-    };
-    let (rail, _, inventory) = across(lower, rail_width, 1);
-    let (disk, net) = top(rail, rail.height / 2);
-    let disk = desktop_panel(frame, disk, outline(palette::READ));
-    let net = desktop_panel(frame, net, outline(palette::RX));
-    let disk = if disk.height >= 5
-        && let Some(primary) = filesystems::primary(app)
-    {
-        let (activity, mount) = top(disk, disk.height - 1);
-        filesystems::summary(frame, mount, primary);
-        activity
-    } else {
-        disk
-    };
-    activity::history(
-        frame,
-        disk,
-        app,
-        ActivitySeries::Total(Resource::Disk),
-        color,
-    );
-    activity::history(
-        frame,
-        net,
-        app,
-        ActivitySeries::Total(Resource::Network),
-        color,
-    );
+    let rail_width = (u32::from(body.width) * 3 / 8) as u16;
+    let (rail, _, inventory) = across(body, rail_width, 1);
+    monitoring(frame, rail, app, color);
     if let Some(detail) = detail {
         let detail_width = (inventory.width / 5 * 2).clamp(26, 44);
         let (table, _, detail_area) = across(inventory, inventory.width - detail_width - 1, 1);
@@ -250,6 +195,78 @@ fn desktop(
     } else {
         let inventory = desktop_panel(frame, inventory, MUTED);
         processes::render(frame, inventory, app, color)
+    }
+}
+
+fn monitoring(frame: &mut Frame, rail: Rect, app: &App, color: bool) {
+    let graphics = gpu::busiest(app);
+    let count = 2 + u16::from(graphics.is_some());
+    if rail.height < count * 5 + 2 {
+        compact_charts(frame, rail, app, color, 0);
+        return;
+    }
+
+    // Reserve two rows for rates until both directions can have a plot.
+    let capacity = filesystems::primary(app);
+    let mount = u16::from(capacity.is_some());
+    let histories = rail.height >= count * 6 + 12 + mount;
+    let budget = rail.height - mount - if histories { 12 } else { 2 };
+    let traces = [Metric::Swap, Metric::Cache]
+        .into_iter()
+        .filter(|metric| app.peaks(*metric, 1).iter().any(Option::is_some))
+        .count() as u16;
+    // Grow the main plots together, reserving one row per available RAM
+    // trace first. Beyond the preferred size, share space with I/O as well.
+    let trace_rows = budget.saturating_sub(7 * count).min(traces);
+    let surplus = budget.saturating_sub(10 * count + trace_rows);
+    let io_extra = if histories {
+        surplus / (count + 2) * 2
+    } else {
+        0
+    };
+    let main = budget - trace_rows - io_extra;
+    let base = main / count;
+    let remainder = main % count;
+    let (cpu, rest) = top(rail, base + u16::from(remainder > 0));
+    let outline = |accent: palette::Accent| accent.secondary(color).patch(MUTED);
+    let cpu = desktop_panel(frame, cpu, outline(palette::CPU));
+    desktop_system(frame, cpu, app, SystemChart::Cpu, color);
+    let rest = if let Some(summary) = graphics {
+        let (gpu, rest) = top(rest, base + u16::from(remainder > 1));
+        let gpu = desktop_panel(frame, gpu, outline(palette::GPU));
+        let (chart, memory) = top(gpu, gpu.height - 1);
+        gpu::overview(frame, chart, app, summary, color, INLINE_LABEL_WIDTH);
+        gpu::memory(frame, memory, summary, color);
+        rest
+    } else {
+        rest
+    };
+    let (ram, traffic) = top(rest, base + trace_rows);
+    let ram = desktop_panel(frame, ram, outline(palette::RAM));
+    desktop_system(frame, ram, app, SystemChart::Ram, color);
+    if !histories {
+        activity::overview(frame, traffic, app, color, capacity);
+        return;
+    }
+    io_histories(frame, traffic, app, color);
+}
+
+fn io_histories(frame: &mut Frame, traffic: Rect, app: &App, color: bool) {
+    let capacity = filesystems::primary(app);
+    let outline = |accent: palette::Accent| accent.secondary(color).patch(MUTED);
+    let (disk, net) = top(
+        traffic,
+        (traffic.height + u16::from(capacity.is_some())) / 2,
+    );
+    let mut disk = desktop_panel(frame, disk, outline(palette::READ));
+    let net = desktop_panel(frame, net, outline(palette::RX));
+    if let Some(primary) = capacity {
+        let (activity, mount) = top(disk, disk.height - 1);
+        filesystems::summary(frame, mount, primary);
+        disk = activity;
+    }
+    for (area, resource) in [(disk, Resource::Disk), (net, Resource::Network)] {
+        activity::history(frame, area, app, ActivitySeries::Total(resource), color);
     }
 }
 
@@ -266,11 +283,14 @@ fn desktop_panel(frame: &mut Frame, area: Rect, border: Style) -> Rect {
 }
 
 fn stacked(frame: &mut Frame, body: Rect, app: &App, color: bool) -> usize {
+    let minimum = if gpu::busiest(app).is_some() { 4 } else { 5 };
+    let area = compact_charts(frame, body, app, color, minimum);
+    processes::render(frame, area, app, false)
+}
+
+fn compact_charts(frame: &mut Frame, body: Rect, app: &App, color: bool, minimum: u16) -> Rect {
     let graphics = gpu::busiest(app);
     let summary_rows = if body.width >= 64 { 1 } else { 2 };
-    // Keep the I/O summary and two process rows before expanding the plots
-    // on GPU hosts. On other hosts keep one more process row.
-    let minimum = if graphics.is_some() { 4 } else { 5 };
     let chart_count = 2 + u16::from(graphics.is_some());
     let reserved = summary_rows + minimum;
     let budget = body
@@ -289,11 +309,22 @@ fn stacked(frame: &mut Frame, body: Rect, app: &App, color: bool) -> usize {
         gpu::inline_label_width(summary.count)
     });
     let (cpu, rest) = top(body, rows);
-    let (ram, mut area) = top(rest, rows);
     system(frame, cpu, app, SystemChart::Cpu, color, label, false);
-    // Add one row at a time, keeping the table header and a dozen processes.
-    let gpu_rows = if graphics.is_some() { rows + 1 } else { 0 };
-    let spare = area.height.saturating_sub(gpu_rows + summary_rows + 2 + 12);
+    let mut area = rest;
+    if let Some(summary) = graphics {
+        let (chart, rest) = top(area, rows);
+        gpu::overview(frame, chart, app, summary, color, label);
+        area = rest;
+        if area.height > reserved + rows {
+            let (memory, rest) = top(area, 1);
+            gpu::memory(frame, memory, summary, color);
+            area = rest;
+        }
+    }
+    let (ram, mut area) = top(area, rows);
+    let spare = area
+        .height
+        .saturating_sub(summary_rows + if minimum == 0 { 0 } else { 14 });
     let details = body.width >= 32 && spare > 0;
     let before = area.y;
     if details {
@@ -313,23 +344,24 @@ fn stacked(frame: &mut Frame, body: Rect, app: &App, color: bool) -> usize {
         graph::memory_line(frame, memory, app, true);
         area = rest;
     }
-    if let Some(summary) = graphics {
-        let (chart, rest) = top(area, rows);
-        gpu::overview(frame, chart, app, summary, color, label);
-        area = rest;
-        if area.height > reserved {
-            let (memory, rest) = top(area, 1);
-            gpu::memory(frame, memory, summary, color);
-            area = rest;
-        }
-    }
     if area.height >= reserved {
         let capacity = filesystems::primary(app).filter(|_| details && spare >= 2);
-        let (traffic, inventory) = top(area, summary_rows + u16::from(capacity.is_some()));
-        activity::overview(frame, traffic, app, color, capacity);
+        let history_rows = 12 + u16::from(capacity.is_some());
+        let histories = minimum > 0 && area.width >= 32 && area.height >= history_rows + 22;
+        let rows = if histories {
+            history_rows
+        } else {
+            summary_rows + u16::from(capacity.is_some())
+        };
+        let (traffic, inventory) = top(area, rows);
+        if histories {
+            io_histories(frame, traffic, app, color);
+        } else {
+            activity::overview(frame, traffic, app, color, capacity);
+        }
         area = inventory;
     }
-    processes::render(frame, area, app, false)
+    area
 }
 
 fn top(area: Rect, height: u16) -> (Rect, Rect) {

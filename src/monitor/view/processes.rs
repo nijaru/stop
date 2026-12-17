@@ -156,7 +156,7 @@ impl Columns {
         let pid = width >= 40 || sort == SortKey::Pid;
         let rss = width >= 40 || sort != SortKey::Pid;
         let trace = width >= 54;
-        let user = width >= 62;
+        let user = width >= 64;
         let ppid = width >= 76;
         let state = width >= 96;
         let name = width

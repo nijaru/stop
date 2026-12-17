@@ -918,7 +918,11 @@ fn desktop_ram_peak_reflects_history_not_just_current_usage() {
     let mut app = App::default();
     app.observe(current);
     let desktop = draw(&app, 140, 30);
-    assert!(desktop[1].contains("12.0 / 16.0 GiB") && desktop[1].contains("Peak 93.8%"));
+    assert!(
+        desktop
+            .iter()
+            .any(|row| row.contains("12.0 / 16.0 GiB") && row.contains("Peak 93.8%"))
+    );
     assert!(!draw(&app, 45, 37).join("\n").contains("Peak 93.8%"));
 }
 
@@ -951,33 +955,35 @@ fn desktop_cpu_strip_fits_individual_cores_or_groups_them_without_hiding_peaks()
     let mut loads = vec![Some(50.0); 16];
     loads[..4].copy_from_slice(&[None, Some(0.0), Some(12.5), Some(100.0)]);
     let each = sample(Some(75.0), loads);
-    let desktop = draw(&each, 110, 30);
-    assert!(desktop[6].contains("Pk 75.0%"));
-    assert!(desktop[6].contains("Cores —·▁█▄▄▄▄▄▄▄▄▄▄▄▄"));
-    assert!(!desktop[6].contains("Max "));
-    let roomy = draw(&each, 140, 30);
-    assert!(roomy[6].contains("Cores —·▁█▄▄▄▄▄▄▄▄▄▄▄▄"));
-    assert!(roomy[6].contains("Max 100%"));
-    assert!(draw(&sample(None, vec![None; 16]), 140, 30)[6].contains("Max    —"));
-    assert!(draw(&sample(Some(0.0), vec![Some(0.0); 16]), 140, 30)[6].contains("Max   0%"));
+    let strip = |app: &App, width| {
+        draw(app, width, 30)
+            .into_iter()
+            .find(|row| row.contains("Core"))
+            .unwrap()
+    };
+    let desktop = strip(&each, 96);
+    assert!(desktop.contains("Pk 75.0%"));
+    assert!(desktop.contains("Cores —·▁█▄▄▄▄▄▄▄▄▄▄▄▄"));
+    assert!(!desktop.contains("Max "));
+    let roomy = strip(&each, 140);
+    assert!(roomy.contains("Cores —·▁█▄▄▄▄▄▄▄▄▄▄▄▄"));
+    assert!(roomy.contains("Max 100%"));
+    assert!(strip(&sample(None, vec![None; 16]), 140).contains("Max    —"));
+    assert!(strip(&sample(Some(0.0), vec![Some(0.0); 16]), 140).contains("Max   0%"));
     let plain = sample(Some(75.0), vec![]);
     assert_eq!(draw(&each, 45, 37), draw(&plain, 45, 37));
     assert_eq!(draw(&each, 24, 9), draw(&plain, 24, 9));
 
-    let warmup = draw(&sample(None, vec![None; 16]), 110, 30);
-    assert!(warmup[6].contains("Cores ————————————————"));
+    let warmup = strip(&sample(None, vec![None; 16]), 96);
+    assert!(warmup.contains("Cores ————————————————"));
     let core_column = |row: &str| row.split_once("Cores").unwrap().0.chars().count();
-    assert_eq!(core_column(&desktop[6]), core_column(&warmup[6]));
+    assert_eq!(core_column(&desktop), core_column(&warmup));
 
     let mut loads = vec![None; 32];
     loads[0] = Some(0.0);
     loads[31] = Some(95.0);
-    let grouped = draw(&sample(Some(100.0), loads), 110, 30);
-    assert!(
-        grouped[6].contains("Core max ·———————————█"),
-        "{}",
-        grouped[6]
-    );
+    let grouped = strip(&sample(Some(100.0), loads), 96);
+    assert!(grouped.contains("Core max ·———————————█"), "{}", grouped);
 }
 
 #[test]
@@ -1070,7 +1076,11 @@ fn gpu_sparkline_keeps_its_columns_when_usage_changes() {
         }
     }
     let desktop = draw(&app, 110, 30);
-    assert!(desktop[6].contains("Shared RAM  Apple M3 Max"));
+    assert!(
+        desktop
+            .iter()
+            .any(|row| row.contains("Shared") && row.contains("Apple M3 Max"))
+    );
 }
 
 #[test]
@@ -1114,9 +1124,8 @@ fn stacked_histories_put_the_same_samples_in_the_same_columns() {
             }
             measured
         };
-        let plot_height = ram - cpu;
-        let ram_end = ram + plot_height;
-        assert_eq!(gpu - ram_end, usize::from(rows[ram_end].contains("Swap")));
+        let plot_height = gpu - cpu;
+        assert!(ram >= gpu + plot_height);
         let gpu_columns = columns(&rows[gpu..gpu + plot_height]);
         assert_eq!(gpu_columns.last(), Some(&true));
         for heading in [cpu, ram, gpu] {
@@ -1133,12 +1142,12 @@ fn stacked_histories_put_the_same_samples_in_the_same_columns() {
             }
         }
         assert_eq!(
-            columns(&rows[cpu..ram]),
+            columns(&rows[cpu..gpu]),
             gpu_columns,
             "{width}×{height}: {rows:?}"
         );
         assert_eq!(
-            columns(&rows[ram..gpu]),
+            columns(&rows[ram..ram + plot_height]),
             gpu_columns,
             "{width}×{height}: {rows:?}"
         );
@@ -1401,6 +1410,19 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
         }
     }
     let portrait = draw(&app, 45, 37);
+    for (width, height) in [(45, 50), (45, 16), (96, 14), (96, 9), (45, 37)] {
+        let rows = draw(&app, width, height);
+        let index = |name: &str| rows.iter().position(|row| row.starts_with(name)).unwrap();
+        assert!(index("CPU") < index("GPU") && index("GPU") < index("RAM"));
+        assert!(rows.iter().any(|row| row.contains("worker")));
+        if width >= 96 {
+            assert!(rows[1].contains("╭─Processes"));
+        }
+        if height == 50 {
+            assert!(index("RAM") < index("╭─Disk") && index("╭─Disk") < index("╭─Network"));
+        }
+    }
+    assert_eq!(draw(&app, 45, 37), portrait);
     assert!(portrait[0].contains("gpu-host"));
     assert!(
         portrait.iter().any(|row| row.starts_with("CPU")),
@@ -1430,51 +1452,30 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
         portrait.iter().filter(|row| row.contains("worker")).count(),
         20
     );
-    let wide = draw(&app, 110, 30);
-    assert_eq!(wide.iter().filter(|row| row.contains("worker")).count(), 18);
-    // The three panels share plot rows and a line of readouts beneath them.
-    assert_eq!(wide[2].matches("100% ┤").count(), 3);
-    assert_eq!(wide[5].matches("  0% ┤").count(), 3);
-    assert!(wide[1].contains("12.0G/16.0G") && wide[6].contains("Swap"));
-    for width in [96, 110, 144, 240] {
-        let desktop = draw(&app, width, 40);
-        let divider = |row: &str| row.chars().position(|c| c == '╮').unwrap();
-        for panel in ["╭─Disk", "╭─Net"] {
-            let row = desktop.iter().find(|row| row.starts_with(panel)).unwrap();
-            assert_eq!(divider(row), divider(&desktop[1]), "{width} columns");
-        }
-    }
-    for height in [21, 30, 40, 55] {
-        let desktop = draw(&app, 110, height);
-        assert_eq!(desktop[2].matches("100% ┤").count(), 3);
-        assert!(desktop.iter().any(|row| row.matches("  0% ┤").count() == 3));
-        if height >= 40 {
-            // On tall screens the primary charts get as much height as each I/O panel.
-            let disk = desktop
-                .iter()
-                .position(|row| row.starts_with("╭─Disk"))
-                .unwrap();
-            let net = desktop
-                .iter()
-                .position(|row| row.starts_with("╭─Network"))
-                .unwrap();
-            assert!((disk - 1).abs_diff(net - disk) <= 1);
-            assert_eq!(
-                desktop.iter().filter(|row| row.contains("worker")).count(),
-                20
-            );
-        }
-        assert!(
-            desktop[1].starts_with("╭─CPU")
-                && desktop[1].contains("RAM")
-                && desktop[1].contains("GPU 1  0%")
-                && desktop[1].matches("60s → now").count() == 2
-        );
+    for (width, height) in [(96, 21), (110, 30), (144, 40), (240, 55)] {
+        let desktop = draw(&app, width, height);
+        assert!(desktop[1].starts_with("╭─CPU") && desktop[1].contains("╭─Processes"));
+        let panel = |tag: &str| desktop.iter().position(|row| row.starts_with(tag)).unwrap();
+        let gpu = panel("╭─GPU 1  0%");
+        let ram = panel("╭─RAM");
+        assert!(gpu < ram);
         assert!(
             desktop
                 .iter()
                 .any(|row| row.contains("VRAM 22.0 / 24.0 GiB"))
         );
+        if height >= 30 {
+            assert_eq!(
+                desktop.iter().filter(|row| row.contains("worker")).count(),
+                20
+            );
+        }
+        if height >= 40 {
+            let divider = |row: &str| row.chars().position(|c| c == '╮').unwrap();
+            for index in [gpu, ram, panel("╭─Disk"), panel("╭─Net")] {
+                assert_eq!(divider(&desktop[index]), divider(&desktop[1]));
+            }
+        }
     }
     key(&mut app, KeyCode::Char('g'));
     key(&mut app, KeyCode::Char('v'));
@@ -1662,8 +1663,11 @@ fn widening_keeps_the_filter_and_process_details() {
     assert!(portrait.contains("Process 14") && !portrait.contains("CPU  25"));
     let wide = draw(&app, 110, 30);
     assert!(wide[1].starts_with("╭─CPU  25.0%"));
-    assert!(wide[1].contains("RAM  75.0%"));
-    assert!(wide[6].contains("Peak 25.0%") && wide[1].contains("12.0 / 16.0 GiB"));
+    assert!(
+        wide.iter()
+            .any(|row| row.contains("RAM  75.0%") && row.contains("12.0G/16.0G"))
+    );
+    assert!(wide.iter().any(|row| row.contains("Peak 25.0%")));
     assert!(
         wide.iter()
             .any(|line| line.contains("Processes 1/2") && line.contains("Process 14"))
@@ -1928,7 +1932,7 @@ fn selected_device_survives_reranking_and_does_not_follow_a_reused_name() {
 }
 
 #[test]
-fn desktop_keeps_process_rows_below_cpu_and_ram_and_beside_disk_and_network() {
+fn desktop_keeps_process_rows_beside_the_entire_monitoring_column() {
     let mut app = App::default();
     let procs = (1..=40).map(|pid| process(pid, "worker", 10.0)).collect();
     app.observe(reading(Instant::now(), Some(80.0), procs));
@@ -1936,19 +1940,14 @@ fn desktop_keeps_process_rows_below_cpu_and_ram_and_beside_disk_and_network() {
     assert!(desktop[1].starts_with("╭─CPU") && desktop[1].contains("60s → now"));
     let rows = desktop.iter().filter(|row| row.contains("worker")).count();
     assert!(rows >= 18, "only {rows} process rows");
-    assert!(desktop[1].contains("╭─RAM"));
-    assert!(
-        desktop
-            .iter()
-            .any(|row| row.starts_with("╭─Disk") && row.contains("╭─Processes"))
-    );
-    assert!(
-        desktop
-            .iter()
-            .any(|row| row.starts_with("╭─Network") && row.contains("worker"))
-    );
-    // A short, wide terminal and a taller tablet both have room for the same
-    // metrics, but should not squeeze them into two unusably short columns.
+    assert!(desktop[1].contains("╭─Processes"));
+    for panel in ["╭─RAM", "╭─Disk", "╭─Network"] {
+        assert!(
+            desktop
+                .iter()
+                .any(|row| row.starts_with(panel) && row.contains("worker"))
+        );
+    }
     for (width, height) in [(110, 14), (64, 24), (95, 21), (96, 21)] {
         let layout = draw(&app, width, height);
         for content in ["CPU", "RAM", "Disk", "Net", "worker"] {
@@ -2151,7 +2150,7 @@ fn process_styles_mark_the_sort_and_selection_without_relying_on_color() {
     let buffer = terminal.backend().buffer();
     let ram = find(row(buffer, "CPU%"), "RAM").unwrap();
     assert!(ram.modifier.contains(Modifier::BOLD));
-    assert_eq!(ram.fg, find(row(buffer, "CPU  "), "RAM").unwrap().fg);
+    assert_eq!(ram.fg, find(row(buffer, "RAM  75"), "RAM").unwrap().fg);
     assert_ne!(ram.fg, Color::Reset);
     let busy = row(buffer, "busy-worker");
     assert!(bold(busy, "1.0M"));

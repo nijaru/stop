@@ -3,9 +3,9 @@
 **stop** is a live terminal monitor for CPU, RAM, GPU, disk, network, and processes.
 It covers the same monitoring jobs as btop, but keeps working in terminal sizes
 btop cannot use — down to 24 columns by 9 rows over SSH from a phone.
-On a phone, CPU, RAM, and supported GPU histories stack above the process list,
-with disk and network rates when there’s room. On desktop, the CPU, RAM, and GPU
-charts sit across the top, with disk and network histories beside the processes.
+On a phone, charts stack above the process list. At 96 columns or more,
+the charts move to the left and processes use the full height on the right.
+Disk and network rates expand into paired histories when there’s room.
 
 Run it on the Linux or macOS machine you want to monitor. From a phone or
 tablet, connect to that machine over SSH; stop monitors the host, not the
@@ -129,10 +129,9 @@ Sorting ranks siblings; filtering keeps matching processes and their
 ancestors, temporarily opening folded branches.
 
 The overview shows current utilization and 60 seconds of history for the
-busiest GPU. On narrow terminals, CPU, RAM, and GPU stack with a shared time
-axis. When height is tight, all three switch to inline sparklines. On wide
-terminals the charts sit side by side, with disk and network histories beside
-the process list. GPU memory gets its own line when there's room.
+busiest GPU. The GPU chart sits between CPU and RAM. GPU memory gets its
+own line when there's room. When height is tight, all three charts switch
+to inline sparklines.
 
 Press `v` to see each GPU separately. On Linux, NVML can report NVIDIA GPU
 utilization, dedicated VRAM, memory I/O, and video encoder and decoder
