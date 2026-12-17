@@ -114,7 +114,7 @@ row, even with `NO_COLOR`. Wide tables show a minute of CPU history beside
 each process’s current CPU percentage. Each sparkline scales to one core
 or the process’s peak, whichever is higher. A dash means stop couldn’t
 verify the process’s identity. On desktop, CPU values match the CPU chart.
-The RAM column shifts from cool gray to lavender as memory use increases.
+RAM values use the terminal’s default text color.
 
 CPU, GPU, and RAM graphs use brighter colors higher up and dim older
 samples toward the left. Swap, cache, and I/O use one hue per trace.

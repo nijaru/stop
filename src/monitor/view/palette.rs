@@ -135,21 +135,6 @@ impl Gradient {
     }
 }
 
-// Small text needs more contrast than filled graphs. Keep common RSS
-// values neutral and reserve lavender for large processes.
-const RSS: Accent = Accent(
-    [Color::Gray, Color::LightMagenta],
-    [[148, 158, 175], [202, 182, 244]],
-);
-
-// RSS spans orders of magnitude. Use a stable shade per factor of four,
-// from 4 MiB through 4 GiB, independent of sorting or the visible processes.
-pub(super) fn memory_style(bytes: u64, enabled: bool) -> Style {
-    let step = bytes.max(1).ilog2().saturating_sub(22).min(10) / 2;
-    let level = step as f32 / 5.;
-    RSS.gradient(enabled).at(level, 0.)
-}
-
 pub(super) fn cpu_levels(enabled: bool) -> &'static [Style; 6] {
     static LEVELS: LazyLock<[Style; 6]> = LazyLock::new(|| {
         let cpu = CPU.gradient(true);
@@ -195,15 +180,6 @@ fn height_and_age_vary_independently_without_setting_a_background() {
     assert_eq!(ansi.at(0., 1.), MUTED.fg(Color::Blue));
     assert_eq!(ansi.at(1., 0.), Style::new().fg(Color::LightBlue));
     assert_eq!(CPU.gradient(false).at(1., 1.), Style::new());
-}
-
-#[test]
-fn memory_text_uses_its_own_size_scale() {
-    assert_eq!(memory_style(0, true), memory_style(4 << 20, true));
-    assert_ne!(memory_style(4 << 20, true), memory_style(4 << 30, true));
-    assert_eq!(memory_style(u64::MAX, true), RSS.style(true));
-    assert_ne!(memory_style(4 << 20, true), RAM.gradient(true).at(0., 0.));
-    assert_eq!(memory_style(512 << 20, false), Style::new());
 }
 
 #[test]
