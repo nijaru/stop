@@ -83,8 +83,10 @@ or no allocated swap. Press `g` for larger graphs. On roomy terminals,
 this view shows logical CPU histories below CPU usage and groups swap
 and cache with RAM. GPU readings appear below memory when available.
 If all CPU histories won’t fit, a grid shows current loads instead.
-Press `c` or `v` from the overview or graphs for full-screen CPU or GPU
-details. Going back returns to the view you came from.
+Use `g`, `c`, `v`, `d`, or `n` to switch directly between monitoring views.
+Repeat the current shortcut or press Esc to go back. If you opened a
+resource from graphs, switching resources keeps graphs as the return view.
+For example, `g` → `c` → `n` → Esc returns to graphs, not CPUs.
 `Swap` shows how much swap is in use. Press `g` to see the allocated size too.
 When swap is active and space permits, the RAM breakdown shows `In` and
 `Out` in bytes per second. These rates come from Linux `pswpin`/`pswpout`

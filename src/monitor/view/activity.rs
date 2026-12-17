@@ -101,6 +101,7 @@ pub(super) fn focused(
     let (charts, rest) = top(area, graph_height);
     let (panel, rows) = top(rest, height);
     frame.render_widget(Paragraph::new(details), panel);
+    let charts = super::graph_panel(frame, charts);
     history(frame, charts, app, series, color);
     devices(frame, rows, app, series, color);
 }
@@ -123,12 +124,19 @@ fn diagnostic_lines(resource: Resource, d: &Diagnostics, width: usize) -> Vec<Li
         )
     };
     let pair = |[a, b]: [Option<f64>; 2]| format!("{}/{}", number(a), number(b));
-    let fields = match resource {
-        Resource::Disk => vec![
-            format!("IOPS R/W {}", pair(d.per_sec)),
-            format!("ms R/W {}", pair(d.latency_ms)),
-            format!("Busy {}%", number(d.busy_pct)),
-        ],
+    let mut fields = Vec::new();
+    match resource {
+        Resource::Disk => {
+            if d.per_sec != [None; 2] {
+                fields.push(format!("IOPS R/W {}", pair(d.per_sec)));
+            }
+            if d.latency_ms != [None; 2] {
+                fields.push(format!("ms R/W {}", pair(d.latency_ms)));
+            }
+            if let Some(busy) = d.busy_pct {
+                fields.push(format!("Busy {}%", number(Some(busy))));
+            }
+        }
         Resource::Network => {
             let info = d.interface;
             let count = |values: [Option<u64>; 2]| {
@@ -138,36 +146,30 @@ fn diagnostic_lines(resource: Resource, d: &Diagnostics, width: usize) -> Vec<Li
                 });
                 format!("{rx}/{tx}")
             };
-            let integer = |n: Option<u64>| n.map_or_else(|| "—".into(), |n| n.to_string());
-            let state = match info.up {
-                Some(true) => "up",
-                Some(false) => "down",
-                None => "—",
-            };
-            vec![
-                format!("RX/TX pps {}", pair(d.per_sec)),
-                format!("Errors {}", count(info.errors)),
-                format!("Drops {}", count(info.drops)),
-                format!("Admin {state}"),
-                format!("MTU {}", integer(info.mtu)),
-                format!("{} Mbps", integer(info.mbps)),
-            ]
-        }
-    };
-    let mut lines = Vec::new();
-    let mut row = String::new();
-    for field in fields {
-        if !row.is_empty() {
-            if row.chars().count() + 2 + field.chars().count() > width {
-                lines.push(Line::raw(std::mem::take(&mut row)));
-            } else {
-                row.push_str("  ");
+            if d.per_sec != [None; 2] {
+                fields.push(format!("RX/TX pps {}", pair(d.per_sec)));
+            }
+            if info.errors != [None; 2] {
+                fields.push(format!("Errors {}", count(info.errors)));
+            }
+            if info.drops != [None; 2] {
+                fields.push(format!("Drops {}", count(info.drops)));
+            }
+            if let Some(up) = info.up {
+                fields.push(if up { "Admin up" } else { "Admin down" }.into());
+            }
+            if let Some(mtu) = info.mtu {
+                fields.push(format!("MTU {mtu}"));
+            }
+            if let Some(speed) = info.mbps {
+                fields.push(format!("{speed} Mbps"));
             }
         }
-        row.push_str(&field);
     }
-    lines.push(Line::raw(row));
-    lines
+    super::field_rows(fields, width)
+        .into_iter()
+        .map(Line::raw)
+        .collect()
 }
 
 pub(super) fn history(
@@ -396,7 +398,8 @@ fn diagnostics_distinguish_short_io_from_zero_and_show_whole_counts() {
             .join("\n")
     };
     assert!(lines(Resource::Disk).contains("ms R/W <0.01/0"));
-    assert!(lines(Resource::Network).contains("Errors 1/9"));
+    assert_eq!(lines(Resource::Network), "Errors 1/9");
+    assert!(diagnostic_lines(Resource::Disk, &Diagnostics::default(), 24).is_empty());
 }
 
 fn rate(value: Option<f64>) -> String {

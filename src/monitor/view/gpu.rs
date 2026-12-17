@@ -114,19 +114,8 @@ pub(super) fn memory(frame: &mut Frame, area: Rect, gpu: Summary<'_>, color: boo
 }
 
 fn sensor_lines(s: &super::super::gpu::Sensors, width: usize) -> Vec<String> {
-    let mut rows = Vec::new();
-    let mut row = String::new();
-    let mut add = |label: &str, value: String| {
-        if !row.is_empty() && row.width() + 3 + label.len() + value.width() > width {
-            rows.push(std::mem::take(&mut row));
-        }
-        if !row.is_empty() {
-            row.push_str("  ");
-        }
-        row.push_str(label);
-        row.push(' ');
-        row.push_str(&value);
-    };
+    let mut fields = Vec::new();
+    let mut add = |label: &str, value: String| fields.push(format!("{label} {value}"));
     let watts = |mw: u32| format!("{:.1}W", f64::from(mw) / 1000.0);
     if let Some(v) = s.power_mw {
         add("Power", watts(v));
@@ -138,7 +127,7 @@ fn sensor_lines(s: &super::super::gpu::Sensors, width: usize) -> Vec<String> {
         add("Temp", format!("{v}°C"));
     }
     if let Some(v) = s.fan0_percent {
-        add("Fan 0", format!("{v}%"));
+        add("Fan", format!("{v}%"));
     }
     if let Some(v) = s.graphics_mhz {
         add("Core", format!("{v} MHz"));
@@ -146,10 +135,7 @@ fn sensor_lines(s: &super::super::gpu::Sensors, width: usize) -> Vec<String> {
     if let Some(v) = s.memory_mhz {
         add("Mem", format!("{v} MHz"));
     }
-    if !row.is_empty() {
-        rows.push(row);
-    }
-    rows
+    super::field_rows(fields, width)
 }
 
 pub(super) fn render(

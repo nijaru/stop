@@ -60,7 +60,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
         frame.render_widget(Paragraph::new(message).wrap(Wrap { trim: true }), notice);
         // A phone's keyboard can temporarily push the overview off-screen.
         if searching {
-            controls(frame, input, app, false);
+            controls(frame, input, app, false, false);
         }
         return 0;
     }
@@ -77,7 +77,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
         } else {
             processes::render(frame, rows, app, false)
         };
-        controls(frame, footer, app, detail.is_some());
+        controls(frame, footer, app, detail.is_some(), end > 0);
         return end;
     }
     let (header, body) = top(area, 1);
@@ -173,7 +173,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
     } else {
         stacked(frame, body, app, color)
     };
-    controls(frame, footer, app, detail.is_some());
+    controls(frame, footer, app, detail.is_some(), end > 0);
     end
 }
 
@@ -267,6 +267,39 @@ fn io_histories(frame: &mut Frame, traffic: Rect, app: &App, color: bool) {
     }
     for (area, resource) in [(disk, Resource::Disk), (net, Resource::Network)] {
         activity::history(frame, area, app, ActivitySeries::Total(resource), color);
+    }
+}
+
+// Keep each sensor label with its value, and pack whole fields across a row.
+fn field_rows(fields: Vec<String>, width: usize) -> Vec<String> {
+    let mut rows = Vec::new();
+    let mut row = String::new();
+    for field in fields {
+        if !row.is_empty() {
+            if row.width() + 2 + field.width() > width {
+                rows.push(std::mem::take(&mut row));
+            } else {
+                row.push_str("  ");
+            }
+        }
+        row.push_str(&field);
+    }
+    if !row.is_empty() {
+        rows.push(row);
+    }
+    rows
+}
+
+fn fits_graph_panel(area: Rect) -> bool {
+    // Leave room for a heading, four plot rows and the bottom border.
+    area.width >= 36 && area.height >= 6
+}
+
+fn graph_panel(frame: &mut Frame, area: Rect) -> Rect {
+    if fits_graph_panel(area) {
+        desktop_panel(frame, area)
+    } else {
+        area
     }
 }
 
@@ -522,12 +555,12 @@ fn key_guide(frame: &mut Frame, area: Rect, offset: usize) -> usize {
         ("↑↓ / jk", "Select process"),
         ("Home/End", "First/last row"),
         ("Enter", "Inspect process"),
-        ("s", "CPU/RAM/PID/Read/Write"),
+        ("s", "Cycle sort key"),
         ("r", "Reverse sort"),
         ("p", "Pause/resume"),
         ("PgUp/Dn", "Page processes"),
         ("t", "Toggle tree"),
-        ("←/→", "Fold/open"),
+        ("←/→", "Fold Σ / open"),
         ("/", "Filter by name"),
         ("/pid:", "Exact PID"),
         ("/user:", "User or UID"),
@@ -538,20 +571,20 @@ fn key_guide(frame: &mut Frame, area: Rect, offset: usize) -> usize {
         ("Esc", "Cancel edit"),
     ];
     let focused = [
-        ("", "Focused views"),
-        ("g", "CPU/RAM + swap"),
-        ("h", "History 15/30/60s"),
+        ("", "Views · repeat to exit"),
+        ("g", "System graphs"),
+        ("h", "15/30/60s span"),
         ("c", "Logical CPUs"),
-        ("v", "GPU engines"),
+        ("v", "GPU details"),
         ("d / n", "Disk / network"),
         ("f", "Disk: capacity"),
         ("↑↓ / jk", "Select device"),
         ("a", "All devices"),
-        ("↑↓ / jk", "Scroll command"),
+        ("↑↓ / jk", "Scroll details"),
         ("Esc / b", "Go back"),
         ("", "Anywhere outside filter"),
         ("?", "Toggle help"),
-        ("q", "Back; quit at top"),
+        ("q", "Back or quit"),
         ("Ctrl-C", "Quit"),
     ];
     let columns = body.width >= 52;
@@ -604,7 +637,7 @@ fn key_guide(frame: &mut Frame, area: Rect, offset: usize) -> usize {
     end
 }
 
-fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool) {
+fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool, scrollable: bool) {
     let width = usize::from(area.width);
     let lines = if app.searching() {
         let hint = if width >= 30 {
@@ -633,30 +666,48 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool) {
         };
         title(frame, area, &label, hint, BOLD);
         return;
-    } else if app.filesystem_cursor().is_some() {
-        vec![Line::styled("↑↓ select  b I/O  ? q", MUTED)]
-    } else if app.active_resource() == Some(Resource::Disk) {
-        vec![Line::styled(
-            if width >= 43 {
-                "↑↓ select  a all  f capacity  b back  ? q"
+    } else if !app.at_overview() {
+        let action = if app.filesystem_cursor().is_some() {
+            "↑↓ select  f I/O"
+        } else if app.active_resource() == Some(Resource::Disk) {
+            if width >= 44 {
+                "↑↓ select  a all  f capacity"
             } else {
-                "↑↓ a all f space b ? q"
-            },
-            MUTED,
-        )]
-    } else if app.active_resource() == Some(Resource::Network) {
-        vec![Line::styled(
-            if width >= 41 {
-                "↑↓ select  a all  d/n  b back  ? help  q"
-            } else {
-                "↑↓ a all d/n b back ? q"
-            },
-            MUTED,
-        )]
-    } else if detail || app.cpu_offset().is_some() || app.gpu_offset().is_some() {
-        vec![Line::styled("↑↓ scroll  b back  ? q", MUTED)]
-    } else if app.graphs() {
-        vec![Line::styled("c CPUs v GPU q back ?", MUTED)]
+                "↑↓ a all f space"
+            }
+        } else if app.active_resource() == Some(Resource::Network) {
+            "↑↓ select  a all"
+        } else if scrollable {
+            "↑↓ scroll"
+        } else {
+            ""
+        };
+        let back = if action.width() + 10 <= width {
+            "b back  ?"
+        } else {
+            "b ?"
+        };
+        let mut hints = action.to_owned();
+        if app.filesystem_cursor().is_none() && !detail {
+            let room = width - back.len() - 1;
+            for options in [
+                "g graphs  c CPUs  v GPU  d disk  n net  h span",
+                "g c v d n  h span",
+                "h span",
+            ] {
+                let label = if action.is_empty() {
+                    options.to_owned()
+                } else {
+                    format!("{action}  {options}")
+                };
+                if label.width() <= room {
+                    hints = label;
+                    break;
+                }
+            }
+        }
+        title(frame, area, &hints, back, MUTED);
+        return;
     } else if !app.filter.is_empty() {
         let hint = if width < 32 {
             "Esc clear  ?"

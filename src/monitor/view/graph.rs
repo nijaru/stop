@@ -34,14 +34,18 @@ pub(super) fn expanded(frame: &mut Frame, area: Rect, app: &App, color: bool) {
 
         let ram = if app.recent_gpus().is_some() {
             let (ram, rest) = top(right, main);
-            let rest = memory_traces(frame, rest, app, color, (area.height / 8).min(6), top);
+            let panel = super::graph_panel(frame, ram);
+            let tracks = Rect::new(panel.x, rest.y, panel.width, rest.height);
+            let rest = memory_traces(frame, tracks, app, color, (area.height / 8).min(6), top);
+            let rest = Rect::new(right.x, rest.y, right.width, rest.height);
             let (facts, graphics) = top(rest, 2);
             memory_details(frame, facts, app, color);
             super::gpu::render(frame, graphics, app, 0, color);
-            ram
+            panel
         } else {
             let (ram, facts) = top(right, right.height - 2);
             memory_details(frame, facts, app, color);
+            let ram = super::graph_panel(frame, ram);
             memory_footer(frame, ram, app, color, 6)
         };
         system(
@@ -231,11 +235,20 @@ pub(super) fn memory_line(
 fn charts(frame: &mut Frame, area: Rect, app: &App, color: bool) {
     // Terminal cells are roughly twice as tall as they are wide.
     let side_by_side = area.width >= 64 && area.width / 2 >= area.height;
-    let (mut cpu, ram) = if side_by_side {
+    let (cpu, ram) = if side_by_side {
         let (left, _, right) = across(area, (area.width - 2) / 2, 2);
         (left, right)
     } else {
         top(area, area.height / 2)
+    };
+    // On an odd split, frame both plots or neither.
+    let (mut cpu, ram) = if super::fits_graph_panel(cpu) {
+        (
+            super::desktop_panel(frame, cpu),
+            super::desktop_panel(frame, ram),
+        )
+    } else {
+        (cpu, ram)
     };
     let height = ram.height.saturating_sub(1);
     let budget = (height / 2).min(height.saturating_sub(4)).min(6);

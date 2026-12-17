@@ -366,6 +366,7 @@ enum Focus {
 }
 
 struct ActivityFocus {
+    from_graphs: bool,
     resource: Resource,
     selected: Option<(DeviceKey, String)>,
     // Keep the last observed rank so navigation can continue if a selected
@@ -558,14 +559,48 @@ impl App {
             .map_or_else(Rates::default, |activity| series.rates(activity))
     }
 
-    fn open_resource(&mut self, resource: Resource) {
-        if self.active_resource() != Some(resource) {
-            self.focus = Focus::Activity(ActivityFocus {
-                resource,
-                selected: None,
-                rank: 0,
-            });
-        }
+    fn switch_view(&mut self, key: char) {
+        // Switching between peers keeps one return destination, not a back stack.
+        let return_to_graphs = match &self.focus {
+            Focus::Cpus { from_graphs, .. } | Focus::Gpu { from_graphs, .. } => *from_graphs,
+            Focus::Activity(focus) | Focus::Filesystems { disk: focus, .. } => focus.from_graphs,
+            _ => false,
+        };
+        let from_graphs = self.graphs() || return_to_graphs;
+        let back = if return_to_graphs {
+            Focus::Graphs
+        } else {
+            Focus::Overview
+        };
+        self.focus = match key {
+            'g' if !self.graphs() => Focus::Graphs,
+            'c' if self.cpu_offset().is_none() => Focus::Cpus {
+                offset: 0,
+                from_graphs,
+            },
+            'v' if self.gpu_offset().is_none() => Focus::Gpu {
+                offset: 0,
+                from_graphs,
+            },
+            'd' | 'n' => {
+                let resource = if key == 'd' {
+                    Resource::Disk
+                } else {
+                    Resource::Network
+                };
+                if self.active_resource() == Some(resource) {
+                    back
+                } else {
+                    Focus::Activity(ActivityFocus {
+                        resource,
+                        selected: None,
+                        rank: 0,
+                        from_graphs,
+                    })
+                }
+            }
+            _ => back,
+        };
     }
 
     fn move_device(&mut self, key: KeyCode) -> bool {
@@ -587,6 +622,7 @@ impl App {
         });
         self.focus = Focus::Activity(ActivityFocus {
             resource: focus.resource,
+            from_graphs: focus.from_graphs,
             selected,
             rank,
         });
@@ -925,34 +961,6 @@ impl App {
             return true;
         }
         match (&self.focus, key.code) {
-            (Focus::Overview | Focus::Graphs, KeyCode::Char(key @ ('c' | 'v'))) => {
-                let from_graphs = self.graphs();
-                self.focus = if key == 'c' {
-                    Focus::Cpus {
-                        offset: 0,
-                        from_graphs,
-                    }
-                } else {
-                    Focus::Gpu {
-                        offset: 0,
-                        from_graphs,
-                    }
-                };
-                return true;
-            }
-            (Focus::Gpu { from_graphs, .. }, KeyCode::Esc | KeyCode::Char('b' | 'v'))
-            | (Focus::Cpus { from_graphs, .. }, KeyCode::Esc | KeyCode::Char('b' | 'c')) => {
-                self.focus = if *from_graphs {
-                    Focus::Graphs
-                } else {
-                    Focus::Overview
-                };
-                return true;
-            }
-            (Focus::Cpus { .. } | Focus::Gpu { .. }, KeyCode::Char('g')) => {
-                self.focus = Focus::Graphs;
-                return true;
-            }
             (Focus::Filesystems { .. }, KeyCode::Esc | KeyCode::Char('b' | 'd' | 'f')) => {
                 if let Focus::Filesystems { disk, .. } = std::mem::take(&mut self.focus) {
                     self.focus = Focus::Activity(disk);
@@ -967,12 +975,8 @@ impl App {
             }
             _ => {}
         }
-        if let KeyCode::Char(key @ ('d' | 'n')) = key.code {
-            self.open_resource(if key == 'd' {
-                Resource::Disk
-            } else {
-                Resource::Network
-            });
+        if let KeyCode::Char(view @ ('g' | 'c' | 'v' | 'd' | 'n')) = key.code {
+            self.switch_view(view);
             return true;
         }
         if self.move_device(key.code) {
@@ -980,7 +984,7 @@ impl App {
         }
         if !matches!(self.focus, Focus::Overview) {
             if matches!(key.code, KeyCode::Esc | KeyCode::Char('b')) {
-                self.focus = Focus::Overview;
+                self.switch_view('b');
                 return true;
             }
             return false;
@@ -997,7 +1001,6 @@ impl App {
                 self.filter.clear();
                 self.filter_changed();
             }
-            KeyCode::Char('g') => self.focus = Focus::Graphs,
             KeyCode::Char('t') => {
                 self.move_to(self.cursor());
                 let selected = self.selection();

@@ -108,6 +108,11 @@ pub(super) fn dashboard(
 }
 
 fn aggregate(frame: &mut Frame, area: Rect, app: &App, color: bool) {
+    let area = if app.graphs() {
+        super::graph_panel(frame, area)
+    } else {
+        area
+    };
     graph::system(
         frame,
         area,
@@ -193,27 +198,29 @@ pub(super) fn render(
     let temps = &reading.cpu_sensors;
     let mut area = area;
     if app.cpu_offset().is_some() {
-        let mut line = |text: String| {
-            if area.height > 2 {
-                let (row, rest) = top(area, 1);
-                frame.render_widget(Paragraph::new(text), row);
-                area = rest;
-            }
-        };
+        let mut fields = Vec::new();
         if let Some(w) = temps.package_w {
-            line(format!("CPU packages {w:.1} W"));
+            fields.push(format!("CPU packages {w:.1} W"));
         }
         if let Some(state) = temps.thermal {
-            line(format!("Thermal {state}"));
+            fields.push(format!("Thermal {state}"));
         }
         if let Some(w) = temps.system_w {
-            line(format!("System {w:.1} W"));
+            fields.push(format!("System {w:.1} W"));
         }
         if let Some(battery) = &temps.battery {
             let percent = battery
                 .percent
                 .map_or_else(|| "—".into(), |p| format!("{p}%"));
-            line(format!("Bat {percent}  {}", battery.status.unwrap_or("—")));
+            fields.push(format!("Bat {percent}  {}", battery.status.unwrap_or("—")));
+        }
+        for text in super::field_rows(fields, area.width.into())
+            .into_iter()
+            .take(area.height.saturating_sub(2).into())
+        {
+            let (row, rest) = top(area, 1);
+            frame.render_widget(Paragraph::new(text), row);
+            area = rest;
         }
     }
     let heat = temps.cores.iter().any(Option::is_some);

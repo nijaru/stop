@@ -626,6 +626,36 @@ fn process_command_wraps_and_scrolls_and_old_results_do_not_cross_selections() {
 }
 
 #[test]
+fn monitoring_shortcuts_switch_directly_and_toggle_back() {
+    let mut app = App::default();
+    for _ in 0..2 {
+        key(&mut app, KeyCode::Char('g'));
+    }
+    assert!(app.at_overview());
+    for origin in [false, true] {
+        for page in ['c', 'v', 'n', 'd'] {
+            let mut app = App::default();
+            if origin {
+                key(&mut app, KeyCode::Char('g'));
+            }
+            for shortcut in ['n', 'c', 'd', 'v'].into_iter().filter(|&key| key != page) {
+                key(&mut app, KeyCode::Char(shortcut));
+            }
+            key(&mut app, KeyCode::Char(page));
+            match page {
+                'n' => assert_eq!(app.active_resource(), Some(Resource::Network)),
+                'd' => assert_eq!(app.active_resource(), Some(Resource::Disk)),
+                'c' => assert!(app.cpu_offset().is_some()),
+                _ => assert!(app.gpu_offset().is_some()),
+            }
+            key(&mut app, KeyCode::Char(page));
+            assert_eq!(app.graphs(), origin);
+            assert_eq!(app.at_overview(), !origin);
+        }
+    }
+}
+
+#[test]
 fn key_guide_scrolls_at_keyboard_height_without_replacing_the_current_view() {
     let mut app = App::default();
     let now = Instant::now();
@@ -649,6 +679,12 @@ fn key_guide_scrolls_at_keyboard_height_without_replacing_the_current_view() {
     assert!(first[0].contains("stop · keys"));
     assert!(first.iter().any(|row| row.ends_with("Inspect process")));
     assert!(first[5].contains("Esc/b back"));
+    for width in [24, 52] {
+        let guide = draw(&app, width, 40).join("\n");
+        for action in ["Cycle sort key", "15/30/60s span", "Back or quit"] {
+            assert!(guide.contains(action), "{guide}");
+        }
+    }
     assert!(app.scroll(KeyEvent::new(KeyCode::End, KeyModifiers::NONE), end));
     let last = draw(&app, 24, 6).join("\n");
     assert!(last.contains("Toggle help") && last.contains("Quit"));
@@ -1063,7 +1099,7 @@ fn hardware_dashboard_borrows_only_enough_width_for_complete_cpu_columns() {
                 .chars()
                 .skip(ram_start)
                 .collect::<String>()
-                .starts_with("RAM  ")
+                .starts_with("╭─RAM  ")
         );
         assert!(
             rows.iter()
@@ -1742,7 +1778,7 @@ fn gpu_sensors_wrap_without_replacing_charts_or_inventing_missing_values() {
             "Power 157.5W",
             "Limit 300.0W",
             "Temp 72°C",
-            "Fan 0 0%",
+            "Fan 0%",
             "Core 2130 MHz",
             "123   0%      — job",
         ] {
@@ -2062,38 +2098,54 @@ fn expanded_charts_fill_from_baseline_and_show_current_and_peak_readings() {
         );
     }
     key(&mut app, KeyCode::Char('g'));
+    let portrait = draw(&app, 45, 37);
+    assert_eq!(
+        portrait
+            .iter()
+            .filter(|line| line.starts_with("╭─") && line.ends_with("─╮"))
+            .count(),
+        2
+    );
+    assert_eq!(
+        portrait
+            .iter()
+            .filter(|line| line.starts_with('╰') && line.ends_with('╯'))
+            .count(),
+        2
+    );
+    assert!(!draw(&app, 24, 9).join("\n").contains('╭'));
     let tall = draw(&app, 110, 68);
-    assert!(tall[1].starts_with("CPU  0.0%") && tall[1].contains("Peak 100.0%"));
+    assert!(tall[1].starts_with("╭─CPU  0.0%") && tall[1].contains("Peak 100.0%"));
     assert!(
         tall.iter()
-            .any(|row| row.starts_with("RAM  12.0 / 16.0 GiB"))
+            .any(|row| row.starts_with("╭─RAM  12.0 / 16.0 GiB"))
     );
     assert!(
         tall.iter()
-            .filter(|row| row.starts_with("  0%"))
-            .all(|row| row.ends_with(braille))
+            .filter(|row| row.starts_with("│   0%"))
+            .all(|row| row.trim_end_matches(" │").ends_with(braille))
     );
 
-    let wide = draw(&app, 74, 30);
+    let wide = draw(&app, 82, 30);
     assert!(wide[1].contains("CPU  0.0%") && wide[1].contains("RAM  12.0 / 16.0 GiB"));
     assert_eq!(wide[1].matches("60s → now").count(), 2);
 
     // Two adjacent cells: a full right half, then a missing left half
     // and a measured zero on the final dot. No interpolation bridges them.
-    let columns = |row: usize| wide[row].chars().skip(34).take(2).collect::<String>();
+    let columns = |row: usize| wide[row].chars().skip(36).take(2).collect::<String>();
     assert!(
-        wide[2].starts_with("100%  ") && columns(2) == "⢸ ",
+        wide[2].starts_with("│ 100%  ") && columns(2) == "⢸ ",
         "{wide:?}"
     );
     let middle = wide
         .iter()
-        .position(|row| row.starts_with(" 50%  "))
+        .position(|row| row.starts_with("│  50%  "))
         .unwrap();
     assert_eq!(columns(middle), "⢸ ", "{wide:?}");
-    assert!(wide[middle].chars().skip(4).take(30).all(|c| c == ' '));
+    assert!(wide[middle].chars().skip(6).take(30).all(|c| c == ' '));
     let bottom = wide
         .iter()
-        .position(|row| row.starts_with("  0%  "))
+        .position(|row| row.starts_with("│   0%  "))
         .unwrap();
     assert_eq!(wide[bottom].matches("  0%  ").count(), 2);
     assert_eq!(columns(bottom), "⢸⢀", "{wide:?}");
@@ -2207,7 +2259,15 @@ fn activity_uses_same_history_in_overview_and_phone_focus() {
         };
         *sample.history.activity_mut() = Activity {
             disk: Some(Observation::new(
-                vec![device(1, "disk0", Some(1_048_576.0), Some(0.0))],
+                vec![Device {
+                    diagnostics: super::activity::Diagnostics {
+                        per_sec: [Some(12.), Some(0.)],
+                        latency_ms: [Some(0.2), None],
+                        busy_pct: Some(5.),
+                        ..Default::default()
+                    },
+                    ..device(1, "disk0", Some(1_048_576.0), Some(0.0))
+                }],
                 false,
             )),
             network: Some(Observation::new(
@@ -2263,7 +2323,7 @@ fn activity_uses_same_history_in_overview_and_phone_focus() {
 
     key(&mut app, KeyCode::Char('n'));
     let wide = draw(&app, 110, 30);
-    assert!(wide[2].starts_with("RX ") && wide[2].contains("TX "));
+    assert!(wide[2].starts_with("│ RX ") && wide[2].contains("TX "));
     assert!(wide[28].contains("en2"));
     let focus = draw(&app, 24, 9).join("\n");
     assert!(
@@ -2441,8 +2501,8 @@ fn selected_device_survives_reranking_and_does_not_follow_a_reused_name() {
     for (w, h) in [(24, 18), (45, 37), (100, 20)] {
         let page = draw(&app, w, h).join("\n");
         assert!(
-            page.contains("RX/TX pps")
-                && page.contains("Drops")
+            !page.contains("RX/TX pps")
+                && !page.contains("Drops")
                 && page.contains("MTU 1500")
                 && page.contains("›en0"),
             "{page}"
