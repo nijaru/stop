@@ -95,7 +95,13 @@ pub(super) fn focused(
         ActivitySeries::Total(_) => None,
     }
     .unwrap_or_default();
-    let height = (details.len() as u16).min(area.height.saturating_sub(7));
+    let budget = area.height.saturating_sub(7);
+    // A directional heading alone conveys no measurements.
+    let height = if budget == 1 && details.len() > 1 {
+        0
+    } else {
+        (details.len() as u16).min(budget)
+    };
     let table_height = devices_needed.min((area.height - height).div_ceil(2));
     let graph_height = area.height - table_height - height;
     let (charts, rest) = top(area, graph_height);
@@ -123,53 +129,66 @@ fn diagnostic_lines(resource: Resource, d: &Diagnostics, width: usize) -> Vec<Li
             },
         )
     };
-    let pair = |[a, b]: [Option<f64>; 2]| format!("{}/{}", number(a), number(b));
-    let mut fields = Vec::new();
+    let col = (width / 3).clamp(8, 21);
+    let label = width.min(12 + 2 * col).saturating_sub(2 * col);
+    let mut rows = Vec::new();
+    let mut pair = |name: &str, [a, b]: [String; 2]| {
+        if rows.is_empty() {
+            let (left, right) = labels(resource);
+            rows.push(Line::styled(
+                format!("{:label$}{left:>col$}{right:>col$}", ""),
+                MUTED,
+            ));
+        }
+        rows.push(Line::raw(format!("{name:<label$}{a:>col$}{b:>col$}")));
+    };
+    if d.per_sec != [None; 2] {
+        pair(
+            match resource {
+                Resource::Disk => "IOPS",
+                Resource::Network => "Pkts/s",
+            },
+            d.per_sec.map(number),
+        );
+    }
+    let scalar = |name: &str, value: String| {
+        let span = 2 * col;
+        Line::raw(format!("{name:<label$}{value:>span$}"))
+    };
     match resource {
         Resource::Disk => {
-            if d.per_sec != [None; 2] {
-                fields.push(format!("IOPS R/W {}", pair(d.per_sec)));
-            }
             if d.latency_ms != [None; 2] {
-                fields.push(format!("ms R/W {}", pair(d.latency_ms)));
+                pair("Time ms", d.latency_ms.map(number));
             }
             if let Some(busy) = d.busy_pct {
-                fields.push(format!("Busy {}%", number(Some(busy))));
+                rows.push(scalar("Busy", format!("{}%", number(Some(busy)))));
             }
         }
         Resource::Network => {
             let info = d.interface;
-            let count = |values: [Option<u64>; 2]| {
-                let [rx, tx] = values.map(|v| match v {
-                    Some(n @ 0..=999_999) => n.to_string(),
-                    _ => number(v.map(|n| n as f64)),
-                });
-                format!("{rx}/{tx}")
-            };
-            if d.per_sec != [None; 2] {
-                fields.push(format!("RX/TX pps {}", pair(d.per_sec)));
-            }
-            if info.errors != [None; 2] {
-                fields.push(format!("Errors {}", count(info.errors)));
-            }
-            if info.drops != [None; 2] {
-                fields.push(format!("Drops {}", count(info.drops)));
+            for (name, counts) in [("Errors", info.errors), ("Drops", info.drops)] {
+                if counts != [None; 2] {
+                    pair(
+                        name,
+                        counts.map(|v| match v {
+                            Some(n) if n.to_string().len() < col => n.to_string(),
+                            _ => number(v.map(|n| n as f64)),
+                        }),
+                    );
+                }
             }
             if let Some(up) = info.up {
-                fields.push(if up { "Admin up" } else { "Admin down" }.into());
+                rows.push(scalar("Admin", if up { "up" } else { "down" }.into()));
             }
             if let Some(mtu) = info.mtu {
-                fields.push(format!("MTU {mtu}"));
+                rows.push(scalar("MTU", mtu.to_string()));
             }
             if let Some(speed) = info.mbps {
-                fields.push(format!("{speed} Mbps"));
+                rows.push(scalar("Speed", format!("{speed} Mbps")));
             }
         }
     }
-    super::field_rows(fields, width)
-        .into_iter()
-        .map(Line::raw)
-        .collect()
+    rows
 }
 
 pub(super) fn history(
@@ -386,8 +405,14 @@ fn diagnostics_distinguish_short_io_from_zero_and_show_whole_counts() {
             .collect::<Vec<_>>()
             .join("\n")
     };
-    assert!(lines(Resource::Disk).contains("ms R/W <0.01/0"));
-    assert_eq!(lines(Resource::Network), "Errors 1/9");
+    assert_eq!(
+        lines(Resource::Disk),
+        "            Read   Write\nTime ms    <0.01       0"
+    );
+    assert_eq!(
+        lines(Resource::Network),
+        "              RX      TX\nErrors         1       9"
+    );
     assert!(diagnostic_lines(Resource::Disk, &Diagnostics::default(), 24).is_empty());
 }
 

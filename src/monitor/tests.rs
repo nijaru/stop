@@ -874,6 +874,7 @@ fn process_detail_shows_cpu_and_ram_history_when_there_is_room() {
     for second in 0..5u32 {
         let mut p = process(7, "worker", 20.0 + second as f32 * 10.0);
         p.rss_bytes = Some(100 << 20);
+        p.io_read_bytes = Some(u64::from(second) << 20);
         timeline.observe(
             &mut app,
             reading(
@@ -885,6 +886,16 @@ fn process_detail_shows_cpu_and_ram_history_when_there_is_room() {
     }
     key(&mut app, KeyCode::Enter);
     let portrait = draw(&app, 45, 37).join("\n");
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        let summary = portrait.split_once("Command").unwrap().0;
+        assert!(summary.contains("Read 1.0M/s · Write —"), "{portrait}");
+        assert!(
+            draw(&app, 24, 9)
+                .join("\n")
+                .contains("Read 1.0M/s · Write —")
+        );
+    }
     let cpu_line = portrait
         .lines()
         .find(|line| line.starts_with("CPU ") && line.chars().any(braille))
@@ -2520,7 +2531,8 @@ fn activity_uses_same_history_in_overview_and_phone_focus() {
     assert!(draw(&app, 24, 9)[1].starts_with("disk0"));
     let page = draw(&app, 24, 16).join("\n");
     assert!(
-        page.contains("IOPS R/W") && page.contains("ms R/W") && page.contains("Busy"),
+        page.contains("IOPS          12       0\nTime ms     0.20       —")
+            && page.contains("Busy"),
         "{page}"
     );
     key(&mut app, KeyCode::Esc);
@@ -2678,9 +2690,11 @@ fn selected_device_survives_reranking_and_does_not_follow_a_reused_name() {
     for (w, h) in [(24, 18), (45, 37), (100, 20)] {
         let page = draw(&app, w, h).join("\n");
         assert!(
-            !page.contains("RX/TX pps")
+            !page.contains("Pkts/s")
                 && !page.contains("Drops")
-                && page.contains("MTU 1500")
+                && page
+                    .lines()
+                    .any(|row| row.starts_with("MTU") && row.trim_end().ends_with("1500"))
                 && page.contains("›en0"),
             "{page}"
         );

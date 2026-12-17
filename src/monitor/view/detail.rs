@@ -49,6 +49,28 @@ pub(super) fn render(frame: &mut Frame, area: Rect, detail: Detail<'_>, app: &Ap
         summary,
     );
     let mut lines = Vec::new();
+    let mut io = None;
+    if matches!(detail, Detail::Live(_))
+        && cfg!(any(target_os = "linux", target_os = "macos"))
+        && let Some(reading) = &app.reading
+    {
+        let [read, write] = [SortKey::Read, SortKey::Write].map(|key| {
+            reading
+                .history
+                .disk_rate(&reading.data, record, key)
+                .map_or_else(|| "—".into(), |v| format!("{}/s", super::process_rate(v)))
+        });
+        let full = format!("Read {read} · Write {write}");
+        io = Some(Line::raw(if full.width() <= width {
+            full
+        } else {
+            format!("R {read}  W {write}")
+        }));
+    }
+    // Reserve the command heading and at least one argument line.
+    if body.height >= 3 {
+        lines.extend(io.take());
+    }
     if matches!(detail, Detail::Frozen(_)) {
         lines.push(Line::styled("Identity unverified", MUTED));
     }
@@ -88,6 +110,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, detail: Detail<'_>, app: &Ap
         ),
     }
     lines.push(Line::default());
+    lines.extend(io);
     for (label, value) in [
         (
             "User",
@@ -109,17 +132,6 @@ pub(super) fn render(frame: &mut Frame, area: Rect, detail: Detail<'_>, app: &Ap
         lines.push(Line::raw(fit(&format!("{label}: {value}"), width)));
     }
     if matches!(detail, Detail::Live(_)) {
-        if cfg!(any(target_os = "linux", target_os = "macos"))
-            && let Some(reading) = &app.reading
-        {
-            for (label, key) in [("Read", SortKey::Read), ("Write", SortKey::Write)] {
-                let rate = reading
-                    .history
-                    .disk_rate(&reading.data, record, key)
-                    .map_or_else(|| "—".into(), |v| format!("{}/s", super::process_rate(v)));
-                lines.push(Line::raw(format!("{label}: {rate}")));
-            }
-        }
         let runtime = record.start_time.and_then(|start| {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
