@@ -341,7 +341,7 @@ fn compact_charts(frame: &mut Frame, body: Rect, app: &App, color: bool, minimum
     );
     if details {
         let (memory, rest) = top(area, 1);
-        graph::memory_line(frame, memory, app, true);
+        graph::memory_line(frame, memory, app, true, color);
         area = rest;
     }
     if area.height >= reserved {

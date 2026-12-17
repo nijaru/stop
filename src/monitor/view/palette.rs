@@ -80,6 +80,17 @@ pub(super) const RAM: Accent = accent(
     [Color::Magenta, Color::LightMagenta],
     [[155, 110, 220], [215, 175, 255]],
 );
+// Blend both stops so a custom terminal theme also distinguishes swap from RAM.
+pub(super) fn swap(enabled: bool) -> Gradient {
+    match (RAM.gradient(enabled), WRITE.gradient(enabled)) {
+        (Gradient::Rich(ram, bg, rgb), Gradient::Rich(red, _, _)) => {
+            let pink = [0, 1].map(|i| [0, 1, 2].map(|c| ram[i][c].midpoint(red[i][c])));
+            Gradient::Rich(pink, bg, rgb)
+        }
+        (Gradient::Basic(_), _) => Gradient::Basic([Color::Magenta; 2]),
+        _ => Gradient::Plain,
+    }
+}
 pub(super) const GPU: Accent = accent(
     2,
     [Color::Green, Color::LightGreen],

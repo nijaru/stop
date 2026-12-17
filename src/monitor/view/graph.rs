@@ -25,7 +25,7 @@ pub(super) fn expanded(frame: &mut Frame, area: Rect, app: &App, color: bool) {
     let (charts_area, bottom) = top(area, area.height - 1 - u16::from(extra));
     let (details, readout) = top(bottom, u16::from(extra));
     if extra {
-        memory_line(frame, details, app, false);
+        memory_line(frame, details, app, false, color);
     }
     let plots = super::host::split(frame, charts_area, app.reading.as_ref().map(|r| &r.host));
     charts(frame, plots, app, color);
@@ -46,7 +46,13 @@ pub(super) fn expanded(frame: &mut Frame, area: Rect, app: &App, color: bool) {
         Some(None) => "Swap unavailable".into(),
         _ => "Swap collecting…".into(),
     };
-    frame.render_widget(Paragraph::new(Span::styled(label, BOLD)), readout);
+    frame.render_widget(
+        Paragraph::new(Span::styled(
+            label,
+            palette::swap(color).at(1., 0.).patch(BOLD),
+        )),
+        readout,
+    );
 }
 
 fn memory_footer(frame: &mut Frame, area: Rect, app: &App, color: bool, budget: u16) -> Rect {
@@ -72,8 +78,8 @@ pub(super) fn memory_traces(
     }
     let bins = (usize::from(area.width.saturating_sub(SCALE_WIDTH)) * 2).min(HISTORY_SECS);
     let traces = [
-        ("Swap", Metric::Swap, palette::RAM),
-        (CACHE_LABEL, Metric::Cache, palette::TX),
+        ("Swap", Metric::Swap, palette::swap(color)),
+        (CACHE_LABEL, Metric::Cache, palette::TX.gradient(color)),
     ]
     .map(|(name, metric, accent)| (name, app.peaks(metric, bins), accent));
     let visible = traces
@@ -91,15 +97,21 @@ pub(super) fn memory_traces(
         rest = next;
         let (label, _, plot) = across(trace, SCALE_WIDTH, 0);
         frame.render_widget(
-            Paragraph::new(Span::styled(name, accent.style(color))),
+            Paragraph::new(Span::styled(name, accent.at(1., 0.))),
             top(label, height - 1).1,
         );
-        paint(frame, plot, points, accent.gradient(color), false);
+        paint(frame, plot, points, accent, false);
     }
     main
 }
 
-pub(super) fn memory_line(frame: &mut Frame, area: Rect, app: &App, include_swap: bool) {
+pub(super) fn memory_line(
+    frame: &mut Frame,
+    area: Rect,
+    app: &App,
+    include_swap: bool,
+    color: bool,
+) {
     let Some(reading) = &app.reading else { return };
     let memory = &reading.memory;
     let (first, short) = if cfg!(target_os = "macos") {
@@ -143,7 +155,12 @@ pub(super) fn memory_line(frame: &mut Frame, area: Rect, app: &App, include_swap
         if i > 0 {
             line.push_span(gap);
         }
-        line.push_span(Span::styled(format!("{} ", labels[i]), MUTED));
+        let style = if i == 2 {
+            palette::swap(color).at(1., 0.)
+        } else {
+            MUTED
+        };
+        line.push_span(Span::styled(format!("{} ", labels[i]), style));
         line.push_span(format!("{value:<5}"));
     }
     frame.render_widget(Paragraph::new(line), area);
@@ -257,7 +274,7 @@ pub(super) fn desktop_system(
                 label.push_span(format!("  {usage}"));
             }
             title_line(frame, heading, label, &format!("Peak {}", percent(peak)));
-            memory_line(frame, stats, app, true);
+            memory_line(frame, stats, app, true, color);
         }
     }
 }
