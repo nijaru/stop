@@ -94,6 +94,7 @@ fn collect(
     let mut gpu = gpu::Sampler::default();
     let mut sensors = cpu_sensors::Sampler::default();
     let mut timeline = History::default();
+    let mut swap = storage::SwapSampler::default();
     let hostname = sysinfo::System::host_name().filter(|name| !name.is_empty());
     let mut next = Instant::now();
     loop {
@@ -135,7 +136,8 @@ fn collect(
             capacity = Filesystems::sample();
             refresh_capacity = at + CAPACITY_PERIOD;
         }
-        let memory = storage::memory();
+        let (mut memory, counters) = storage::memory();
+        memory.swap_rates = swap.update(Instant::now(), counters);
         let graphics = gpu.sample(gpu_details.then_some(&data));
         timeline.push(at, &data, &memory, activity, graphics, cpus);
         let host = host::Host::sample(hostname.clone());

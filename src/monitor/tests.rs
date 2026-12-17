@@ -1576,7 +1576,32 @@ fn memory_traces_share_the_timeline_and_preserve_gaps() {
     }
 }
 
-#[test]
+fn swap_activity_only_uses_spare_memory_line_space() {
+    let mut app = App::default();
+    for (incoming, expected) in [(None, "—"), (Some(0.), "0B/s"), (Some(2048.), "2.0K/s")] {
+        let mut sample = reading(Instant::now(), Some(25.), vec![]);
+        sample.memory.cached = Some(1 << 30);
+        sample.memory.swap_rates = Rates {
+            incoming,
+            outgoing: Some(1048576.),
+        };
+        app.observe(sample);
+        let screen = draw(&app, 78, 37).join("\n");
+        assert!(
+            screen.contains(&format!("In {expected} Out 1.0M/s")),
+            "{screen}"
+        );
+        assert!(!draw(&app, 32, 37).join("\n").contains(" Out "));
+    }
+    let mut idle = reading(Instant::now(), Some(25.), vec![]);
+    idle.memory.cached = Some(1 << 30);
+    idle.memory.swap_rates = Rates {
+        incoming: Some(0.),
+        outgoing: Some(0.),
+    };
+    app.observe(idle);
+    assert!(!draw(&app, 78, 37).join("\n").contains(" Out "));
+}
 fn memory_footer_keeps_cache_when_values_gain_digits() {
     let mut app = App::default();
     for n in [9, 10, 99, 100, 1023] {

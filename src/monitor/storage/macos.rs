@@ -2,7 +2,7 @@ use std::ffi::CStr;
 use std::mem::{MaybeUninit, size_of};
 use std::ptr::null_mut;
 
-use super::{Filesystem, Memory, Space, Swap};
+use super::{Filesystem, Memory, Space, Swap, SwapBytes};
 
 pub(in crate::monitor) fn filesystems() -> Option<Vec<Filesystem>> {
     // Ask for cached mount statistics. Do not make the kernel refresh every
@@ -61,7 +61,8 @@ fn filesystem(stat: &libc::statfs) -> Option<Filesystem> {
     })
 }
 
-pub(in crate::monitor) fn memory() -> Memory {
+pub(in crate::monitor) fn memory() -> (Memory, SwapBytes) {
+    let mut counters = SwapBytes::default();
     // Keep one host send right for the process lifetime, not one per sample.
     static HOST: std::sync::LazyLock<libc::mach_port_t> = std::sync::LazyLock::new(|| {
         // SAFETY: returns the calling task's host port; no arguments.
@@ -103,8 +104,11 @@ pub(in crate::monitor) fn memory() -> Memory {
         let bytes = |pages: u32| u64::from(pages).checked_mul(size as u64);
         memory.available = bytes(stats.free_count);
         memory.cached = bytes(stats.external_page_count);
+        // Both swap counters precede external_page_count in VM_INFO64.
+        counters.incoming = stats.swapins.checked_mul(size as u64);
+        counters.outgoing = stats.swapouts.checked_mul(size as u64);
     }
-    memory
+    (memory, counters)
 }
 
 fn swap() -> Option<Swap> {

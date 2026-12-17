@@ -86,6 +86,10 @@ If all CPU histories won’t fit, a grid shows current loads instead.
 Press `c` or `v` from the overview or graphs for full-screen CPU or GPU
 details. Going back returns to the view you came from.
 `Swap` shows how much swap is in use. Press `g` to see the allocated size too.
+When swap is active and space permits, the RAM breakdown shows `In` and
+`Out` in bytes per second. These rates come from Linux `pswpin`/`pswpout`
+or macOS Mach swap counters, not changes in swap usage. A dash means
+that direction lacks two comparable readings.
 On Linux, the RAM breakdown adds `PSI10` when space and kernel support allow.
 It’s the 10-second average percentage of time at least one task was stalled
 waiting for memory, not the percentage of RAM in use.

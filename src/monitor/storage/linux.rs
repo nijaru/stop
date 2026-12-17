@@ -4,7 +4,7 @@ use std::mem::MaybeUninit;
 use std::os::fd::AsRawFd;
 use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt};
 
-use super::{Filesystem, Memory, Space, Swap};
+use super::{Filesystem, Memory, Space, Swap, SwapBytes};
 
 pub(in crate::monitor) fn filesystems() -> Option<Vec<Filesystem>> {
     let mounts = fs::read("/proc/self/mountinfo").ok()?;
@@ -125,13 +125,34 @@ fn mount_space(path: &OsStr, id: &str) -> Result<Option<Space>, NotDirectoryMoun
     Ok(space)
 }
 
-pub(in crate::monitor) fn memory() -> Memory {
+pub(in crate::monitor) fn memory() -> (Memory, SwapBytes) {
     let mut memory = fs::read_to_string("/proc/meminfo")
         .map_or_else(|_| Memory::default(), |info| parse_memory(&info));
     memory.pressure_avg10 = fs::read_to_string("/proc/pressure/memory")
         .ok()
         .and_then(|raw| pressure(&raw));
-    memory
+    // SAFETY: sysconf takes only the page size selector.
+    let size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    let counters = fs::read_to_string("/proc/vmstat")
+        .map(|raw| swap_bytes(&raw, size))
+        .unwrap_or_default();
+    (memory, counters)
+}
+
+fn swap_bytes(raw: &str, size: libc::c_long) -> SwapBytes {
+    let bytes = |key| {
+        let line = raw
+            .lines()
+            .find(|line| line.split_whitespace().next() == Some(key))?;
+        let mut fields = line.split_whitespace();
+        let pages = fields.nth(1)?.parse::<u64>().ok()?;
+        (size > 0 && fields.next().is_none()).then_some(())?;
+        pages.checked_mul(size as u64)
+    };
+    SwapBytes {
+        incoming: bytes("pswpin"),
+        outgoing: bytes("pswpout"),
+    }
 }
 
 fn pressure(raw: &str) -> Option<f32> {
@@ -181,8 +202,8 @@ fn parse_memory(info: &str) -> Memory {
     Memory {
         available: bytes("MemAvailable:"),
         cached: bytes("Cached:"),
-        pressure_avg10: None,
         swap,
+        ..Memory::default()
     }
 }
 
@@ -198,6 +219,17 @@ mod tests {
         assert_eq!((id, kind), ("57", b"ext4".as_slice()));
         let remote = b"57 21 0:39 / /mnt/dead rw - nfs4 remote:/data rw";
         assert!(filesystem(remote).is_none());
+    }
+
+    #[test]
+    fn vmstat_uses_swap_pages_not_general_paging() {
+        let raw = "pgpgin 42\npswpout 0\npswpin 3\n";
+        let bytes = swap_bytes(raw, 16384);
+        assert_eq!((bytes.incoming, bytes.outgoing), (Some(49152), Some(0)));
+        assert_eq!(swap_bytes(raw, -1).incoming, None);
+        let bad = swap_bytes("pswpin ?\npswpout 18446744073709551615", 4096);
+        assert_eq!((bad.incoming, bad.outgoing), (None, None));
+        assert_eq!(swap_bytes("pgpgin 4", 4096).incoming, None);
     }
 
     #[test]

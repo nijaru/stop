@@ -206,6 +206,25 @@ pub(super) fn memory_line(
         line.push_span(Span::styled(" PSI10 ", MUTED));
         line.push_span(format!("{pressure:.1}%"));
     }
+    let rates = memory.swap_rates;
+    if [rates.incoming, rates.outgoing]
+        .into_iter()
+        .flatten()
+        .any(|v| v > 0.)
+    {
+        let rate = |v: Option<f64>| {
+            v.map_or_else(
+                || "—".into(),
+                |v| format!("{}/s", compact_bytes(v.round() as u64)),
+            )
+        };
+        let label = if include_swap { " In " } else { " Swap in " };
+        let detail = format!("{} Out {}", rate(rates.incoming), rate(rates.outgoing));
+        if line.width() + label.len() + detail.chars().count() <= width {
+            line.push_span(Span::styled(label, palette::swap(color).at(1., 0.)));
+            line.push_span(detail);
+        }
+    }
     frame.render_widget(Paragraph::new(line), area);
 }
 
