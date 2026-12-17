@@ -8,7 +8,7 @@ use super::{Engine, Gpu, Memory, Reading, percent};
 pub(super) struct Sampler;
 
 impl Sampler {
-    pub(super) fn sample(&mut self) -> Reading {
+    pub(super) fn sample(&mut self, _: bool) -> Reading {
         sample().unwrap_or(Reading::Unavailable)
     }
 }
@@ -44,6 +44,7 @@ fn sample() -> Option<Reading> {
                 busy: usage("Device Utilization %"),
                 memory: Memory::Shared,
                 engines,
+                sensors: Default::default(),
             }
         })
         .collect();

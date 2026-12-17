@@ -40,6 +40,7 @@ enum ViewRequest {
     None,
     Command(Identity),
     Cpus,
+    Gpu,
 }
 
 pub fn run(cancel: &Cancellation) -> Result<(), StopError> {
@@ -118,6 +119,7 @@ fn collect(
         } else {
             Default::default()
         };
+        let gpu_details = matches!(view, ViewRequest::Gpu);
         let command = match view {
             ViewRequest::Command(target) => Some(CommandReading {
                 threads: stop::collector::thread_count(&target.scope, &target.process),
@@ -131,7 +133,7 @@ fn collect(
             refresh_capacity = at + CAPACITY_PERIOD;
         }
         let memory = storage::memory();
-        let graphics = gpu.sample();
+        let graphics = gpu.sample(gpu_details);
         timeline.push(at, &data, &memory, activity, graphics, cpus);
         let host = host::Host::sample(hostname.clone());
         *latest
@@ -230,6 +232,8 @@ fn interact(
                         } else {
                             *view = if app.cpu_offset().is_some() {
                                 ViewRequest::Cpus
+                            } else if app.gpu_offset().is_some() {
+                                ViewRequest::Gpu
                             } else {
                                 ViewRequest::None
                             };

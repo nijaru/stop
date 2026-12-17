@@ -1042,6 +1042,7 @@ fn desktop_cpu_strip_fits_individual_cores_or_groups_them_without_hiding_peaks()
             name: "Graphics".into(),
             busy: Some(20),
             memory: Memory::Shared,
+            sensors: Default::default(),
             engines: vec![],
         }]);
         let mut app = App::default();
@@ -1100,6 +1101,7 @@ fn vram_label_shares_the_gpu_color_without_tinting_the_value() {
             used: 22 << 30,
             total: 24 << 30,
         },
+        sensors: Default::default(),
         engines: vec![],
     }]);
     timeline.observe(&mut app, sample);
@@ -1149,6 +1151,7 @@ fn gpu_sparkline_keeps_its_columns_when_usage_changes() {
             name: "Apple M3 Max".into(),
             busy,
             memory: Memory::Shared,
+            sensors: Default::default(),
             engines: vec![],
         }]);
         timeline.observe(&mut app, sample);
@@ -1201,6 +1204,7 @@ fn stacked_histories_put_the_same_samples_in_the_same_columns() {
                     name: "Adapter".into(),
                     busy: Some(if index == 10 { 80 } else { 0 }),
                     memory: Memory::Shared,
+                    sensors: Default::default(),
                     engines: vec![],
                 })
                 .collect(),
@@ -1268,6 +1272,7 @@ fn gpu_history_joins_only_the_same_adapter_and_keeps_missing_samples() {
         name: "Same model".into(),
         busy: Some(busy),
         memory: Memory::Dedicated { used: 1, total: 4 },
+        sensors: Default::default(),
         engines: encoder
             .into_iter()
             .map(|busy| Engine {
@@ -1459,6 +1464,47 @@ fn overview_spends_spare_rows_on_memory_and_the_system_volume() {
 }
 
 #[test]
+fn gpu_sensors_wrap_without_replacing_charts_or_inventing_missing_values() {
+    use super::gpu::{Gpu, Memory, Reading as GpuReading, Sensors};
+    let mut app = App::default();
+    let mut timeline = Timeline::default();
+    let mut sample = reading(Instant::now(), Some(25.0), vec![]);
+    *sample.history.graphics_mut() = GpuReading::Devices(vec![Gpu {
+        id: Some("gpu".into()),
+        name: "Adapter".into(),
+        busy: Some(87),
+        memory: Memory::DedicatedUnknown,
+        engines: vec![],
+        sensors: Sensors {
+            power_mw: Some(157_500),
+            limit_mw: Some(300_000),
+            temp_c: Some(72),
+            fan0_percent: Some(0),
+            graphics_mhz: Some(2130),
+            memory_mhz: None,
+        },
+    }]);
+    timeline.observe(&mut app, sample);
+    key(&mut app, KeyCode::Char('g'));
+    assert!(!draw(&app, 110, 50).join("\n").contains("157.5W"));
+    key(&mut app, KeyCode::Char('v'));
+    for width in [24, 45, 110] {
+        let page = draw(&app, width, 37).join("\n");
+        for value in [
+            "GPU usage 87%",
+            "Power 157.5W",
+            "Limit 300.0W",
+            "Temp 72°C",
+            "Fan 0 0%",
+            "Core 2130 MHz",
+        ] {
+            assert!(page.contains(value), "{page}");
+        }
+        assert!(!page.contains("Mem "));
+    }
+}
+
+#[test]
 fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
     use super::gpu::{Engine, Gpu, Memory, Reading as GpuReading};
 
@@ -1477,6 +1523,7 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
                 used: 22 << 30,
                 total: 24 << 30,
             },
+            sensors: Default::default(),
             engines: vec![],
         },
         Gpu {
@@ -1484,6 +1531,7 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
             name: "Apple M3 Max".into(),
             busy: None,
             memory: Memory::Shared,
+            sensors: Default::default(),
             engines: vec![],
         },
     ]);
@@ -1612,6 +1660,7 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
             used: 22 << 30,
             total: 24 << 30,
         },
+        sensors: Default::default(),
         engines: vec![
             Engine {
                 name: "Encoder",

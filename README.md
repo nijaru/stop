@@ -134,7 +134,11 @@ to inline sparklines.
 
 Press `v` to see each GPU separately. On Linux, NVML can report NVIDIA GPU
 utilization, dedicated VRAM, memory I/O, and video encoder and decoder
-utilization. On Apple silicon, the I/O Registry can report device, renderer,
+utilization. While `v` is open, stop also asks NVML for power draw, enforced
+power limit, GPU temperature, fan 0 speed (% of intended maximum), and
+core and memory clocks. Unsupported sensors are omitted.
+
+On Apple silicon, the I/O Registry can report device, renderer,
 and tiler utilization; those GPUs share system RAM. The page charts the
 counters each driver exposes, not individual GPU cores. Missing device
 readings show as a dash.

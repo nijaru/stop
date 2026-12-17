@@ -1,4 +1,8 @@
-use nvml_wrapper::{Nvml, error::NvmlError};
+use nvml_wrapper::{
+    Nvml,
+    enum_wrappers::device::{Clock, TemperatureSensor},
+    error::NvmlError,
+};
 
 use super::{Engine, Gpu, Memory, Reading, percent};
 
@@ -6,7 +10,7 @@ use super::{Engine, Gpu, Memory, Reading, percent};
 pub(super) struct Sampler(Option<Result<Nvml, NvmlError>>);
 
 impl Sampler {
-    pub(super) fn sample(&mut self) -> Reading {
+    pub(super) fn sample(&mut self, details: bool) -> Reading {
         let Ok(nvml) = self.0.get_or_insert_with(Nvml::init) else {
             return Reading::Unavailable;
         };
@@ -50,6 +54,18 @@ impl Sampler {
                         })
                     })
                     .collect();
+                    let sensors = device
+                        .as_ref()
+                        .filter(|_| details)
+                        .map(|gpu| super::Sensors {
+                            power_mw: gpu.power_usage().ok(),
+                            limit_mw: gpu.enforced_power_limit().ok(),
+                            temp_c: gpu.temperature(TemperatureSensor::Gpu).ok(),
+                            fan0_percent: gpu.fan_speed(0).ok(),
+                            graphics_mhz: gpu.clock_info(Clock::Graphics).ok(),
+                            memory_mhz: gpu.clock_info(Clock::Memory).ok(),
+                        })
+                        .unwrap_or_default();
                     let memory = device
                         .and_then(|gpu| gpu.memory_info().ok())
                         .filter(|mem| mem.total != 0 && mem.used <= mem.total)
@@ -63,6 +79,7 @@ impl Sampler {
                         busy,
                         memory,
                         engines,
+                        sensors,
                     }
                 })
                 .collect(),

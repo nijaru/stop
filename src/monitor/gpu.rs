@@ -14,7 +14,7 @@ mod platform {
     pub(super) struct Sampler;
 
     impl Sampler {
-        pub(super) fn sample(&mut self) -> Reading {
+        pub(super) fn sample(&mut self, _: bool) -> Reading {
             Reading::Unavailable
         }
     }
@@ -70,6 +70,17 @@ pub(super) struct Gpu {
     pub busy: Option<u8>,
     pub memory: Memory,
     pub engines: Vec<Engine>,
+    pub sensors: Sensors,
+}
+
+#[derive(Default)]
+pub(super) struct Sensors {
+    pub power_mw: Option<u32>,
+    pub limit_mw: Option<u32>,
+    pub temp_c: Option<u32>,
+    pub fan0_percent: Option<u32>,
+    pub graphics_mhz: Option<u32>,
+    pub memory_mhz: Option<u32>,
 }
 
 pub(super) struct Engine {
@@ -89,8 +100,8 @@ pub(super) enum Memory {
 pub(super) struct Sampler(platform::Sampler);
 
 impl Sampler {
-    pub fn sample(&mut self) -> Reading {
-        self.0.sample()
+    pub fn sample(&mut self, details: bool) -> Reading {
+        self.0.sample(details)
     }
 }
 
