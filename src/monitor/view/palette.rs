@@ -86,7 +86,7 @@ pub(super) fn swap(enabled: bool) -> Gradient {
     match RAM.gradient(enabled) {
         Gradient::Rich([_, ram], bg, rgb) => {
             let red = WRITE.stops(&SCHEME)[1];
-            let pink = [0, 1, 2].map(|i| ram[i].midpoint(red[i]).saturating_add(40));
+            let pink = [0, 1, 2].map(|i| ram[i].midpoint(ram[i].midpoint(red[i])));
             Gradient::Rich([pink; 2], bg, rgb)
         }
         Gradient::Basic(_) => Gradient::Basic([Color::LightMagenta; 2]),
