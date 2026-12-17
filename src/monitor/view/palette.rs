@@ -80,33 +80,17 @@ pub(super) const RAM: Accent = accent(
     [Color::Magenta, Color::LightMagenta],
     [[155, 110, 220], [215, 175, 255]],
 );
+// A five-dot bar spans two cells: one dot above four. Keep both cells
+// pink so the top dot doesn't look like a separate series.
 pub(super) fn swap(enabled: bool) -> Gradient {
     match RAM.gradient(enabled) {
-        Gradient::Rich(_, bg, rgb) => swap_ramp(&SCHEME, bg, rgb),
-        Gradient::Basic(_) => Gradient::Basic([Color::Magenta, Color::LightMagenta]),
+        Gradient::Rich([_, ram], bg, rgb) => {
+            let red = WRITE.stops(&SCHEME)[1];
+            let pink = [0, 1, 2].map(|i| ram[i].midpoint(red[i]).saturating_add(40));
+            Gradient::Rich([pink; 2], bg, rgb)
+        }
+        Gradient::Basic(_) => Gradient::Basic([Color::LightMagenta; 2]),
         Gradient::Plain => Gradient::Plain,
-    }
-}
-
-fn swap_ramp(scheme: &Scheme, bg: Rgb, rgb: bool) -> Gradient {
-    // Widen the theme's pink range before quantizing to the xterm cube.
-    let ram = RAM.stops(scheme);
-    let red = WRITE.stops(scheme);
-    let pink = [0, 1].map(|i| [0, 1, 2].map(|c| ram[i][c].midpoint(red[i][c])));
-    let low = pink[0].map(|v| v.saturating_sub(40));
-    let high = pink[1].map(|v| v.saturating_add(40));
-    Gradient::Rich([low, high], bg, rgb)
-}
-
-#[test]
-fn swap_levels_remain_distinct_in_indexed_color() {
-    let ramp = swap_ramp(&Scheme::default(), [0; 3], false);
-    for age in [0., 0.5, 1.] {
-        let levels = [0.25, 0.5, 0.75, 1.].map(|level| ramp.at(level, age).fg);
-        assert!(
-            levels.windows(2).all(|pair| pair[0] != pair[1]),
-            "{levels:?}"
-        );
     }
 }
 

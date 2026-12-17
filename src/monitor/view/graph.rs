@@ -547,6 +547,27 @@ pub(super) fn paint(
     }
 }
 
+#[test]
+fn five_dot_swap_bar_matches_the_label_across_both_cells() {
+    use ratatui::{Terminal, backend::TestBackend};
+
+    let mut terminal = Terminal::new(TestBackend::new(2, 2)).unwrap();
+    let swap = palette::swap(true);
+    terminal
+        .draw(|frame| {
+            paint(frame, frame.area(), &[Some(62.5); 4], swap, false);
+        })
+        .unwrap();
+    let buf = terminal.backend().buffer();
+    for x in 0..2 {
+        let top = &buf[(x, 0)];
+        let bottom = &buf[(x, 1)];
+        assert_eq!((top.symbol(), bottom.symbol()), ("⣀", "⣿"));
+        assert_eq!(top.fg, bottom.fg);
+    }
+    assert_eq!(Some(buf[(1, 1)].fg), swap.at(1., 0.).fg);
+}
+
 fn braille(left: usize, right: usize) -> char {
     // Unicode's Braille code point encodes an eight-bit dot mask. Each half
     // fills upward from the bottom dots, numbered 7 and 8.
