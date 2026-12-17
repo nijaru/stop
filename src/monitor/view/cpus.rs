@@ -108,7 +108,7 @@ pub(super) fn dashboard(
 }
 
 fn aggregate(frame: &mut Frame, area: Rect, app: &App, color: bool) {
-    let area = if app.graphs() {
+    let area = if app.graphs() || app.cpu_offset().is_some() {
         super::graph_panel(frame, area)
     } else {
         area
@@ -196,9 +196,38 @@ pub(super) fn render(
     };
     let cpus = reading.cpus();
     let temps = &reading.cpu_sensors;
-    let mut area = area;
-    if app.cpu_offset().is_some() {
-        let mut fields = Vec::new();
+    // Allocate the summary by geometry, not by the asynchronous sensor result.
+    // Missing fields leave more of this fixed region for aggregate history.
+    let focused = app.cpu_offset().is_some();
+    let framed = focused && area.width >= 40 && area.height >= 12;
+    let budget = if !focused || area.height < 5 {
+        0
+    } else if area.width >= 72 {
+        1
+    } else if area.width >= 40 {
+        2
+    } else {
+        3
+    };
+    let budget = budget.min(area.height.saturating_sub(2));
+    let rows = usize::from(area.height - 1 - budget - u16::from(framed));
+    let inner_width = area.width - if framed { 4 } else { 0 };
+    let heat = temps.cores.iter().any(Option::is_some);
+    let capacity = usize::from(inner_width / COLUMN_WIDTH).max(1);
+    let required = cpus.len().div_ceil(rows);
+    let columns = if required > 1 {
+        required.min(capacity)
+    } else if !app.graphs() && area.width >= 132 && cpus.len() > rows / 2 {
+        2
+    } else {
+        1
+    };
+    let height = cpus.len().div_ceil(columns).min(rows);
+    // Keep at least one row per CPU before increasing history resolution.
+    let plot_height = rows / height;
+    let (summary, list) = top(area, budget + (rows % height) as u16);
+    let mut fields = Vec::new();
+    if focused {
         if let Some(w) = temps.package_w {
             fields.push(format!("CPU packages {w:.1} W"));
         }
@@ -214,33 +243,24 @@ pub(super) fn render(
                 .map_or_else(|| "—".into(), |p| format!("{p}%"));
             fields.push(format!("Bat {percent}  {}", battery.status.unwrap_or("—")));
         }
-        for text in super::field_rows(fields, area.width.into())
-            .into_iter()
-            .take(area.height.saturating_sub(2).into())
-        {
-            let (row, rest) = top(area, 1);
-            frame.render_widget(Paragraph::new(text), row);
-            area = rest;
-        }
     }
-    let heat = temps.cores.iter().any(Option::is_some);
-    let rows = usize::from(area.height - 1);
-    let capacity = usize::from(area.width / COLUMN_WIDTH).max(1);
-    let required = cpus.len().div_ceil(rows);
-    let columns = if required > 1 {
-        required.min(capacity)
-    } else if !app.graphs() && area.width >= 132 && cpus.len() > rows / 2 {
-        2
-    } else {
-        1
-    };
-    let height = cpus.len().div_ceil(columns).min(rows);
-    // Keep at least one row per CPU before increasing history resolution.
-    let plot_height = rows / height;
-    let (chart, list) = top(area, (rows % height) as u16);
+    let lines = super::field_rows(fields, area.width.into());
+    let facts = budget.min(lines.len() as u16);
+    let (chart, sensors) = top(summary, summary.height - facts);
     if chart.height > 0 {
         aggregate(frame, chart, app, color);
     }
+    for (i, line) in lines.into_iter().take(facts.into()).enumerate() {
+        frame.render_widget(
+            Paragraph::new(line),
+            Rect::new(sensors.x, sensors.y + i as u16, sensors.width, 1),
+        );
+    }
+    let list = if framed {
+        super::desktop_panel(frame, list)
+    } else {
+        list
+    };
     let (heading, body) = top(list, 1);
     let page = height * columns;
     let end = cpus.len().saturating_sub(page);
@@ -259,7 +279,7 @@ pub(super) fn render(
     let temp_width = if heat { 6 } else { 0 };
     let gap = if columns > 1 { 2 } else { 0 };
     let space = column_width - name_width - 8 - temp_width - gap;
-    let clocks = space >= 22 && temps.mhz.iter().any(Option::is_some);
+    let clocks = space >= 20 && temps.mhz.iter().any(Option::is_some);
     let space = space - if clocks { 9 } else { 0 };
     let meter = if space >= 42 { (space / 3).min(24) } else { 0 };
     let width = space - meter - usize::from(meter > 0);

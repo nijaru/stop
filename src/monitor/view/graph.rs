@@ -33,21 +33,15 @@ pub(super) fn expanded(frame: &mut Frame, area: Rect, app: &App, color: bool) {
         let main = cpus::dashboard(frame, left, app, reading.cpus(), main, color);
 
         let ram = if app.recent_gpus().is_some() {
-            let (ram, rest) = top(right, main);
-            let panel = super::graph_panel(frame, ram);
-            let tracks = Rect::new(panel.x, rest.y, panel.width, rest.height);
-            let rest = memory_traces(frame, tracks, app, color, (area.height / 8).min(6), top);
-            let rest = Rect::new(right.x, rest.y, right.width, rest.height);
-            let (facts, graphics) = top(rest, 2);
-            memory_details(frame, facts, app, color);
+            let rows = (area.height / 8).min(6);
+            let (memory, graphics) = top(right, (main + 2 + rows).min(right.height - 3));
             super::gpu::render(frame, graphics, app, 0, color);
-            panel
+            memory
         } else {
-            let (ram, facts) = top(right, right.height - 2);
-            memory_details(frame, facts, app, color);
-            let ram = super::graph_panel(frame, ram);
-            memory_footer(frame, ram, app, color, 6)
+            right
         };
+        let ram = super::graph_panel(frame, ram);
+        let ram = memory_section(frame, ram, app, color);
         system(
             frame,
             ram,
@@ -59,17 +53,59 @@ pub(super) fn expanded(frame: &mut Frame, area: Rect, app: &App, color: bool) {
         );
         return;
     }
-    let (charts_area, facts) = top(area, area.height - 1 - u16::from(area.height >= 12));
-    memory_details(frame, facts, app, color);
-    let plots = super::host::split(frame, charts_area, host);
+    let plots = super::host::split(frame, area, host);
     charts(frame, plots, app, color);
 }
 
-fn memory_details(frame: &mut Frame, area: Rect, app: &App, color: bool) {
-    let (details, readout) = top(area, area.height - 1);
-    if details.height > 0 {
-        memory_line(frame, details, app, false, color);
+// Put each readout immediately above its trace. Keep the same time axis as RAM
+// and give unused trace space back to the main plot, not to blank rows.
+fn memory_section(frame: &mut Frame, area: Rect, app: &App, color: bool) -> Rect {
+    let headings = if area.height >= 5 { 2 } else { 1 };
+    let budget = area.height.saturating_sub(headings + 5).min(6);
+    let bins = usize::from(area.width - SCALE_WIDTH) * 2;
+    let trace = |metric| {
+        if budget == 0 {
+            return Vec::new();
+        }
+        let points = app.peaks(metric, bins);
+        if points.iter().any(Option::is_some) {
+            points
+        } else {
+            Vec::new()
+        }
+    };
+    let swap = trace(Metric::Swap);
+    let cache = trace(Metric::Cache);
+    let count = u16::from(!swap.is_empty()) + u16::from(!cache.is_empty());
+    let height = (budget / count.max(1)).min(3);
+    let (main, section) = top(area, area.height - headings - height * count);
+    let (readout, rest) = top(section, 1);
+    swap_label(frame, readout, app, color);
+    let (swap_plot, rest) = top(rest, if swap.is_empty() { 0 } else { height });
+    if swap_plot.height > 0 {
+        paint(
+            frame,
+            across(swap_plot, SCALE_WIDTH, 0).2,
+            &swap,
+            palette::swap(color),
+        );
     }
+    if headings == 2 {
+        let (facts, cache_plot) = top(rest, 1);
+        memory_line(frame, facts, app, false, color);
+        if cache_plot.height > 0 {
+            paint(
+                frame,
+                across(cache_plot, SCALE_WIDTH, 0).2,
+                &cache,
+                palette::cache(color),
+            );
+        }
+    }
+    main
+}
+
+fn swap_label(frame: &mut Frame, area: Rect, app: &App, color: bool) {
     let label = match app.reading.as_ref().map(|r| &r.memory.swap) {
         Some(Some(swap)) if swap.total == 0 => "Swap: none allocated".into(),
         Some(Some(swap)) => {
@@ -92,7 +128,7 @@ fn memory_details(frame: &mut Frame, area: Rect, app: &App, color: bool) {
             label,
             palette::swap(color).at(1., 0.).patch(BOLD),
         )),
-        readout,
+        area,
     );
 }
 
@@ -192,8 +228,11 @@ pub(super) fn memory_line(
         " "
     };
     let mut line = Line::default();
-    for (i, value) in values.into_iter().take(count).enumerate() {
-        if i > 0 {
+    // On the graphs page this row titles the cache trace below it.
+    let order = if include_swap { [0, 1, 2] } else { [1, 0, 2] };
+    for (position, i) in order.into_iter().take(count).enumerate() {
+        let value = &values[i];
+        if position > 0 {
             line.push_span(gap);
         }
         let style = match i {
@@ -242,7 +281,7 @@ fn charts(frame: &mut Frame, area: Rect, app: &App, color: bool) {
         top(area, area.height / 2)
     };
     // On an odd split, frame both plots or neither.
-    let (mut cpu, ram) = if super::fits_graph_panel(cpu) {
+    let (cpu, ram) = if super::fits_graph_panel(cpu) {
         (
             super::desktop_panel(frame, cpu),
             super::desktop_panel(frame, ram),
@@ -250,12 +289,7 @@ fn charts(frame: &mut Frame, area: Rect, app: &App, color: bool) {
     } else {
         (cpu, ram)
     };
-    let height = ram.height.saturating_sub(1);
-    let budget = (height / 2).min(height.saturating_sub(4)).min(6);
-    let ram = memory_footer(frame, ram, app, color, budget);
-    if side_by_side {
-        cpu.height = ram.height;
-    }
+    let ram = memory_section(frame, ram, app, color);
     system(
         frame,
         cpu,

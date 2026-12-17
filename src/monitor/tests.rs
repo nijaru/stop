@@ -1043,20 +1043,66 @@ fn cpu_history_precedes_focus_and_follows_names_across_reordering() {
     let history = app.peaks(Metric::LogicalCpu(0, "cpu1"), 60);
     assert_eq!(&history[57..], &[Some(75.0), None, Some(100.0)]);
     let phone = draw(&app, 45, 37);
-    assert!(phone[0].contains("60s") && phone[1].contains("Pkg 81°C"));
-    assert!(phone[2].contains(braille) && phone[18].starts_with("cpu1"));
-    assert!(phone[18].contains("3750 MHz"));
-    assert!(phone[18].ends_with("100.0%  72°C"), "{phone:?}");
-    assert!(phone[35].starts_with("cpu0") && phone[35].ends_with('—'));
+    assert!(phone[0].contains("60s"));
+    let header = phone
+        .iter()
+        .position(|row| row.starts_with("╭─Logical CPUs") && row.contains("Pkg 81°C"))
+        .unwrap();
+    assert!(phone[header + 1].contains(braille));
+    let core = phone.iter().find(|row| row.starts_with("│ cpu1 ")).unwrap();
+    assert!(
+        core.contains("3750 MHz") && core.ends_with("100.0%  72°C │"),
+        "{phone:?}"
+    );
+    assert!(phone[34].starts_with("│ cpu0") && phone[34].ends_with("— │"));
+    assert!(phone[35].starts_with("╰─"));
     let tiny = draw(&app, 24, 4);
     assert!(
         tiny[1].contains("100.0%") && tiny[1].ends_with("72°C"),
         "{tiny:?}"
     );
     let wide = draw(&app, 140, 40);
-    let core = wide.iter().find(|row| row.starts_with("cpu1 ")).unwrap();
+    let core = wide.iter().find(|row| row.starts_with("│ cpu1 ")).unwrap();
     assert!(core.contains('█') && core.contains(braille));
     assert_eq!(draw(&app, 45, 37), phone);
+}
+
+#[test]
+fn cpu_sensor_arrival_does_not_reflow_the_core_list() {
+    let mut app = App::default();
+    let sample = || {
+        let mut reading = reading(Instant::now(), Some(25.), vec![]);
+        reading
+            .history
+            .set_cpus((0..16).map(|n| (format!("cpu{n}"), Some(10.))).collect());
+        reading
+    };
+    key(&mut app, KeyCode::Char('c'));
+    let positions = |app: &App| {
+        [(24, 9), (45, 37), (80, 24), (140, 40)].map(|(width, height)| {
+            let (rows, end) = draw_with_scroll(app, width, height);
+            let cores: Vec<_> = rows
+                .iter()
+                .enumerate()
+                .filter_map(|(i, row)| row.contains("cpu").then_some(i))
+                .collect();
+            assert!(!cores.is_empty());
+            (cores, end)
+        })
+    };
+    app.observe(sample());
+    let opening = positions(&app);
+    let mut live = sample();
+    live.cpu_sensors.thermal = Some("nominal");
+    live.cpu_sensors.system_w = Some(14.25);
+    live.cpu_sensors.battery = Some(super::cpu_sensors::Battery {
+        percent: Some(75),
+        status: Some("discharging"),
+    });
+    app.observe(live);
+    assert_eq!(positions(&app), opening);
+    app.observe(sample());
+    assert_eq!(positions(&app), opening);
 }
 
 #[test]
@@ -1130,7 +1176,11 @@ fn core_plots_have_equal_height_and_direct_shortcuts_return_to_overview() {
             let positions: Vec<_> = screen
                 .iter()
                 .enumerate()
-                .filter_map(|(i, line)| line.starts_with("cpu").then_some(i))
+                .filter_map(|(i, line)| {
+                    line.trim_start_matches("│ ")
+                        .starts_with("cpu")
+                        .then_some(i)
+                })
                 .collect();
             assert_eq!(positions.len(), 16);
             assert!(positions.windows(3).all(|p| p[1] - p[0] == p[2] - p[1]));
@@ -1175,7 +1225,7 @@ fn overflow_grid_keeps_the_last_busy_cpu_visible_and_details_scroll() {
         assert!(
             draw(&app, 45, 37)
                 .iter()
-                .any(|row| row.starts_with(&format!("cpu{}", count - 1)))
+                .any(|row| row.starts_with(&format!("│ cpu{}", count - 1)))
         );
     }
 }
@@ -1219,7 +1269,7 @@ fn host_summary_and_cpu_page_work_without_changing_the_phone_overview() {
             .collect(),
     ));
     let (narrow, end) = draw_with_scroll(&app, 24, 9);
-    assert!(narrow[1].contains("Logical CPUs"));
+    assert!(narrow.iter().any(|row| row.contains("Logical CPUs")));
     assert!(
         narrow
             .iter()
@@ -1615,17 +1665,25 @@ fn memory_traces_share_the_timeline_and_preserve_gaps() {
             };
             let cache = rows
                 .iter()
-                .position(|row| row.contains("Cache") && row.contains(braille))
+                .position(|row| row.contains("Cache") && (expanded || row.contains(braille)))
                 .unwrap();
             let swap = rows[..cache]
                 .iter()
                 .rposition(|row| row.contains("Swap"))
                 .unwrap();
-            // Swap stays in the bottom dot during the final minute.
             let ram = rows[..swap]
                 .iter()
                 .rfind(|row| row.contains(braille))
                 .unwrap();
+            let (swap, cache) = if expanded {
+                assert!(rows[swap].contains(" / ") && rows[cache].contains("4.0G"));
+                (
+                    cache - 1,
+                    rows.iter().rposition(|row| row.contains(braille)).unwrap(),
+                )
+            } else {
+                (swap, cache)
+            };
             assert_eq!(
                 bounds(ram),
                 bounds(&rows[cache]),
@@ -1935,7 +1993,7 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
             .position(|row| row.contains("Apple M3 Max"))
             .unwrap();
         assert!(rows[apple + 1].starts_with("Shared system memory"));
-        assert!(rows[apple + 2].starts_with("GPU usage —"));
+        assert!(rows[apple + 2].starts_with("╭─GPU usage —"), "{rows:?}");
     }
     let mut sample = reading(now + Duration::from_secs(1), Some(25.0), procs());
     let graphics = GpuReading::Devices(vec![Gpu {
@@ -2007,10 +2065,22 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
         );
     }
     let zoom = draw(&app, 110, 68);
-    assert!(zoom[66].contains(braille));
+    assert!(zoom[65].contains(braille) && zoom[66].starts_with('╰'));
     key(&mut app, KeyCode::Esc);
     assert!(app.graphs());
     let phone = draw(&app, 45, 37);
+    let swap = phone
+        .iter()
+        .position(|row| row.contains("Swap 1.0 / 4.0 GiB"))
+        .unwrap();
+    let cache = phone
+        .iter()
+        .position(|row| row.contains("Cache 4.0G"))
+        .unwrap();
+    assert!(
+        swap < cache && phone[swap].starts_with("│ Swap") && phone[cache].starts_with("│ Cache")
+    );
+    assert!(phone[cache + 1..].iter().any(|row| row.starts_with("╰─")));
     assert!(!phone.iter().any(|row| row.contains("Logical CPUs")));
     for (width, height) in [(110, 68), (140, 40)] {
         let rows = draw(&app, width, height);
@@ -2147,7 +2217,7 @@ fn expanded_charts_fill_from_baseline_and_show_current_and_peak_readings() {
         .iter()
         .position(|row| row.starts_with("│   0%  "))
         .unwrap();
-    assert_eq!(wide[bottom].matches("  0%  ").count(), 2);
+    assert!(wide[..bottom].iter().any(|row| row.contains("│   0%  ")));
     assert_eq!(columns(bottom), "⢸⢀", "{wide:?}");
 }
 

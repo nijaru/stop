@@ -230,6 +230,12 @@ pub(super) fn render(
     // Pick one layout for the whole panel. A remainder row must not
     // switch just the last engine to a full-width chart or add an axis.
     let scaled = plots > 0 && spare >= 4 * plots;
+    let framed = !app.graphs()
+        && scaled
+        && spare >= 5 * plots
+        && lines
+            .iter()
+            .all(|(line, metric)| metric.is_none() || line.width() + 4 <= width);
     let separate = scaled
         || (spare >= plots
             && lines
@@ -245,16 +251,22 @@ pub(super) fn render(
         } else {
             0
         };
+        let panel = Rect::new(area.x, y, area.width, extra + 1);
+        let panel = if framed && metric.is_some() {
+            super::desktop_panel(frame, panel)
+        } else {
+            panel
+        };
         // Keep a common sparkline column for usage, VRAM and engines when possible.
         let start = (line.width() + 1).max(22.min(width.saturating_sub(4)));
         let label_y = if separate { y } else { y + extra };
         frame.render_widget(
             Paragraph::new(line),
-            Rect::new(area.x, label_y, area.width, 1),
+            Rect::new(panel.x, label_y, panel.width, 1),
         );
         if let Some(metric) = metric {
             if separate {
-                let plot = Rect::new(area.x, y + 1, area.width, extra);
+                let plot = super::top(panel, 1).1;
                 if scaled {
                     percent_plot(frame, plot, app, Some(metric), GPU.gradient(color));
                 } else {
