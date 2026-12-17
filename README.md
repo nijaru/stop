@@ -54,7 +54,7 @@ look up keys without leaving the current view.
 | `t` | Toggle the process tree; ← folds a branch or goes to its parent, → opens it or goes to its first child |
 | Enter | Inspect the selected process, command, runtime, and thread count; ↑ / ↓ scrolls |
 | `g` | Expand CPU and RAM history and show host details and swap |
-| `c` | Show logical CPU histories, usage, clocks and temperatures where available; ↑ / ↓ scrolls |
+| `c` | Show logical CPU histories, usage, clocks, thermals, power and battery where available; ↑ / ↓ scrolls |
 | `v` | Show history, memory, and available engine counters for each GPU |
 | `d` / `n` | Open disk or network activity; ↑ / ↓ selects a device, `a` shows all |
 | `f` in disk activity | Show filesystem capacity; ↑ / ↓ selects a mount |
@@ -102,8 +102,17 @@ On Linux, the CPU page shows each logical CPU’s driver-reported frequency
 rather than a measured clock. Temperatures come from hardware monitors.
 `Pkg` shows the hottest reported Intel package or AMD die. Intel threads
 on the same physical core share a temperature. A dash marks a missing
-reading. Without supported sensors, including on macOS, the page uses
-the space for history instead.
+reading. When Linux lets your user read RAPL energy counters, `CPU packages`
+shows average watts across packages since the previous sample. The first
+sample, counter resets and unreadable packages leave that row hidden.
+
+On macOS, `Thermal` shows the system’s thermal state, not degrees. On Apple
+silicon laptops that expose `SystemLoad` through the battery controller,
+`System` shows whole-machine watts, not CPU package power or charger input.
+
+`Bat` shows charge and status for the built-in battery (the first system
+battery on Linux). These readings need no helper commands or elevation.
+When space is tight, the CPU list takes priority.
 
 Name filters match substrings without regard to case. `pid:` matches an
 exact PID. `user:` matches an exact username or numeric UID. These filters

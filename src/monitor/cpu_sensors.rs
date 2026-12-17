@@ -1,4 +1,4 @@
-//! Current CPU clocks and temperatures, sampled only while the CPU page is open.
+//! CPU and power sensors, sampled only while the CPU page is open.
 
 use super::state::CpuReadings;
 
@@ -6,27 +6,148 @@ use super::state::CpuReadings;
 pub(super) struct Sensors {
     /// Hottest observed package or die, never substituted for a core sensor.
     pub package: Option<i32>,
+    pub package_w: Option<f64>,
+    pub system_w: Option<f64>,
+    pub thermal: Option<&'static str>,
+    pub battery: Option<Battery>,
     pub cores: Vec<Option<i32>>,
     pub mhz: Vec<Option<u32>>,
 }
 
-#[cfg(not(target_os = "linux"))]
-pub(super) fn sample(_: &CpuReadings) -> Sensors {
-    Sensors::default()
+#[derive(Default)]
+pub(super) struct Battery {
+    pub percent: Option<u8>,
+    pub status: Option<&'static str>,
 }
 
-#[cfg(target_os = "linux")]
-pub(super) fn sample(cpus: &CpuReadings) -> Sensors {
-    linux::read(std::path::Path::new("/sys"), cpus)
+#[derive(Default)]
+pub(super) struct Sampler {
+    #[cfg(target_os = "linux")]
+    energy: Option<linux::Energy>,
 }
 
-#[cfg(target_os = "linux")]
+impl Sampler {
+    pub fn sample(&mut self, _cpus: &CpuReadings) -> Sensors {
+        #[cfg(target_os = "linux")]
+        {
+            let sys = std::path::Path::new("/sys");
+            let mut sensors = linux::read(sys, _cpus);
+            let next = linux::energy(sys);
+            sensors.package_w = self
+                .energy
+                .as_ref()
+                .zip(next.as_ref())
+                .and_then(|(before, after)| before.watts(after));
+            self.energy = next;
+            sensors
+        }
+        #[cfg(target_os = "macos")]
+        {
+            macos::read()
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        {
+            Sensors::default()
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod macos;
+
+#[cfg(any(target_os = "linux", test))]
 mod linux {
     use std::collections::HashMap;
     use std::fs;
     use std::path::Path;
 
     use super::*;
+
+    use std::time::Instant;
+
+    pub(super) struct Energy {
+        at: Instant,
+        packages: HashMap<String, u64>,
+    }
+
+    impl Energy {
+        pub(super) fn watts(&self, next: &Self) -> Option<f64> {
+            let seconds = next.at.checked_duration_since(self.at)?.as_secs_f64();
+            if seconds == 0.0 || self.packages.len() != next.packages.len() {
+                return None;
+            }
+            // Discard wrap/reset intervals rather than guessing the counter range.
+            let uj = self.packages.iter().try_fold(0u64, |sum, (name, before)| {
+                sum.checked_add(next.packages.get(name)?.checked_sub(*before)?)
+            })?;
+            Some(uj as f64 / 1e6 / seconds)
+        }
+    }
+
+    pub(super) fn energy(sys: &Path) -> Option<Energy> {
+        let mut packages = HashMap::new();
+        for entry in fs::read_dir(sys.join("class/powercap")).ok()? {
+            let path = entry.ok()?.path();
+            let Some(id) = path.file_name()?.to_str()?.strip_prefix("intel-rapl:") else {
+                continue;
+            };
+            // Only top-level package zones, never nested cores, DRAM or MMIO duplicates.
+            if id.parse::<u32>().is_err() {
+                continue;
+            }
+            let name = fs::read_to_string(path.join("name")).ok()?;
+            let name = name.trim();
+            if !name.starts_with("package-") {
+                continue;
+            }
+            let uj = fs::read_to_string(path.join("energy_uj"))
+                .ok()?
+                .trim()
+                .parse()
+                .ok()?;
+            if packages.insert(name.to_owned(), uj).is_some() {
+                return None;
+            }
+        }
+        (!packages.is_empty()).then(|| Energy {
+            at: Instant::now(),
+            packages,
+        })
+    }
+
+    fn battery(sys: &Path) -> Option<Battery> {
+        let mut devices = fs::read_dir(sys.join("class/power_supply"))
+            .ok()?
+            .flatten()
+            .map(|entry| entry.path())
+            .collect::<Vec<_>>();
+        devices.sort();
+        devices.into_iter().find_map(|dir| {
+            let field = |key: &str| {
+                fs::read_to_string(dir.join(key))
+                    .ok()
+                    .map(|s| s.trim().to_owned())
+            };
+            if field("type")? != "Battery"
+                || field("scope").as_deref() == Some("Device")
+                || field("present").as_deref() == Some("0")
+            {
+                return None;
+            }
+            Some(Battery {
+                percent: field("capacity")
+                    .and_then(|n| n.parse().ok())
+                    .filter(|n| *n <= 100),
+                status: match field("status").as_deref() {
+                    Some("Charging") => Some("charging"),
+                    Some("Discharging") => Some("discharging"),
+                    Some("Not charging") => Some("not charging"),
+                    Some("Full") => Some("full"),
+                    _ => None,
+                },
+            })
+        })
+    }
 
     fn celsius(path: &Path) -> Option<i32> {
         let milli = fs::read_to_string(path).ok()?.trim().parse::<i32>().ok()?;
@@ -49,6 +170,7 @@ mod linux {
             .collect();
         let mut result = Sensors {
             mhz,
+            battery: battery(sys),
             ..Default::default()
         };
         let mut sensors = HashMap::new();
@@ -129,6 +251,60 @@ mod linux {
                 .collect();
         }
         result
+    }
+
+    #[test]
+    fn package_energy_requires_continuous_complete_counters() {
+        let root = std::env::temp_dir().join(format!("stop-energy-{}", std::process::id()));
+        let zone = |id: &str, name: &str, value: &str| {
+            let dir = root.join(format!("class/powercap/intel-rapl:{id}"));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("name"), name).unwrap();
+            fs::write(dir.join("energy_uj"), value).unwrap();
+        };
+        zone("0", "package-0", "100");
+        zone("0:1", "core", "50");
+        zone("1", "package-1", "200");
+        let first = energy(&root).unwrap();
+        assert_eq!(first.packages.len(), 2);
+        assert_eq!(first.watts(&first), None);
+        zone("0", "package-0", "2000100");
+        zone("1", "package-1", "3000200");
+        let mut next = energy(&root).unwrap();
+        next.at = first.at + std::time::Duration::from_secs(2);
+        assert_eq!(first.watts(&next), Some(2.5));
+        zone("1", "package-1", "0");
+        let mut reset = energy(&root).unwrap();
+        reset.at = next.at + std::time::Duration::from_secs(1);
+        assert_eq!(next.watts(&reset), None);
+        zone("1", "package-1", "invalid");
+        assert!(energy(&root).is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn battery_ignores_peripherals_and_preserves_unknowns() {
+        let root = std::env::temp_dir().join(format!("stop-bat-{}", std::process::id()));
+        let dir = root.join("class/power_supply/BAT0");
+        fs::create_dir_all(&dir).unwrap();
+        for (key, value) in [
+            ("type", "Battery"),
+            ("scope", "Device"),
+            ("capacity", "0"),
+            ("status", "Charging"),
+        ] {
+            fs::write(dir.join(key), value).unwrap();
+        }
+        assert!(battery(&root).is_none());
+        fs::write(dir.join("scope"), "System").unwrap();
+        let pack = battery(&root).unwrap();
+        assert_eq!(pack.percent, Some(0));
+        assert_eq!(pack.status, Some("charging"));
+        fs::write(dir.join("capacity"), "101").unwrap();
+        fs::write(dir.join("status"), "Unknown").unwrap();
+        let pack = battery(&root).unwrap();
+        assert_eq!((pack.percent, pack.status), (None, None));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

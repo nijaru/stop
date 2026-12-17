@@ -191,6 +191,31 @@ pub(super) fn render(
     };
     let cpus = reading.cpus();
     let temps = &reading.cpu_sensors;
+    let mut area = area;
+    if app.cpu_offset().is_some() {
+        let mut line = |text: String| {
+            if area.height > 2 {
+                let (row, rest) = top(area, 1);
+                frame.render_widget(Paragraph::new(text), row);
+                area = rest;
+            }
+        };
+        if let Some(w) = temps.package_w {
+            line(format!("CPU packages {w:.1} W"));
+        }
+        if let Some(state) = temps.thermal {
+            line(format!("Thermal {state}"));
+        }
+        if let Some(w) = temps.system_w {
+            line(format!("System {w:.1} W"));
+        }
+        if let Some(battery) = &temps.battery {
+            let percent = battery
+                .percent
+                .map_or_else(|| "—".into(), |p| format!("{p}%"));
+            line(format!("Bat {percent}  {}", battery.status.unwrap_or("—")));
+        }
+    }
     let heat = temps.cores.iter().any(Option::is_some);
     let rows = usize::from(area.height - 1);
     let capacity = usize::from(area.width / COLUMN_WIDTH).max(1);

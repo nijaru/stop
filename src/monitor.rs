@@ -92,6 +92,7 @@ fn collect(
     let mut capacity = Filesystems::Unavailable;
     let mut refresh_capacity = Instant::now();
     let mut gpu = gpu::Sampler::default();
+    let mut sensors = cpu_sensors::Sampler::default();
     let mut timeline = History::default();
     let hostname = sysinfo::System::host_name().filter(|name| !name.is_empty());
     let mut next = Instant::now();
@@ -116,8 +117,9 @@ fn collect(
             .map(|cpu| (cpu.name().to_owned(), load(cpu)))
             .collect();
         let cpu_sensors = if matches!(view, ViewRequest::Cpus) {
-            cpu_sensors::sample(&cpus)
+            sensors.sample(&cpus)
         } else {
+            sensors = Default::default();
             Default::default()
         };
         let gpu_details = matches!(view, ViewRequest::Gpu);

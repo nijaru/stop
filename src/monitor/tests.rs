@@ -971,7 +971,26 @@ fn cpu_history_precedes_focus_and_follows_names_across_reordering() {
     assert_eq!(draw(&app, 45, 37), phone);
 }
 
-#[test]
+fn cpu_detail_distinguishes_system_power_and_keeps_a_core_visible() {
+    let mut app = App::default();
+    let mut sample = reading(Instant::now(), Some(25.0), vec![]);
+    sample.history.set_cpus(vec![("cpu0".into(), Some(50.0))]);
+    sample.cpu_sensors.system_w = Some(14.25);
+    sample.cpu_sensors.thermal = Some("nominal");
+    sample.cpu_sensors.battery = Some(super::cpu_sensors::Battery {
+        percent: None,
+        status: Some("charging"),
+    });
+    app.observe(sample);
+    key(&mut app, KeyCode::Char('c'));
+    let rows = draw(&app, 24, 9).join("\n");
+    assert!(
+        rows.contains("System 14.2 W") && !rows.contains("CPU packages"),
+        "{rows}"
+    );
+    assert!(rows.contains("Thermal nominal") && rows.contains("Bat —  charging"));
+    assert!(draw(&app, 24, 4).join("\n").contains("cpu0"));
+}
 fn hardware_dashboard_borrows_only_enough_width_for_complete_cpu_columns() {
     let mut app = App::default();
     key(&mut app, KeyCode::Char('g'));
