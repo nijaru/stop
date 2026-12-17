@@ -1450,7 +1450,8 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
                 .iter()
                 .position(|row| row.starts_with("╭─Network"))
                 .unwrap();
-            assert!((disk - 1).abs_diff(net - disk) <= 1);
+            assert_eq!(disk - 1, 9);
+            assert!(net - disk > disk - 1);
             assert_eq!(
                 desktop.iter().filter(|row| row.contains("worker")).count(),
                 20
@@ -1716,11 +1717,17 @@ fn activity_uses_same_history_in_overview_and_phone_focus() {
             .any(|row| row.starts_with("│ Read 1.0 MiB/s"))
     );
     assert!(desktop.iter().any(|row| row.starts_with("│ RX 1.0 MiB/s")));
-    assert!(
-        desktop
-            .iter()
-            .any(|row| row.contains("Peak 1.0M/s") && row.contains("Peak 0B/s"))
-    );
+    for (incoming, outgoing) in [("Read", "Write"), ("RX", "TX")] {
+        let line = |tag: &str| {
+            desktop
+                .iter()
+                .position(|row| row.starts_with(&format!("│ {tag} ")))
+                .unwrap()
+        };
+        assert!(line(outgoing) >= line(incoming) + 2);
+        assert!(desktop[line(incoming)].contains("Peak 1.0M/s"));
+        assert!(desktop[line(outgoing)].contains("Peak 0B/s"));
+    }
     let mobile = draw(&app, 32, 16);
     assert!(
         mobile

@@ -99,7 +99,7 @@ pub(super) fn history(
 ) {
     let resource = series.resource();
     let (heading, area) = top(area, 1);
-    let (first, second) = if area.width >= 36 || area.height < 4 {
+    let (first, second) = if area.height < 4 {
         let (left, _, right) = across(area, (area.width - 2) / 2, 2);
         (left, right)
     } else {
@@ -154,11 +154,13 @@ pub(super) fn history(
         (second, write, current.outgoing, outgoing, false),
     ] {
         let (heading, plot) = top(area, 1);
-        let plot = if plot.height >= 3 {
+        let peak = if inbound { peak_in } else { peak_out };
+        let peak_label = format!("Peak {}", compact(peak.map(f64::from)));
+        let inline_peak =
+            label.len() + rate(now).len() + peak_label.len() + 2 <= usize::from(heading.width);
+        let plot = if !inline_peak && plot.height >= 3 {
             let (row, rest) = top(plot, 1);
-            let peak = if inbound { peak_in } else { peak_out };
-            let value = compact(peak.map(f64::from));
-            frame.render_widget(Paragraph::new(format!("Peak {value}")).style(MUTED), row);
+            frame.render_widget(Paragraph::new(peak_label.as_str()).style(MUTED), row);
             rest
         } else {
             plot
@@ -180,7 +182,7 @@ pub(super) fn history(
             frame,
             heading,
             measurement(&format!("{tag} "), &value, style),
-            "",
+            if inline_peak { &peak_label } else { "" },
         );
         if plot.height > 0 {
             graph::paint(

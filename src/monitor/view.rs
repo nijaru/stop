@@ -183,9 +183,8 @@ fn desktop(
     color: bool,
 ) -> usize {
     // A heading, four scaled plot rows, a readout and a bottom border.
-    // Grow toward equal heights for the charts, disk and network only
-    // after the inventory has room for 18 processes plus its chrome.
-    let rows = (body.height / 3).min(body.height.saturating_sub(21)).max(7);
+    // Give additional height to the process list and stacked I/O histories.
+    let rows = body.height.saturating_sub(21).clamp(7, 9);
     let (primary, lower) = top(body, rows);
     let graphics = gpu::busiest(app);
     let count = if graphics.is_some() { 3 } else { 2 };
@@ -208,7 +207,6 @@ fn desktop(
         gpu::memory(frame, memory, summary, color);
     }
 
-    // Leave 36 columns inside the rail for side-by-side I/O directions.
     let (rail, _, inventory) = across(lower, (lower.width / 3).clamp(40, 64), 1);
     let (disk, net) = top(rail, rail.height / 2);
     let disk = desktop_panel(frame, disk, outline(palette::READ));
