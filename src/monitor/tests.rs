@@ -1980,7 +1980,8 @@ fn wide_tables_keep_metrics_together_and_distinguish_long_helper_names() {
             .iter()
             .any(|row| row.contains("PID NAME") && row.ends_with("RAM"))
     );
-    for width in [100, 112, 140, 200] {
+    // Check the narrowest desktop and both sides of optional column cutoffs.
+    for width in 96..=164 {
         let rows = draw(&app, width, 32);
         assert!(
             rows.iter()
