@@ -277,7 +277,7 @@ impl Columns {
                 at,
                 value.as_deref().unwrap_or("—"),
                 if value.is_some() {
-                    ranked(SortKey::Mem, Style::new())
+                    ranked(SortKey::Mem, RAM.style(color && !selected))
                 } else {
                     subtle
                 },

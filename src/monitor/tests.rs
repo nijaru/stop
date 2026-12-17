@@ -2332,7 +2332,9 @@ fn process_styles_mark_the_sort_and_selection_without_relying_on_color() {
         let busy_cpu = find(busy, "128.0").unwrap().fg;
         let busy_ram = find(busy, "1.0M").unwrap().fg;
         assert_eq!(busy_cpu != Color::Reset, color);
-        assert_eq!(busy_ram, Color::Reset);
+        let name = find(busy, "busy-worker").unwrap();
+        assert_eq!(busy_ram != name.fg, color);
+        assert_eq!(busy_ram != busy_cpu, color);
         let trace = busy
             .iter()
             .position(|cell| cell.symbol().contains(braille))
@@ -2368,7 +2370,7 @@ fn process_styles_mark_the_sort_and_selection_without_relying_on_color() {
     assert_ne!(ram.fg, Color::Reset);
     let busy = row(buffer, "busy-worker");
     assert!(bold(busy, "1.0M"));
-    assert_eq!(find(busy, "1.0M").unwrap().fg, Color::Reset);
+    assert_eq!(find(busy, "1.0M").unwrap().fg, ram.fg);
     assert!(!bold(busy, "128.0"));
 
     let mut phone = Terminal::new(TestBackend::new(45, 37)).unwrap();
