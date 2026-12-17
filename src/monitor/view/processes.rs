@@ -276,8 +276,11 @@ impl Columns {
                 buf,
                 at,
                 value.as_deref().unwrap_or("—"),
-                if value.is_some() {
-                    ranked(SortKey::Mem, RAM.secondary(color && !selected))
+                if let Some(bytes) = process.rss_bytes {
+                    ranked(
+                        SortKey::Mem,
+                        super::palette::memory_style(bytes, color && !selected),
+                    )
                 } else {
                     subtle
                 },

@@ -39,34 +39,32 @@ fn depth(term: &str, colorterm: &str, count: u16) -> Depth {
 #[derive(Clone, Copy)]
 pub(super) struct Accent([Color; 2], [Rgb; 2]);
 
+// Basalt Shore accents. The terminal still owns the background and text.
 pub(super) const CPU: Accent = Accent(
-    [Color::Cyan, Color::LightCyan],
-    [[70, 145, 220], [95, 215, 255]],
+    [Color::Blue, Color::LightBlue],
+    [[114, 159, 192], [143, 184, 212]],
 );
 pub(super) const RAM: Accent = Accent(
     [Color::Magenta, Color::LightMagenta],
-    [[155, 110, 220], [215, 175, 255]],
+    [[166, 143, 192], [188, 170, 212]],
 );
 pub(super) const GPU: Accent = Accent(
     [Color::Green, Color::LightGreen],
-    [[40, 180, 155], [95, 255, 135]],
+    [[124, 191, 160], [151, 213, 183]],
 );
 pub(super) const READ: Accent = Accent(
     [Color::Yellow, Color::LightYellow],
-    [[255, 145, 50], [255, 215, 95]],
+    [[210, 176, 113], [227, 199, 142]],
 );
 pub(super) const WRITE: Accent = Accent(
     [Color::Red, Color::LightRed],
-    [[210, 75, 110], [255, 135, 95]],
+    [[221, 122, 114], [234, 148, 141]],
 );
 pub(super) const RX: Accent = Accent(
-    [Color::Green, Color::LightGreen],
-    [[35, 180, 155], [95, 215, 175]],
+    [Color::Cyan, Color::LightCyan],
+    [[102, 194, 181], [134, 217, 204]],
 );
-pub(super) const TX: Accent = Accent(
-    [Color::Blue, Color::LightBlue],
-    [[100, 110, 220], [135, 175, 255]],
-);
+pub(super) const TX: Accent = CPU;
 
 impl Accent {
     pub fn gradient(self, enabled: bool) -> Gradient {
@@ -129,6 +127,14 @@ impl Gradient {
     }
 }
 
+// RSS spans orders of magnitude. Use a stable shade per factor of four,
+// from 4 MiB through 4 GiB, independent of sorting or the visible processes.
+pub(super) fn memory_style(bytes: u64, enabled: bool) -> Style {
+    let step = bytes.max(1).ilog2().saturating_sub(22).min(10) / 2;
+    let level = step as f32 / 5.;
+    RAM.gradient(enabled).at(level, (1. - level) * 0.75)
+}
+
 pub(super) fn cpu_levels(enabled: bool) -> &'static [Style; 6] {
     static LEVELS: LazyLock<[Style; 6]> = LazyLock::new(|| {
         let cpu = CPU.gradient(true);
@@ -155,16 +161,24 @@ fn depth_uses_advertised_color_support_even_without_colorterm_over_ssh() {
 #[test]
 fn height_and_age_vary_independently_without_setting_a_background() {
     let rgb = Gradient(Some((CPU, Depth::Truecolor)));
-    assert_eq!(rgb.at(0., 0.), Style::new().fg(Color::Rgb(70, 145, 220)));
-    assert_eq!(rgb.at(0.5, 0.), Style::new().fg(Color::Rgb(83, 180, 238)));
-    assert_eq!(rgb.at(1., 1.), Style::new().fg(Color::Rgb(57, 129, 153)));
+    assert_eq!(rgb.at(0., 0.), Style::new().fg(Color::Rgb(114, 159, 192)));
+    assert_eq!(rgb.at(0.5, 0.), Style::new().fg(Color::Rgb(129, 172, 202)));
+    assert_eq!(rgb.at(1., 1.), Style::new().fg(Color::Rgb(86, 110, 127)));
     let indexed = Gradient(Some((CPU, Depth::Indexed)));
     assert!(matches!(indexed.at(1., 0.).fg, Some(Color::Indexed(_))));
     assert_ne!(indexed.at(1., 0.), indexed.at(1., 1.));
     let ansi = Gradient(Some((CPU, Depth::Ansi)));
-    assert_eq!(ansi.at(0., 1.), MUTED.fg(Color::Cyan));
-    assert_eq!(ansi.at(1., 0.), Style::new().fg(Color::LightCyan));
+    assert_eq!(ansi.at(0., 1.), MUTED.fg(Color::Blue));
+    assert_eq!(ansi.at(1., 0.), Style::new().fg(Color::LightBlue));
     assert_eq!(CPU.gradient(false).at(1., 1.), Style::new());
+}
+
+#[test]
+fn memory_shades_follow_size_without_changing_the_resource_hue() {
+    assert_eq!(memory_style(0, true), memory_style(4 << 20, true));
+    assert_ne!(memory_style(4 << 20, true), memory_style(4 << 30, true));
+    assert_eq!(memory_style(u64::MAX, true), RAM.style(true));
+    assert_eq!(memory_style(512 << 20, false), Style::new());
 }
 
 #[test]
