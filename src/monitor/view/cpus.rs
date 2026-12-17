@@ -65,6 +65,17 @@ pub(super) fn strip(
     true
 }
 
+const COLUMN_WIDTH: u16 = 36;
+
+/// Borrow width from memory only when it buys another complete CPU column.
+pub(super) fn panel_width(available: u16, rows: u16, count: usize) -> u16 {
+    let needed = count.div_ceil(usize::from(rows));
+    const MIN_MEMORY_WIDTH: u16 = 36;
+    let capacity = available.saturating_sub(MIN_MEMORY_WIDTH) / COLUMN_WIDTH;
+    let columns = needed.min(usize::from(capacity)) as u16;
+    (available / 2).max(columns * COLUMN_WIDTH)
+}
+
 pub(super) fn render(
     frame: &mut Frame,
     area: Rect,
@@ -91,7 +102,7 @@ pub(super) fn render(
     // each column still has room for the minute and a live meter.
     let required = cpus.len().div_ceil(rows);
     let columns = if required > 1 {
-        required.min(usize::from(body.width / 36).max(1))
+        required.min(usize::from(body.width / COLUMN_WIDTH).max(1))
     } else if body.width >= 132 && cpus.len() > rows / 2 {
         2
     } else {

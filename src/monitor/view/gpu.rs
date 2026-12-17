@@ -128,17 +128,18 @@ pub(super) fn render(
                 };
                 let metric = |counter| gpu.id.as_deref().map(|id| Metric::Gpu(id, counter));
                 lines.push((Line::styled(fit_name(&name, width), BOLD), None));
-                lines.push((
+                let busy = (
                     Line::raw(format!("GPU usage {}", usage(gpu.busy))),
                     metric(Counter::Busy),
-                ));
-                lines.push((
-                    memory_label(&gpu.memory, width, Style::default()),
-                    match gpu.memory {
-                        Memory::Dedicated { .. } => metric(Counter::Vram),
-                        _ => None,
-                    },
-                ));
+                );
+                let memory = memory_label(&gpu.memory, width, Style::default());
+                if matches!(gpu.memory, Memory::Dedicated { .. }) {
+                    lines.push(busy);
+                    lines.push((memory, metric(Counter::Vram)));
+                } else {
+                    lines.push((memory, None));
+                    lines.push(busy);
+                }
                 for engine in &gpu.engines {
                     lines.push((
                         Line::raw(format!("{} {}%", engine.name, engine.busy)),

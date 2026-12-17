@@ -23,12 +23,14 @@ pub(super) fn expanded(frame: &mut Frame, area: Rect, app: &App, color: bool) {
     let host = app.reading.as_ref().map(|r| &r.host);
     if area.width >= 84
         && area.height >= 22
-        && app.reading.as_ref().is_some_and(|r| !r.cpus().is_empty())
+        && let Some(reading) = app.reading.as_ref().filter(|r| !r.cpus().is_empty())
     {
-        let (left, _, right) = across(area, (area.width - 2) / 2, 2);
-        let left = super::host::split(frame, left, host);
-        // Reserve room for the memory traces and GPU before sizing both histories.
         let main = area.height / 3;
+        // One row each for the logical CPU heading and host readout.
+        let rows = area.height - main - 2;
+        let width = cpus::panel_width(area.width - 2, rows, reading.cpus().len());
+        let (left, _, right) = across(area, width, 2);
+        let left = super::host::split(frame, left, host);
         let (cpu, cores) = top(left, main);
         system(
             frame,

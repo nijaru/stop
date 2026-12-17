@@ -843,6 +843,40 @@ fn cpu_history_precedes_focus_and_follows_names_across_reordering() {
 }
 
 #[test]
+fn hardware_dashboard_borrows_only_enough_width_for_complete_cpu_columns() {
+    let mut app = App::default();
+    key(&mut app, KeyCode::Char('g'));
+    for (count, width, ram_start) in [(16, 110, 56), (32, 110, 74), (48, 146, 110)] {
+        let mut sample = reading(Instant::now(), Some(25.0), vec![]);
+        sample.history.set_cpus(
+            (0..count)
+                .map(|i| (format!("cpu{i}"), Some(50.0)))
+                .collect(),
+        );
+        app.observe(sample);
+        let rows = draw(&app, width, 30);
+        assert!(
+            rows[1]
+                .chars()
+                .skip(ram_start)
+                .collect::<String>()
+                .starts_with("RAM  ")
+        );
+        assert!(
+            rows.iter()
+                .any(|row| row.contains(&format!("cpu{} ", count - 1)))
+        );
+        assert!(
+            rows.iter()
+                .any(|row| row.contains(&format!("1–{count}/{count}")))
+        );
+    }
+    let narrow = draw(&app, 109, 30);
+    assert!(narrow.iter().any(|row| row.contains("1–17/48")));
+    assert!(narrow[1].contains("RAM  12.0 / 16.0 GiB"));
+}
+
+#[test]
 fn host_summary_and_cpu_page_work_without_changing_the_phone_overview() {
     let now = Instant::now();
     let sample = |seconds, cpus| {
@@ -1483,6 +1517,15 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
     assert!(narrow.contains("RTX 4090") && narrow.contains("GPU usage 0%"));
     assert!(narrow.contains("VRAM 22.0 / 24.0 GiB"), "{narrow}");
     assert!(narrow.contains("GPU usage —") && narrow.contains("Shared system memory"));
+    for width in [24, 110] {
+        let rows = draw(&app, width, 40);
+        let apple = rows
+            .iter()
+            .position(|row| row.contains("Apple M3 Max"))
+            .unwrap();
+        assert!(rows[apple + 1].starts_with("Shared system memory"));
+        assert!(rows[apple + 2].starts_with("GPU usage —"));
+    }
     let mut sample = reading(now + Duration::from_secs(1), Some(25.0), procs());
     let graphics = GpuReading::Devices(vec![Gpu {
         id: Some("nvidia".into()),
