@@ -189,105 +189,74 @@ pub(super) fn render(
     // Never lend pending sensor rows to the graph: that shifts its baseline.
     let focused = app.cpu_offset().is_some();
     let framed = focused && area.width >= 40 && area.height >= 12;
+    let groups = temps
+        .groups
+        .as_ref()
+        .filter(|_| focused && area.height >= 6);
+    let headers = if groups.is_some() { 2 } else { 1 };
+    let available = area.height - headers - u16::from(framed);
     let budget = if !focused || area.height < 5 {
         0
-    } else if area.width >= 72 {
-        1
-    } else if area.width >= 40 {
+    } else if area.width >= 88 {
         2
     } else {
         3
     };
-    let budget = budget.min(area.height.saturating_sub(2));
-    let rows = usize::from(area.height - 1 - budget - u16::from(framed));
+    let budget = budget.min(available.saturating_sub(2));
+    let chart_min = if focused && area.height >= 5 {
+        (area.height / 5).max(1).min(available - budget - 1)
+    } else {
+        0
+    };
+    let rows = usize::from(available - budget - chart_min);
     let inner_width = area.width - if framed { 4 } else { 0 };
     let heat = temps.cores.iter().any(Option::is_some);
     let capacity = usize::from(inner_width / COLUMN_WIDTH).max(1);
-    let required = cpus.len().div_ceil(rows);
-    let columns = if required > 1 {
-        required.min(capacity)
-    } else if !app.graphs() && area.width >= 132 && cpus.len() > rows / 2 {
-        2
-    } else {
-        1
+    let needed = |cols: usize| {
+        groups.map_or_else(
+            || cpus.len().div_ceil(cols),
+            |g| g.performance.len().div_ceil(cols) + g.efficiency.len().div_ceil(cols),
+        )
     };
-    let height = cpus.len().div_ceil(columns).min(rows);
-    // Keep at least one row per CPU before increasing history resolution.
+    let columns =
+        if cpus.len() <= rows && !app.graphs() && area.width >= 132 && cpus.len() > rows / 2 {
+            2
+        } else {
+            (1..=capacity)
+                .find(|&n| needed(n) <= rows)
+                .unwrap_or(capacity)
+        };
+    let height = needed(columns).min(rows);
     let plot_height = rows / height;
-    let (summary, list) = top(area, budget + (rows % height) as u16);
-    let mut fields = Vec::new();
-    if focused {
-        if let Some(policy) = &temps.power_policy {
-            fields.push(policy.clone());
-        }
-        if let Some(mw) = temps.cpu_mw {
-            fields.push(format!("CPU {}", super::watts(mw)));
-        }
-        if let Some(w) = temps.package_w {
-            fields.push(format!("CPU packages {w:.1} W"));
-        }
-        if let Some(state) = temps.thermal {
-            fields.push(format!("Thermal {state}"));
-        }
-        if let Some(w) = temps.system_w {
-            fields.push(format!("System {w:.1} W"));
-        }
-        if let Some(battery) = &temps.battery {
-            let percent = battery
-                .percent
-                .map_or_else(|| "—".into(), |p| format!("{p}%"));
-            fields.push(format!("Bat {percent}  {}", battery.status.unwrap_or("—")));
-        }
-    }
-    let lines = super::field_rows(fields, area.width.into());
-    let (chart, sensors) = top(summary, summary.height - budget);
+    let (chart, rest) = top(area, chart_min + (rows % height) as u16);
+    let (sensors, list) = top(rest, budget);
     if chart.height > 0 {
         aggregate(frame, chart, app, color);
     }
-    for (i, line) in lines.into_iter().take(budget.into()).enumerate() {
-        frame.render_widget(
-            Paragraph::new(line),
-            Rect::new(sensors.x, sensors.y + i as u16, sensors.width, 1),
-        );
+    if budget > 0 {
+        let load = reading
+            .host
+            .load
+            .map(|_| super::host::load(Some(&reading.host)));
+        summary(frame, sensors, temps, load);
     }
     let list = if framed {
         super::desktop_panel(frame, list)
     } else {
         list
     };
-    let (heading, body) = top(list, 1);
-    let page = height * columns;
-    let end = cpus.len().saturating_sub(page);
+    let end = needed(columns) - height;
     let offset = offset.min(end);
-    let last = (offset + page).min(cpus.len());
-    let range = format!("{}–{last}/{}", offset + 1, cpus.len());
-    let package = temps.package.map(|n| format!("Pkg {n}°C"));
-    let caption = match package {
-        Some(pkg) if heading.width >= 36 => format!("Logical CPUs  {pkg}"),
-        Some(pkg) => pkg,
-        None => "Logical CPUs".into(),
-    };
-    let mut caption = caption;
-    if focused && reading.host.load.is_some() {
-        let load = super::host::load(Some(&reading.host));
-        if caption.len() + load.len() + range.len() + 3 <= usize::from(heading.width) {
-            caption.push_str("  ");
-            caption.push_str(&load);
-        }
-    }
-    title(frame, heading, &caption, &range, BOLD);
-    let column_width = usize::from(body.width) / columns;
+    let column_width = usize::from(list.width) / columns;
     let name_width = if column_width < 32 { 6 } else { 7 };
     let temp_width = if heat { 6 } else { 0 };
     let gap = if columns > 1 { 2 } else { 0 };
     let space = column_width - name_width - 8 - temp_width - gap;
     let clocks = space >= 20 && temps.mhz.iter().any(Option::is_some);
-    let width = space - if clocks { 9 } else { 0 };
-    for (i, (name, value)) in cpus[offset..last].iter().enumerate() {
-        let index = offset + i;
-        let x = body.x + (i / height * column_width) as u16;
-        let row = i % height;
-        let y = body.y + (row * plot_height) as u16;
+    let width = space - if clocks { 8 } else { 0 };
+    let draw_cpu = |frame: &mut Frame, index: usize, col: usize, y: u16| {
+        let (name, value) = &cpus[index];
+        let x = list.x + (col * column_width) as u16;
         let start = x + name_width as u16 + 1;
         let plot = Rect::new(start, y, width as u16, plot_height as u16);
         graph::history_plot(
@@ -304,16 +273,146 @@ pub(super) fn render(
         buf.set_string(x, baseline, fit(&name, name_width), Style::new());
         let mut current = plot.right() + 1;
         if clocks {
-            let clock =
-                temps.mhz[index].map_or_else(|| "       —".into(), |n| format!("{n:>4} MHz"));
+            let clock = temps.mhz[index].map_or_else(|| "      —".into(), |n| format!("{n:>4}MHz"));
             buf.set_string(current, baseline, clock, MUTED);
-            current += 9;
+            current += 8;
         }
         buf.set_string(current, baseline, text, BOLD);
         if heat {
             let temp = temps.cores[index].map_or_else(|| "    —".into(), |n| format!("{n:>3}°C"));
             buf.set_string(current + 7, baseline, temp, Style::new());
         }
+    };
+    if let Some(groups) = groups {
+        let mut first = 0;
+        let mut y = list.y;
+        for (label, indices, mhz) in [
+            ("Performance", &groups.performance, temps.performance_mhz),
+            ("Efficiency", &groups.efficiency, temps.efficiency_mhz),
+        ] {
+            let count = indices.len().div_ceil(columns);
+            let start = offset.saturating_sub(first);
+            let stop = (offset + height).saturating_sub(first).min(count);
+            first += count;
+            if start >= stop {
+                continue;
+            }
+            let mean = indices
+                .iter()
+                .map(|&i| cpus[i].1)
+                .sum::<Option<f32>>()
+                .map(|n| n / indices.len() as f32);
+            let usage = mean.map_or_else(|| "—".into(), |n| format!("{n:.1}%"));
+            let clock = mhz.or_else(|| {
+                let sum = indices
+                    .iter()
+                    .map(|&i| temps.mhz.get(i)?.map(u64::from))
+                    .sum::<Option<u64>>()?;
+                Some((sum / indices.len() as u64) as u32)
+            });
+            let mut caption = format!("{label}  {usage}");
+            if let Some(n) = clock {
+                if list.width < 30 {
+                    caption = format!("{}  {usage}", &label[..1]);
+                }
+                caption.push_str(&format!("  {n}MHz"));
+            }
+            let range = format!(
+                "{}–{}/{}",
+                start * columns + 1,
+                (stop * columns).min(indices.len()),
+                indices.len()
+            );
+            title(
+                frame,
+                Rect::new(list.x, y, list.width, 1),
+                &caption,
+                &range,
+                BOLD,
+            );
+            y += 1;
+            for row in indices.chunks(columns).take(stop).skip(start) {
+                for (col, &index) in row.iter().enumerate() {
+                    draw_cpu(frame, index, col, y);
+                }
+                y += plot_height as u16;
+            }
+        }
+    } else {
+        let (heading, body) = top(list, 1);
+        let start = offset * columns;
+        let last = ((offset + height) * columns).min(cpus.len());
+        let range = format!("{}–{last}/{}", start + 1, cpus.len());
+        title(frame, heading, "Logical CPUs", &range, BOLD);
+        for (i, index) in (start..last).enumerate() {
+            draw_cpu(
+                frame,
+                index,
+                i / height,
+                body.y + (i % height * plot_height) as u16,
+            );
+        }
     }
     end
+}
+
+fn summary(
+    frame: &mut Frame,
+    area: Rect,
+    s: &super::super::cpu_sensors::Sensors,
+    mut load: Option<String>,
+) {
+    let mut fields = vec![];
+    if let Some(state) = s.thermal.filter(|&state| state != "nominal") {
+        fields.push(format!("! Thermal {state}"));
+        if area.width >= 42 {
+            fields.extend(load.take());
+        }
+    }
+    if let Some((user, system)) = s.user_system {
+        fields.push(format!("User {user:.1}%"));
+        fields.push(format!("Sys {system:.1}%"));
+    }
+    if let Some(t) = s.die_c.or(s.package) {
+        fields.push(format!("Temp {t}°C"));
+    }
+    if let Some(mw) = s.cpu_mw {
+        fields.push(format!("CPU {}", super::watts(mw)));
+    }
+    if let Some(w) = s.package_w {
+        fields.push(format!("CPU packages {w:.1}W"));
+    }
+    if let Some(w) = s.system_w {
+        fields.push(format!("System {w:.1}W"));
+    }
+    // Three aligned columns on portrait terminals. Keep long fields
+    // intact, and pack tightly instead on keyboard-height displays.
+    if area.width >= 40 {
+        for field in &mut fields {
+            *field = format!("{field:<11}");
+        }
+    }
+    if let Some(battery) = &s.battery {
+        let percent = battery
+            .percent
+            .map_or_else(|| "—".into(), |p| format!("{p}%"));
+        fields.push(format!("Bat {percent}  {}", battery.status.unwrap_or("—")));
+    }
+    fields.extend(load);
+    fields.extend(s.power_policy.clone());
+    for (i, line) in super::field_rows(fields, area.width.into())
+        .into_iter()
+        .take(area.height.into())
+        .enumerate()
+    {
+        let style = if line.starts_with('!') {
+            BOLD
+        } else {
+            Style::new()
+        };
+        frame.render_widget(
+            Paragraph::new(line).style(style),
+            Rect::new(area.x, area.y + i as u16, area.width, 1),
+        );
+    }
 }

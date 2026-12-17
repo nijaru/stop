@@ -44,6 +44,61 @@ pub(super) fn core_types(logical: usize) -> Option<String> {
     Some(format!("{p}P + {e}E"))
 }
 
+#[cfg(target_arch = "aarch64")]
+pub(super) fn groups(logical: usize) -> Option<super::Groups> {
+    use objc2_core_foundation::CFData;
+    // sysinfo reads Mach's logical processor array in order. Registry
+    // iteration order and perflevel counts alone cannot identify its slots.
+    let mut classes = vec![None; logical];
+    let mut entries = Entries::matching(c"IOPlatformDevice")?;
+    for entry in entries.by_ref() {
+        let Some(id) = entry.property("logical-cpu-id") else {
+            continue;
+        };
+        let index = usize::try_from(id.downcast_ref::<CFNumber>()?.as_i64()?).ok()?;
+        let p = match entry
+            .property("cluster-type")?
+            .downcast_ref::<CFData>()?
+            .to_vec()
+            .as_slice()
+        {
+            b"P" | b"P\0" => true,
+            b"E" | b"E\0" => false,
+            _ => return None,
+        };
+        if classes.get_mut(index)?.replace(p).is_some() {
+            return None;
+        }
+    }
+    if !entries.valid() || classes.iter().any(Option::is_none) {
+        return None;
+    }
+    super::Groups::split(classes.into_iter().flatten())
+}
+
+#[allow(deprecated)] // libc's Mach bindings
+pub(super) fn ticks() -> Option<super::Ticks> {
+    // SAFETY: no arguments; retain one send right for the process lifetime.
+    static HOST: std::sync::LazyLock<libc::mach_port_t> =
+        std::sync::LazyLock::new(|| unsafe { libc::mach_host_self() });
+    let mut ticks = [0u32; 4];
+    let mut count = libc::HOST_CPU_LOAD_INFO_COUNT;
+    // SAFETY: four writable integer slots, matching HOST_CPU_LOAD_INFO.
+    let rc = unsafe {
+        libc::host_statistics(
+            *HOST,
+            libc::HOST_CPU_LOAD_INFO,
+            ticks.as_mut_ptr().cast(),
+            &mut count,
+        )
+    };
+    if rc != libc::KERN_SUCCESS || count != 4 {
+        return None;
+    }
+    let [user, system, idle, nice] = ticks.map(u64::from);
+    Some(super::Ticks([user, nice, system, idle, 0, 0, 0, 0]))
+}
+
 pub(super) fn read() -> Sensors {
     let mut result = Sensors {
         thermal: match NSProcessInfo::processInfo().thermalState() {

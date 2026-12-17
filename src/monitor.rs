@@ -97,6 +97,7 @@ fn collect(
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     let mut energy = energy::Subscription::new();
     let mut cpu_info = None;
+    let mut topology: Option<(Vec<String>, Option<cpu_sensors::Groups>)> = None;
     let mut sensors = cpu_sensors::Sampler::default();
     let mut timeline = History::default();
     let mut swap = storage::SwapSampler::default();
@@ -128,6 +129,19 @@ fn collect(
             sensors = Default::default();
             Default::default()
         };
+        // Publish topology even before the first CPU-page sample so that
+        // opening the page doesn't move the charts as sensors arrive.
+        if topology
+            .as_ref()
+            .is_none_or(|(names, _)| names.iter().ne(cpus.iter().map(|(name, _)| name)))
+        {
+            topology = Some((
+                cpus.iter().map(|(name, _)| name.clone()).collect(),
+                cpu_sensors::Groups::detect(&cpus),
+            ));
+            cpu_info = None;
+        }
+        cpu_sensors.groups = topology.as_ref().and_then(|(_, groups)| groups.clone());
         if let Some(cpu) = sampler.cpus().first() {
             cpu_sensors.info = Some(
                 cpu_info

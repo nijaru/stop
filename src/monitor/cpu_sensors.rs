@@ -34,6 +34,11 @@ impl CpuInfo {
 pub(super) struct Sensors {
     pub info: Option<CpuInfo>,
     pub cpu_mw: Option<u32>,
+    pub die_c: Option<i32>,
+    pub performance_mhz: Option<u32>,
+    pub efficiency_mhz: Option<u32>,
+    pub groups: Option<Groups>,
+    pub user_system: Option<(f32, f32)>,
     /// Hottest observed package or die, never substituted for a core sensor.
     pub package: Option<i32>,
     pub package_w: Option<f64>,
@@ -51,14 +56,95 @@ pub(super) struct Battery {
     pub status: Option<&'static str>,
 }
 
+#[derive(Clone)]
+pub(super) struct Groups {
+    pub performance: Vec<usize>,
+    pub efficiency: Vec<usize>,
+}
+
+impl Groups {
+    pub fn detect(_cpus: &CpuReadings) -> Option<Self> {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        return macos::groups(_cpus.len());
+        #[cfg(target_os = "linux")]
+        return linux::groups(_cpus);
+        #[cfg(not(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64"))))]
+        None
+    }
+
+    #[cfg(any(
+        test,
+        target_os = "linux",
+        all(target_os = "macos", target_arch = "aarch64")
+    ))]
+    fn split(performance: impl Iterator<Item = bool>) -> Option<Self> {
+        let mut groups = Self {
+            performance: vec![],
+            efficiency: vec![],
+        };
+        for (i, p) in performance.enumerate() {
+            if p {
+                groups.performance.push(i)
+            } else {
+                groups.efficiency.push(i)
+            }
+        }
+        (!groups.performance.is_empty() && !groups.efficiency.is_empty()).then_some(groups)
+    }
+}
+
+// /proc/stat order: user, nice, system, idle, iowait, irq, softirq, steal.
+// Mach has only the first four. Use elapsed ticks, not the requested period.
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+struct Ticks([u64; 8]);
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+impl Ticks {
+    fn percentages(&self, next: &Self) -> Option<(f32, f32)> {
+        let mut delta = [0.; 8];
+        for (i, d) in delta.iter_mut().enumerate() {
+            *d = next.0[i].checked_sub(self.0[i])? as f64;
+        }
+        let total = delta.iter().sum::<f64>();
+        (total > 0.).then(|| {
+            (
+                ((delta[0] + delta[1]) * 100. / total) as f32,
+                ((delta[2] + delta[5] + delta[6]) * 100. / total) as f32,
+            )
+        })
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Sampler {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    ticks: Option<Ticks>,
     #[cfg(target_os = "linux")]
     energy: Option<linux::Energy>,
 }
 
 impl Sampler {
-    pub fn sample(&mut self, _cpus: &CpuReadings) -> Sensors {
+    pub fn sample(&mut self, cpus: &CpuReadings) -> Sensors {
+        #[cfg(target_os = "linux")]
+        let next = linux::ticks();
+        #[cfg(target_os = "macos")]
+        let next = macos::ticks();
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            let mut result = self.read(cpus);
+            result.user_system = self
+                .ticks
+                .as_ref()
+                .zip(next.as_ref())
+                .and_then(|(a, b)| a.percentages(b));
+            self.ticks = next;
+            result
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        self.read(cpus)
+    }
+
+    fn read(&mut self, _cpus: &CpuReadings) -> Sensors {
         #[cfg(target_os = "linux")]
         {
             let sys = std::path::Path::new("/sys");
@@ -95,6 +181,83 @@ mod linux {
     use super::*;
 
     use std::time::Instant;
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn ticks() -> Option<Ticks> {
+        use std::io::{BufRead, BufReader};
+        let mut line = String::new();
+        BufReader::new(fs::File::open("/proc/stat").ok()?)
+            .read_line(&mut line)
+            .ok()?;
+        parse_ticks(&line)
+    }
+
+    fn parse_ticks(line: &str) -> Option<Ticks> {
+        let mut fields = line.split_whitespace();
+        if fields.next()? != "cpu" {
+            return None;
+        }
+        // guest and guest_nice are already included in user and nice.
+        let mut ticks = [0; 8];
+        for tick in &mut ticks {
+            *tick = fields.next()?.parse().ok()?;
+        }
+        Some(Ticks(ticks))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn groups(cpus: &CpuReadings) -> Option<Groups> {
+        let pmu = Path::new("/sys/bus/event_source/devices");
+        classify(
+            cpus,
+            &fs::read_to_string(pmu.join("cpu_core/cpus")).ok()?,
+            &fs::read_to_string(pmu.join("cpu_atom/cpus")).ok()?,
+        )
+    }
+
+    fn classify(cpus: &CpuReadings, core: &str, atom: &str) -> Option<Groups> {
+        let ranges = |list: &str| {
+            list.trim()
+                .split(',')
+                .map(|part| {
+                    let (a, b) = part.split_once('-').unwrap_or((part, part));
+                    let range = a.parse::<u32>().ok()?..=b.parse().ok()?;
+                    (!range.is_empty()).then_some(range)
+                })
+                .collect::<Option<Vec<_>>>()
+        };
+        let core = ranges(core)?;
+        let atom = ranges(atom)?;
+        let classes = cpus
+            .iter()
+            .map(|(name, _)| {
+                let id = name.strip_prefix("cpu")?.parse().ok()?;
+                let p = core.iter().any(|r| r.contains(&id));
+                (p != atom.iter().any(|r| r.contains(&id))).then_some(p)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Groups::split(classes.into_iter())
+    }
+
+    #[test]
+    fn native_intervals_and_hybrid_ids() {
+        let a = parse_ticks("cpu 1 2 3 4 5 6 7 8").unwrap();
+        let b = parse_ticks("cpu 4 3 4 7 5 7 8 8 3 1").unwrap();
+        assert_eq!(a.percentages(&b), Some((40., 30.)));
+        assert_eq!(a.percentages(&a), None);
+        assert_eq!(b.percentages(&a), None);
+        assert!(parse_ticks("cpu 1 2").is_none());
+        let cpus = vec![
+            ("cpu5".into(), None),
+            ("cpu2".into(), None),
+            ("cpu7".into(), None),
+        ];
+        let groups = classify(&cpus, "2,7", "4-6").unwrap();
+        assert_eq!(groups.performance, [1, 2]);
+        assert_eq!(groups.efficiency, [0]);
+        assert!(classify(&cpus, "2,7", "5-7").is_none());
+        assert!(classify(&cpus, "2", "5").is_none());
+    }
 
     pub(super) struct Energy {
         at: Instant,

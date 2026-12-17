@@ -103,7 +103,14 @@ the busiest observed CPU in its group. With space to the right, `Max` shows
 the busiest logical CPU’s **current** usage, not the window’s peak.
 Press `c` for the history and current usage of each logical CPU.
 History starts when the dashboard opens. Each CPU gets the same plot
-height.
+height. On Linux and macOS, `User` includes nice time and `Sys` includes
+interrupt time where reported. Both show shares of total CPU time between
+two readings on this page. They stay hidden until a valid interval is available.
+
+When the Apple device registry or Linux hybrid CPU counters identify every
+logical CPU as performance or efficiency, each group shows its mean usage
+and clock speed when available. Core counts alone don’t determine membership.
+
 The graph view and wide overview also show the host name, uptime, and
 1-, 5-, and 15-minute load averages.
 
@@ -115,7 +122,7 @@ governor alone doesn’t mean the desktop is in power saver mode.
 The Linux CPU page also shows each logical CPU’s driver-reported frequency
 (`scaling_cur_freq`) when there’s room. This can be the requested frequency
 rather than a measured clock. Temperatures come from hardware monitors.
-`Pkg` shows the hottest reported Intel package or AMD die. Intel threads
+`Temp` shows the hottest reported Intel package or AMD die. Intel threads
 on the same physical core share a temperature. A dash marks a missing
 reading. When Linux lets your user read RAPL energy counters, `CPU packages`
 shows average watts across packages since the previous sample. The first
@@ -125,7 +132,8 @@ The `c` header shows the processor model and core layout when space allows.
 `P` and `E` count performance and efficiency cores; `C` and `T` count
 physical cores and hardware threads. Load averages cover 1, 5 and 15 minutes.
 
-On macOS, `Thermal` shows the system’s thermal state, not degrees. On Apple
+On macOS, `Temp` shows die temperature when available. `Thermal` warns
+when the system’s thermal state rises above nominal. On Apple
 silicon laptops that expose `SystemLoad` through the battery controller,
 `System` shows whole-machine watts, not CPU package power or charger input.
 On Apple silicon, `CPU` watts come from the separate IOReport CPU energy

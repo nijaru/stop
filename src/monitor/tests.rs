@@ -1046,12 +1046,13 @@ fn cpu_history_precedes_focus_and_follows_names_across_reordering() {
     assert!(phone[0].contains("60s"));
     let header = phone
         .iter()
-        .position(|row| row.starts_with("╭─Logical CPUs") && row.contains("Pkg 81°C"))
+        .position(|row| row.starts_with("╭─Logical CPUs"))
         .unwrap();
+    assert!(phone.join("\n").contains("Temp 81°C"));
     assert!(phone[header + 1].contains(braille));
     let core = phone.iter().find(|row| row.starts_with("│ cpu1 ")).unwrap();
     assert!(
-        core.contains("3750 MHz") && core.ends_with("100.0%  72°C │"),
+        core.contains("3750MHz") && core.ends_with("100.0%  72°C │"),
         "{phone:?}"
     );
     assert!(phone[34].starts_with("│ cpu0") && phone[34].ends_with("— │"));
@@ -1135,11 +1136,49 @@ fn cpu_page_separates_chip_power_from_system_power_and_shows_topology() {
         let rows = draw(&app, width, 37);
         assert!(rows[0].contains("Apple M3 Max · 12P + 4E · 60s"));
         let screen = rows.join("\n");
-        assert!(screen.contains("CPU 0.48W") && screen.contains("System 25.2 W"));
+        assert!(screen.contains("CPU 0.48W") && screen.contains("System 25.2W"));
         if width == 110 {
             assert!(screen.contains("Load 1.00 2.00 3.00"));
         }
     }
+}
+
+#[test]
+fn cpu_groups_follow_native_slots_and_keep_unknowns() {
+    let mut app = App::default();
+    let mut sample = reading(Instant::now(), Some(25.), vec![]);
+    sample.history.set_cpus(vec![
+        ("cpu0".into(), None),
+        ("cpu1".into(), Some(30.)),
+        ("cpu2".into(), Some(70.)),
+    ]);
+    let s = &mut sample.cpu_sensors;
+    s.groups = Some(super::cpu_sensors::Groups {
+        performance: vec![1, 2],
+        efficiency: vec![0],
+    });
+    s.performance_mhz = Some(3500);
+    s.efficiency_mhz = Some(900);
+    s.user_system = Some((20., 5.));
+    s.die_c = Some(63);
+    s.thermal = Some("serious");
+    app.observe(sample);
+    key(&mut app, KeyCode::Char('c'));
+    let screen = draw(&app, 45, 37).join("\n");
+    for field in [
+        "! Thermal serious",
+        "Temp 63°C",
+        "User 20.0%",
+        "Sys 5.0%",
+        "Performance  50.0%  3500MHz",
+        "Efficiency  —  900MHz",
+    ] {
+        assert!(screen.contains(field), "{screen}");
+    }
+    assert!(screen.find("cpu2").unwrap() < screen.find("cpu0").unwrap());
+    let (_, end) = draw_with_scroll(&app, 24, 9);
+    assert!(app.scroll(KeyEvent::new(KeyCode::End, KeyModifiers::NONE), end));
+    assert!(draw(&app, 24, 9).join("\n").contains("cpu0"));
 }
 
 #[test]
@@ -1157,10 +1196,10 @@ fn cpu_detail_distinguishes_system_power_and_keeps_a_core_visible() {
     key(&mut app, KeyCode::Char('c'));
     let rows = draw(&app, 24, 9).join("\n");
     assert!(
-        rows.contains("System 14.2 W") && !rows.contains("CPU packages"),
+        rows.contains("System 14.2W") && !rows.contains("CPU packages"),
         "{rows}"
     );
-    assert!(rows.contains("Thermal nominal") && rows.contains("Bat —  charging"));
+    assert!(!rows.contains("nominal") && rows.contains("Bat —  charging"));
     assert!(draw(&app, 24, 4).join("\n").contains("cpu0"));
 }
 
