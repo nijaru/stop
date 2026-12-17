@@ -8,7 +8,7 @@ mod cpu_sensors;
 mod energy;
 mod gpu;
 mod host;
-#[cfg(target_os = "macos")]
+mod hwmon;
 mod io_kit;
 mod state;
 mod storage;

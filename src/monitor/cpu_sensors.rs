@@ -343,8 +343,8 @@ mod linux {
         })
     }
 
-    fn celsius(path: &Path) -> Option<i32> {
-        let milli = fs::read_to_string(path).ok()?.trim().parse::<i32>().ok()?;
+    fn celsius(dir: &Path, channel: &str) -> Option<i32> {
+        let milli = crate::monitor::hwmon::temperature_milli(dir, channel)?;
         (-50_000..=150_000)
             .contains(&milli)
             .then(|| (milli as f64 / 1000.0).round() as i32)
@@ -474,7 +474,7 @@ mod linux {
                     continue;
                 };
                 let label = label.trim();
-                let input = || celsius(&dir.join(format!("{stem}_input")));
+                let input = || celsius(&dir, stem);
                 if intel
                     && let Some(core) = label
                         .strip_prefix("Core ")
@@ -605,6 +605,13 @@ mod linux {
             fs::write(dir.join("physical_package_id"), (cpu / 2).to_string()).unwrap();
         }
         let temps = read(&root, &cpus);
+        let fault = root.join("class/hwmon/hwmon0/temp9_fault");
+        for flag in ["1", "bad"] {
+            fs::write(&fault, flag).unwrap();
+            assert_eq!(read(&root, &cpus).cores, [None, None, Some(63), None]);
+        }
+        fs::write(fault, "0\n").unwrap();
+        assert_eq!(read(&root, &cpus).cores, temps.cores);
         fs::remove_dir_all(&root).unwrap();
         assert_eq!(temps.package, Some(72));
         assert_eq!(temps.cores, [Some(51), Some(51), Some(63), None]);

@@ -67,7 +67,10 @@ pub(super) fn cards(root: &Path, details: bool) -> Option<Vec<Gpu>> {
                     let scaled = |name: &str, scale| {
                         u32::try_from(number::<u64>(path.join(name))? / scale).ok()
                     };
-                    sensors.temp_c = sensors.temp_c.or_else(|| scaled("temp1_input", 1000));
+                    sensors.temp_c = sensors.temp_c.or_else(|| {
+                        let milli = crate::monitor::hwmon::temperature_milli(&path, "temp1")?;
+                        Some(u32::try_from(milli).ok()? / 1000)
+                    });
                     sensors.power_mw = sensors
                         .power_mw
                         .or_else(|| scaled("power1_average", 1000))
@@ -143,6 +146,10 @@ fn mixed_drm_cards_skip_connectors_and_preserve_unknowns() {
     assert_eq!(sensors.limit_mw, Some(200000));
     assert_eq!(sensors.graphics_mhz, Some(1500));
     assert_eq!(sensors.memory_mhz, Some(900));
+    fs::write(hwmon.join("temp1_fault"), "1\n").unwrap();
+    let faulted = cards(&root, true).unwrap();
+    assert_eq!(faulted[0].sensors.temp_c, None);
+    assert_eq!(faulted[0].sensors.power_mw, Some(123456));
     fs::write(hwmon.join("name"), "unrelated").unwrap();
     assert_eq!(cards(&root, true).unwrap()[0].sensors.power_mw, None);
     assert_eq!(devices.len(), 2);
