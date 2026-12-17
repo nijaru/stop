@@ -58,11 +58,7 @@ fn memory_footer(frame: &mut Frame, area: Rect, app: &App, color: bool, budget: 
     })
 }
 
-const CACHE_LABEL: &str = if cfg!(target_os = "macos") {
-    "Files"
-} else {
-    "Cache"
-};
+const CACHE_LABEL: &str = "Cache";
 
 /// Keep a trace through missing samples until its last observation ages out.
 pub(super) fn memory_traces(

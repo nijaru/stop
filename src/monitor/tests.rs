@@ -1092,14 +1092,7 @@ fn memory_traces_share_the_timeline_and_preserve_gaps() {
     );
     for (w, h) in [(45, 37), (140, 40), (24, 9), (45, 37)] {
         let rows = draw(&app, w, h);
-        for label in [
-            "Swap",
-            if cfg!(target_os = "macos") {
-                "Files"
-            } else {
-                "Cache"
-            },
-        ] {
+        for label in ["Swap", "Cache"] {
             assert_eq!(
                 rows.iter()
                     .any(|line| line.contains(label) && line.chars().any(braille)),
