@@ -61,12 +61,14 @@ pub(super) fn render(frame: &mut Frame, area: Rect, detail: Detail<'_>, app: &Ap
     {
         lines.push(Line::raw(process_sparkline(
             &reading.history,
+            app.window_secs(),
             target,
             width,
             true,
         )));
         lines.push(Line::raw(process_sparkline(
             &reading.history,
+            app.window_secs(),
             target,
             width,
             false,
@@ -170,7 +172,13 @@ pub(super) fn render(frame: &mut Frame, area: Rect, detail: Detail<'_>, app: &Ap
     end
 }
 
-fn process_sparkline(history: &History, target: &Identity, width: usize, cpu: bool) -> String {
+fn process_sparkline(
+    history: &History,
+    window_secs: usize,
+    target: &Identity,
+    width: usize,
+    cpu: bool,
+) -> String {
     let label = if cpu { "CPU " } else { "RAM " };
     let cells = width.saturating_sub(label.len());
     let metric = if cpu {
@@ -180,5 +188,8 @@ fn process_sparkline(history: &History, target: &Identity, width: usize, cpu: bo
     };
     // Keep a one-core scale until a multithreaded process exceeds it.
     let minimum = if cpu { 100.0 } else { 1.0 };
-    format!("{label}{}", sparkline(history, metric, cells, minimum))
+    format!(
+        "{label}{}",
+        sparkline(history, window_secs, metric, cells, minimum)
+    )
 }

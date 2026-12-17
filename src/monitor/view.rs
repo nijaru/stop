@@ -130,7 +130,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
         && let Some(name) = host.and_then(|host| host.name.as_deref())
     {
         let width = usize::from(header.width) - status.width() - 1;
-        let label = format!("{} · 60s", safe(name));
+        let label = format!("{} · {}s", safe(name), app.window_secs());
         fit(&label, width).trim_end().into()
     } else if let Some(name) = app.activity_name() {
         let name = safe(name);
@@ -142,9 +142,9 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
             fit_name(&name, width).trim_end().to_owned()
         }
     } else if mode == "GPU" || mode == "CPU" {
-        format!("{mode} · 60s")
+        format!("{mode} · {}s", app.window_secs())
     } else if mode == "overview" && !wide {
-        "stop · 60s".into()
+        format!("stop · {}s", app.window_secs())
     } else if area.width >= 30 {
         format!("stop / {mode}")
     } else {
@@ -532,6 +532,7 @@ fn key_guide(frame: &mut Frame, area: Rect, offset: usize) -> usize {
     let focused = [
         ("", "Focused views"),
         ("g", "CPU/RAM + swap"),
+        ("h", "History 15/30/60s"),
         ("c", "Logical CPUs"),
         ("v", "GPU engines"),
         ("d / n", "Disk / network"),

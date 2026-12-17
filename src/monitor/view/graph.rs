@@ -6,7 +6,7 @@ use ratatui::widgets::Paragraph;
 use stop::model::{SystemMetrics, format_bytes_parts};
 use unicode_width::UnicodeWidthStr;
 
-use super::super::state::{App, HISTORY_SECS, History, Metric};
+use super::super::state::{App, History, Metric};
 use super::{BOLD, MUTED, across, compact_bytes, cpus, measurement, palette, title_line, top};
 
 const SCALE_WIDTH: u16 = 6;
@@ -113,7 +113,7 @@ pub(super) fn memory_traces(
     if budget == 0 {
         return area;
     }
-    let bins = (usize::from(area.width.saturating_sub(SCALE_WIDTH)) * 2).min(HISTORY_SECS);
+    let bins = usize::from(area.width.saturating_sub(SCALE_WIDTH)) * 2;
     let traces = [
         ("Swap", Metric::Swap, palette::swap(color)),
         (CACHE_LABEL, Metric::Cache, palette::cache(color)),
@@ -252,6 +252,7 @@ pub(super) fn labeled_plot(
     value: &str,
     style: Style,
     inline_label_width: u16,
+    window_secs: usize,
 ) -> Rect {
     if area.height == 1 {
         let (label, _, plot) = across(area, inline_label_width, 0);
@@ -268,7 +269,7 @@ pub(super) fn labeled_plot(
             frame,
             heading,
             measurement(&format!("{name}  "), value, style),
-            &format!("{HISTORY_SECS}s → now"),
+            &format!("{window_secs}s → now"),
         );
         plot
     }
@@ -306,7 +307,12 @@ pub(super) fn desktop_system(
     let mut label = measurement(&name, &now, style);
     match kind {
         SystemChart::Cpu => {
-            title_line(frame, heading, label, "60s → now");
+            title_line(
+                frame,
+                heading,
+                label,
+                &format!("{}s → now", app.window_secs()),
+            );
             cpu_footer(frame, stats, app, peak, color);
         }
         SystemChart::Ram => {
@@ -402,11 +408,19 @@ pub(super) fn system(
     } = gauge;
     let now = now.filter(|v| v.is_finite());
     if area.height == 1 {
-        let plot = labeled_plot(frame, area, name, &percent(now), style, inline_label_width);
+        let plot = labeled_plot(
+            frame,
+            area,
+            name,
+            &percent(now),
+            style,
+            inline_label_width,
+            app.window_secs(),
+        );
         percent_plot(frame, plot, app, Some(metric), gauge.accent.gradient(color));
         return;
     }
-    let window = format!("{HISTORY_SECS}s");
+    let window = format!("{}s", app.window_secs());
     let timeline = format!("{window} → now");
 
     let (heading, graph) = top(area, 1);
@@ -470,7 +484,7 @@ pub(super) fn history_plot(
     metric: Option<Metric<'_>>,
     gradient: palette::Gradient,
 ) -> Vec<Option<f32>> {
-    let bins = (usize::from(plot.width) * 2).min(HISTORY_SECS);
+    let bins = usize::from(plot.width) * 2;
     let peaks = metric.map_or_else(|| vec![None; bins], |metric| app.peaks(metric, bins));
     paint(frame, plot, &peaks, gradient);
     peaks
@@ -522,11 +536,12 @@ fn columns(
 
 pub(super) fn sparkline(
     history: &History,
+    window_secs: usize,
     metric: Metric<'_>,
     width: usize,
     minimum_scale: f32,
 ) -> String {
-    let mut values = history.peaks(metric, (width * 2).min(HISTORY_SECS));
+    let mut values = history.peaks(metric, width * 2, window_secs);
     let scale = values
         .iter()
         .flatten()

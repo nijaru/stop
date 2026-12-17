@@ -658,6 +658,34 @@ fn unavailable_scope_keeps_only_the_selected_reading() {
 }
 
 #[test]
+fn history_window_projects_the_same_reading_across_views() {
+    let mut app = App::default();
+    let mut timeline = Timeline::default();
+    let now = Instant::now();
+    for (sec, cpu) in [(0, 90.), (15, 70.), (30, 50.), (45, 10.)] {
+        timeline.observe(
+            &mut app,
+            reading(now + Duration::from_secs(sec), Some(cpu), vec![]),
+        );
+    }
+    for (seconds, peak) in [(15, 10.), (30, 50.), (60, 90.)] {
+        key(&mut app, KeyCode::Char('h'));
+        assert_eq!(app.peaks(Metric::Cpu, 1), [Some(peak)]);
+        assert_eq!(app.peaks(Metric::Cpu, 120).len(), seconds);
+        assert!(draw(&app, 24, 9)[0].contains(&format!("{seconds}s")));
+        let wide = draw(&app, 160, 50).join("\n");
+        assert!(wide.contains(&format!("{seconds}s → now")));
+        if seconds != 60 {
+            assert!(!wide.contains("60s"));
+        }
+    }
+    key(&mut app, KeyCode::Char('/'));
+    key(&mut app, KeyCode::Char('h'));
+    assert_eq!(app.filter, "h");
+    assert_eq!(app.window_secs(), 60);
+}
+
+#[test]
 fn history_coalesces_peaks_without_turning_a_missing_reading_into_zero() {
     let mut app = App::default();
     let mut timeline = Timeline::default();
@@ -971,6 +999,7 @@ fn cpu_history_precedes_focus_and_follows_names_across_reordering() {
     assert_eq!(draw(&app, 45, 37), phone);
 }
 
+#[test]
 fn cpu_detail_distinguishes_system_power_and_keeps_a_core_visible() {
     let mut app = App::default();
     let mut sample = reading(Instant::now(), Some(25.0), vec![]);
@@ -991,6 +1020,8 @@ fn cpu_detail_distinguishes_system_power_and_keeps_a_core_visible() {
     assert!(rows.contains("Thermal nominal") && rows.contains("Bat —  charging"));
     assert!(draw(&app, 24, 4).join("\n").contains("cpu0"));
 }
+
+#[test]
 fn hardware_dashboard_borrows_only_enough_width_for_complete_cpu_columns() {
     let mut app = App::default();
     key(&mut app, KeyCode::Char('g'));

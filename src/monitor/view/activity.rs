@@ -8,7 +8,7 @@ use stop::model::format_bytes_parts;
 use stop::output::safe;
 
 use super::super::activity::{Diagnostics, Resource};
-use super::super::state::{ActivitySeries, App, HISTORY_SECS, Metric};
+use super::super::state::{ActivitySeries, App, Metric};
 use super::{
     BOLD, MUTED, across, fit, fit_name, graph, measurement, palette, title, title_line, top,
 };
@@ -178,7 +178,7 @@ pub(super) fn history(
         } else {
             top(area, area.height / 2)
         };
-    let bins = |pane: Rect| (usize::from(pane.width) * 2).min(HISTORY_SECS);
+    let bins = |pane: Rect| usize::from(pane.width) * 2;
     let mut incoming = app.peaks(Metric::Incoming(series), bins(first));
     let mut outgoing = app.peaks(Metric::Outgoing(series), bins(second));
     // One scale per pair makes direction comparisons meaningful. Round the
@@ -208,7 +208,7 @@ pub(super) fn history(
             rate(Some(f64::from(scale)))
         }
     );
-    let timeline = format!(" · {HISTORY_SECS}s");
+    let timeline = format!(" · {}s", app.window_secs());
     let name_width = usize::from(heading.width)
         .saturating_sub(scale_label.len() + timeline.chars().count() + 1)
         .max(1);

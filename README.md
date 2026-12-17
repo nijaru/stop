@@ -53,6 +53,7 @@ look up keys without leaving the current view.
 | `p` | Pause or resume the process table and its sparklines |
 | `t` | Toggle the process tree; ← folds a branch or goes to its parent, → opens it or goes to its first child |
 | Enter | Inspect the selected process, command, runtime, and thread count; ↑ / ↓ scrolls |
+| `h` | Cycle graph history: 60 seconds (default) → 15 → 30 → 60 |
 | `g` | Expand CPU and RAM history and show host details and swap |
 | `c` | Show logical CPU histories, usage, clocks, thermals, power and battery where available; ↑ / ↓ scrolls |
 | `v` | Show history, memory, and available engine counters for each GPU |
@@ -63,17 +64,19 @@ look up keys without leaving the current view.
 | `q` | Go back one level, or quit from the overview |
 | Ctrl-C | Quit from any view |
 
-The CPU and RAM graphs show the last minute, with newer data to the right.
+Graphs show newer data to the right. Press `h` to change the time span for
+all graphs and process sparklines. Switching back to 60 seconds shows the
+full retained minute immediately, without restarting collection.
 They use a fixed 0–100% scale and keep peaks when space is tight. Missing
 readings leave a gap. A dot at the baseline marks a measured
 zero or very low usage. On wide screens, framed panels separate the charts,
-I/O, and process list. The CPU and RAM panels show the past minute’s peak
+I/O, and process list. The CPU and RAM panels show the selected window’s peak
 when there’s room. The RAM panel shows used and total memory. On Linux,
 `Avail` and `Cache` come from `MemAvailable` and `Cached`. On macOS,
 `Free` counts free pages and `Cache` counts file-backed pages. These
 figures overlap with other memory categories; don’t add them together.
 
-With room below RAM, stop plots the last minute of swap usage and cached
+With room below RAM, stop plots swap usage and cached
 memory. Swap is a percentage of allocated swap at each
 sample, and cache is a percentage of physical RAM. Gaps mean no reading
 or no allocated swap. Press `g` for larger graphs. On roomy terminals,
@@ -90,8 +93,8 @@ waiting for memory, not the percentage of RAM in use.
 The CPU strip shows current usage by logical CPU. A dot means idle and a
 dash means unavailable. When there are more CPUs than bars, each bar shows
 the busiest observed CPU in its group. With space to the right, `Max` shows
-the busiest logical CPU’s **current** usage, not the minute’s peak.
-Press `c` for the last minute and current usage of each logical CPU.
+the busiest logical CPU’s **current** usage, not the window’s peak.
+Press `c` for the history and current usage of each logical CPU.
 History starts when the dashboard opens. Each CPU gets the same plot
 height. Wide terminals also show a meter for current load.
 The graph view and wide overview also show the host name, uptime, and
@@ -130,7 +133,7 @@ passed to read and write calls. A dash means no baseline, a changed process
 identity, a reset, or an unreadable counter. A measured zero shows as 0B.
 
 The process table bolds the active sort column and inverts the selected
-row, even with `NO_COLOR`. Wide tables show a minute of CPU history beside
+row, even with `NO_COLOR`. Wide tables show CPU history beside
 each process’s current CPU percentage. Each sparkline scales to one core
 or the process’s peak, whichever is higher. A dash means stop couldn’t
 verify the process’s identity. On desktop, CPU values match the CPU chart.
@@ -152,7 +155,7 @@ parent. Sorting ranks siblings by their individual values so folding doesn’t
 reorder them. Filtering keeps matching processes and their ancestors,
 temporarily opening folded branches.
 
-The overview shows current utilization and 60 seconds of history for the
+The overview shows current utilization and history for the
 busiest GPU. The GPU chart sits between CPU and RAM. GPU memory gets its
 own line when there's room. When height is tight, all three charts switch
 to inline sparklines.
@@ -182,7 +185,7 @@ counters each driver exposes, not individual GPU cores. Missing device
 readings show as a dash.
 
 Disk and network show bytes per second. Each pair of directions shares
-a scale that follows the last minute’s peak. Taller plots show each direction’s
+a scale that follows the selected window’s peak. Taller plots show each direction’s
 peak rate separately. In the disk and network views, wide terminals show
 both directions side by side. Device lists put the busiest rows first.
 Selecting a disk or interface shows its name and history and keeps it

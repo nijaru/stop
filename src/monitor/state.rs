@@ -22,7 +22,7 @@ use super::storage::{Filesystems, Memory};
 use super::tree::{Branch, Row, Tree};
 
 pub(super) const PERIOD: Duration = Duration::from_secs(1);
-pub(super) const HISTORY_SECS: usize = 60;
+const HISTORY_SECS: usize = 60;
 const HISTORY: Duration = Duration::from_secs(HISTORY_SECS as u64);
 
 pub(super) struct Reading {
@@ -255,7 +255,14 @@ impl History {
         self.0.push_back(next);
     }
 
-    pub(super) fn peaks(&self, metric: Metric<'_>, count: usize) -> Vec<Option<f32>> {
+    pub(super) fn peaks(
+        &self,
+        metric: Metric<'_>,
+        count: usize,
+        window_secs: usize,
+    ) -> Vec<Option<f32>> {
+        let count = count.min(window_secs);
+        let window = Duration::from_secs(window_secs as u64);
         let mut bins: Vec<Option<f32>> = vec![None; count];
         let Some(latest) = self.0.back().filter(|_| count > 0) else {
             return bins;
@@ -266,7 +273,7 @@ impl History {
             let age = latest.at.duration_since(point.at).as_nanos();
             let step = PERIOD.as_nanos();
             let slot_age = ((age + step / 2) / step) * step;
-            let from_right = (slot_age * count as u128 / HISTORY.as_nanos()) as usize;
+            let from_right = (slot_age * count as u128 / window.as_nanos()) as usize;
             let value = match metric {
                 Metric::Cpu => point.cpu,
                 Metric::LogicalCpu(index, name) => point
@@ -404,6 +411,7 @@ impl<'a> ProcessFilter<'a> {
 }
 
 pub(super) struct App {
+    window_secs: usize,
     pub reading: Option<Reading>,
     pub visible: Vec<Row>,
     pub tree: Tree,
@@ -434,6 +442,7 @@ impl Default for App {
             stale: false,
             detail_offset: 0,
             help_offset: None,
+            window_secs: HISTORY_SECS,
             focus: Focus::default(),
             cursor: None,
             before_search: None,
@@ -442,6 +451,10 @@ impl Default for App {
 }
 
 impl App {
+    pub fn window_secs(&self) -> usize {
+        self.window_secs
+    }
+
     pub fn observe(&mut self, reading: Reading) {
         let activity_focus = match &mut self.focus {
             Focus::Activity(focus) | Focus::Filesystems { disk: focus, .. } => Some(focus),
@@ -681,8 +694,8 @@ impl App {
 
     pub fn peaks(&self, metric: Metric<'_>, count: usize) -> Vec<Option<f32>> {
         self.reading.as_ref().map_or_else(
-            || vec![None; count],
-            |reading| reading.history.peaks(metric, count),
+            || vec![None; count.min(self.window_secs)],
+            |reading| reading.history.peaks(metric, count, self.window_secs),
         )
     }
 
@@ -898,6 +911,14 @@ impl App {
                 return true;
             }
             return false;
+        }
+        if key.code == KeyCode::Char('h') {
+            self.window_secs = match self.window_secs {
+                HISTORY_SECS => 15,
+                15 => 30,
+                _ => HISTORY_SECS,
+            };
+            return true;
         }
         if key.code == KeyCode::Char('?') {
             // Help overlays the current focus; collection and selection stay live.

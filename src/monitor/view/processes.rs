@@ -55,7 +55,12 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) -> u
 
     let (labels, rows) = top(rows, 1);
     let cols = Columns::new(area.width, app.sort);
-    cols.header(frame.buffer_mut(), labels.as_position(), color);
+    cols.header(
+        frame.buffer_mut(),
+        labels.as_position(),
+        color,
+        app.window_secs(),
+    );
     let Some((data, history)) = table else {
         frame.render_widget(Paragraph::new("Collecting processes…"), rows);
         return 0;
@@ -83,6 +88,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) -> u
             } else if let Some(id) = Identity::new(data, process) {
                 let line = sparkline(
                     history,
+                    app.window_secs(),
                     Metric::ProcessCpu(&id),
                     usize::from(trace.width),
                     100.0,
@@ -232,7 +238,7 @@ impl Columns {
         .filter_map(|(column, key, label)| Some((column?, key, label)))
     }
 
-    fn header(&self, buf: &mut Buffer, at: Position, color: bool) {
+    fn header(&self, buf: &mut Buffer, at: Position, color: bool, window_secs: usize) {
         let heading = |key, accent: Style| match self.sort == key {
             true => accent.patch(BOLD),
             false => MUTED,
@@ -241,7 +247,7 @@ impl Columns {
             pid.right(buf, at, "PID", heading(SortKey::Pid, Style::new()));
         }
         if let Some(trace) = self.trace {
-            trace.right(buf, at, "60s", MUTED);
+            trace.right(buf, at, &format!("{window_secs}s"), MUTED);
         }
         self.name.left(buf, at, "NAME", MUTED);
         self.cpu

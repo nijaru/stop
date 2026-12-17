@@ -73,7 +73,15 @@ pub(super) fn overview(
     let style = GPU.style(color);
     let metric = gpu.id.map(|id| Metric::Gpu(id, Counter::Busy));
     let value = usage(gpu.busy);
-    let plot = labeled_plot(frame, area, &device, &value, style, inline_label_width);
+    let plot = labeled_plot(
+        frame,
+        area,
+        &device,
+        &value,
+        style,
+        inline_label_width,
+        app.window_secs(),
+    );
     percent_plot(frame, plot, app, metric, GPU.gradient(color));
 }
 
