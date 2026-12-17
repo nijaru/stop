@@ -55,7 +55,7 @@ fn uptime(host: Option<&Host>) -> String {
     }
 }
 
-fn load(host: Option<&Host>) -> String {
+pub(super) fn load(host: Option<&Host>) -> String {
     let Some([one, five, fifteen]) = host.and_then(|host| host.load) else {
         return "Load —".into();
     };

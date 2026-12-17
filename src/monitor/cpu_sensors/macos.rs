@@ -4,6 +4,46 @@ use objc2_foundation::{NSProcessInfo, NSProcessInfoThermalState as State};
 use super::{Battery, Sensors};
 use crate::monitor::io_kit::{Entries, dictionary_number};
 
+#[cfg(target_arch = "aarch64")]
+pub(super) fn core_types(logical: usize) -> Option<String> {
+    use std::ffi::CStr;
+    fn read(key: &CStr) -> Option<Vec<u8>> {
+        let mut buf = vec![0_u8; 64];
+        let mut len = buf.len();
+        // SAFETY: sysctlbyname receives a terminated key and a writable byte
+        // buffer of the advertised size. No new value is supplied.
+        let rc = unsafe {
+            libc::sysctlbyname(
+                key.as_ptr(),
+                buf.as_mut_ptr().cast(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if rc != 0 {
+            return None;
+        }
+        buf.truncate(len);
+        Some(buf)
+    }
+    let count = |key| Some(u32::from_ne_bytes(read(key)?.try_into().ok()?) as usize);
+    let a = count(c"hw.perflevel0.logicalcpu")?;
+    let b = count(c"hw.perflevel1.logicalcpu")?;
+    if a == 0 || b == 0 || a + b != logical {
+        return None;
+    }
+    let (p, e) = match (
+        read(c"hw.perflevel0.name")?.as_slice(),
+        read(c"hw.perflevel1.name")?.as_slice(),
+    ) {
+        (b"Performance\0", b"Efficiency\0") => (a, b),
+        (b"Efficiency\0", b"Performance\0") => (b, a),
+        _ => return None,
+    };
+    Some(format!("{p}P + {e}E"))
+}
+
 pub(super) fn read() -> Sensors {
     let mut result = Sensors {
         thermal: match NSProcessInfo::processInfo().thermalState() {

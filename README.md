@@ -121,9 +121,15 @@ reading. When Linux lets your user read RAPL energy counters, `CPU packages`
 shows average watts across packages since the previous sample. The first
 sample, counter resets and unreadable packages leave that row hidden.
 
+The `c` header shows the processor model and core layout when space allows.
+`P` and `E` count performance and efficiency cores; `C` and `T` count
+physical cores and hardware threads. Load averages cover 1, 5 and 15 minutes.
+
 On macOS, `Thermal` shows the system’s thermal state, not degrees. On Apple
 silicon laptops that expose `SystemLoad` through the battery controller,
 `System` shows whole-machine watts, not CPU package power or charger input.
+On Apple silicon, `CPU` watts come from the separate IOReport CPU energy
+counter, averaged over the sampling interval.
 
 `Bat` shows charge and status for the built-in battery (the first system
 battery on Linux). These readings need no helper commands or elevation.

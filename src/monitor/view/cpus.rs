@@ -220,6 +220,9 @@ pub(super) fn render(
         if let Some(policy) = &temps.power_policy {
             fields.push(policy.clone());
         }
+        if let Some(mw) = temps.cpu_mw {
+            fields.push(format!("CPU {}", super::watts(mw)));
+        }
         if let Some(w) = temps.package_w {
             fields.push(format!("CPU packages {w:.1} W"));
         }
@@ -264,6 +267,14 @@ pub(super) fn render(
         Some(pkg) => pkg,
         None => "Logical CPUs".into(),
     };
+    let mut caption = caption;
+    if focused && reading.host.load.is_some() {
+        let load = super::host::load(Some(&reading.host));
+        if caption.len() + load.len() + range.len() + 3 <= usize::from(heading.width) {
+            caption.push_str("  ");
+            caption.push_str(&load);
+        }
+    }
     title(frame, heading, &caption, &range, BOLD);
     let column_width = usize::from(body.width) / columns;
     let name_width = if column_width < 32 { 6 } else { 7 };

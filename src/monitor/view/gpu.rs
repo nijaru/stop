@@ -13,6 +13,7 @@ use super::{
     BOLD, MUTED, fit_name,
     graph::{INLINE_LABEL_WIDTH, history_plot, labeled_plot, percent_plot},
     palette::GPU,
+    watts,
 };
 
 pub(super) fn inline_label_width(count: usize) -> u16 {
@@ -111,14 +112,6 @@ pub(super) fn memory(frame: &mut Frame, area: Rect, gpu: Summary<'_>, color: boo
             .push(Span::styled(format!("  {}", name.trim_end()), MUTED));
     }
     frame.render_widget(Paragraph::new(label), area);
-}
-
-fn watts(mw: u32) -> String {
-    match mw {
-        1..=9 => "<0.01W".into(),
-        10..=999 => format!("{:.2}W", f64::from(mw) / 1000.0),
-        _ => format!("{:.1}W", f64::from(mw) / 1000.0),
-    }
 }
 
 fn sensor_lines(

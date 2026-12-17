@@ -1,9 +1,39 @@
-//! CPU and power sensors, sampled only while the CPU page is open.
+//! Processor identity and telemetry. Expensive per-core reads are CPU-page only.
 
 use super::state::CpuReadings;
 
+#[derive(Clone)]
+pub(super) struct CpuInfo {
+    pub model: String,
+    pub topology: Option<String>,
+}
+
+impl CpuInfo {
+    pub fn new(brand: &str, logical: usize) -> Self {
+        let topology = || {
+            let cores =
+                sysinfo::System::physical_core_count().filter(|&n| n > 0 && n <= logical)?;
+            Some(if cores == logical {
+                format!("{cores} cores")
+            } else {
+                format!("{cores}C/{logical}T")
+            })
+        };
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        let topology = macos::core_types(logical).or_else(topology);
+        #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+        let topology = topology();
+        Self {
+            model: brand.split_whitespace().collect::<Vec<_>>().join(" "),
+            topology,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Sensors {
+    pub info: Option<CpuInfo>,
+    pub cpu_mw: Option<u32>,
     /// Hottest observed package or die, never substituted for a core sensor.
     pub package: Option<i32>,
     pub package_w: Option<f64>,

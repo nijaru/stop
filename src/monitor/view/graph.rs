@@ -384,6 +384,9 @@ pub(super) fn desktop_system(
     let mut label = measurement(&name, &now, style);
     match kind {
         SystemChart::Cpu => {
+            if let Some(mw) = app.reading.as_ref().and_then(|r| r.cpu_sensors.cpu_mw) {
+                label.push_span(format!("  {}", super::watts(mw)));
+            }
             title_line(
                 frame,
                 heading,
@@ -508,6 +511,15 @@ pub(super) fn system(
     );
     let label = format!("{name}  ");
     let room = usize::from(heading.width).saturating_sub(label.width() + timeline.width());
+    if matches!(kind, SystemChart::Cpu)
+        && app.cpu_offset().is_none()
+        && let Some(mw) = app.reading.as_ref().and_then(|r| r.cpu_sensors.cpu_mw)
+    {
+        let power = format!("  {}", super::watts(mw));
+        if value.width() + power.width() < room {
+            value.push_str(&power);
+        }
+    }
     if ram.is_some()
         && let Some(now) = now
     {

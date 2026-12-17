@@ -3,6 +3,8 @@
 
 mod activity;
 mod cpu_sensors;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod energy;
 mod gpu;
 mod host;
 #[cfg(target_os = "macos")]
@@ -92,6 +94,9 @@ fn collect(
     let mut capacity = Filesystems::Unavailable;
     let mut refresh_capacity = Instant::now();
     let mut gpu = gpu::Sampler::default();
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    let mut energy = energy::Subscription::new();
+    let mut cpu_info = None;
     let mut sensors = cpu_sensors::Sampler::default();
     let mut timeline = History::default();
     let mut swap = storage::SwapSampler::default();
@@ -117,12 +122,19 @@ fn collect(
             .iter()
             .map(|cpu| (cpu.name().to_owned(), load(cpu)))
             .collect();
-        let cpu_sensors = if matches!(view, ViewRequest::Cpus) {
+        let mut cpu_sensors = if matches!(view, ViewRequest::Cpus) {
             sensors.sample(&cpus)
         } else {
             sensors = Default::default();
             Default::default()
         };
+        if let Some(cpu) = sampler.cpus().first() {
+            cpu_sensors.info = Some(
+                cpu_info
+                    .get_or_insert_with(|| cpu_sensors::CpuInfo::new(cpu.brand(), cpus.len()))
+                    .clone(),
+            );
+        }
         let gpu_details = matches!(view, ViewRequest::Gpu);
         let command = match view {
             ViewRequest::Command(target) => Some(CommandReading {
@@ -139,6 +151,20 @@ fn collect(
         let (mut memory, counters) = storage::memory();
         memory.swap_rates = swap.update(Instant::now(), counters);
         let graphics = gpu.sample(gpu_details.then_some(&data));
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        let graphics = {
+            let mut graphics = graphics;
+            if let Some(power) = energy.as_mut().and_then(energy::Subscription::sample) {
+                cpu_sensors.cpu_mw = power.cpu_mw;
+                // IOReport's GPU channel describes the whole chip, not an adapter.
+                if let gpu::Reading::Devices(rows) = &mut graphics
+                    && let [device] = rows.as_mut_slice()
+                {
+                    device.sensors.power_mw = power.gpu_mw;
+                }
+            }
+            graphics
+        };
         timeline.push(at, &data, &memory, activity, graphics, cpus);
         let host = host::Host::sample(hostname.clone());
         *latest

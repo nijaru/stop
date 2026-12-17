@@ -141,6 +141,30 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
         } else {
             fit_name(&name, width).trim_end().to_owned()
         }
+    } else if mode == "CPU"
+        && let Some(info) = app
+            .reading
+            .as_ref()
+            .and_then(|r| r.cpu_sensors.info.as_ref())
+    {
+        let room = usize::from(header.width).saturating_sub(status.width() + 1);
+        let model = if info.model.is_empty() {
+            "CPU".to_owned()
+        } else {
+            safe(&info.model)
+        };
+        let window = format!(" · {}s", app.window_secs());
+        let topology = info
+            .topology
+            .as_ref()
+            .map(|s| format!(" · {s}"))
+            .filter(|s| room >= s.width() + window.width() + 12)
+            .unwrap_or_default();
+        let model = fit_name(
+            &model,
+            room.saturating_sub(window.width() + topology.width()),
+        );
+        format!("{}{topology}{window}", model.trim_end())
     } else if mode == "GPU" || mode == "CPU" {
         format!("{mode} · {}s", app.window_secs())
     } else if mode == "overview" && !wide {
@@ -445,6 +469,14 @@ fn heading(frame: &mut Frame, area: Rect, label: Line<'_>, suffix: Span<'_>) {
         frame.render_widget(Paragraph::new(suffix).alignment(Alignment::Right), area);
     }
     frame.render_widget(Paragraph::new(label), area);
+}
+
+fn watts(mw: u32) -> String {
+    match mw {
+        1..=9 => "<0.01W".into(),
+        10..=999 => format!("{:.2}W", f64::from(mw) / 1000.0),
+        _ => format!("{:.1}W", f64::from(mw) / 1000.0),
+    }
 }
 
 fn cpu_value(value: Option<f32>) -> String {

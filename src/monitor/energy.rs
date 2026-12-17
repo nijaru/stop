@@ -35,6 +35,12 @@ unsafe extern "C" {
     fn IOReportSimpleGetIntegerValue(channel: &CFDictionary, index: i32) -> i64;
 }
 
+#[derive(Default, Debug)]
+pub(super) struct Power {
+    pub cpu_mw: Option<u32>,
+    pub gpu_mw: Option<u32>,
+}
+
 pub(super) struct Subscription {
     handle: CFRetained<CFType>,
     channels: CFRetained<CFDictionary>,
@@ -68,7 +74,7 @@ impl Subscription {
         }
     }
 
-    pub(super) fn power_mw(&mut self) -> Option<u32> {
+    pub(super) fn sample(&mut self) -> Option<Power> {
         // Never bridge a failed capture. A reset invalidates only its own interval.
         let previous = self.previous.take();
         // SAFETY: the subscription and matching channels are live. Both snapshots
@@ -89,36 +95,49 @@ impl Subscription {
             ))?);
             (delta, now.checked_duration_since(start)?)
         };
-        gpu_power(&delta, elapsed)
+        power(&delta, elapsed)
     }
 }
 
-fn gpu_power(delta: &CFDictionary, elapsed: Duration) -> Option<u32> {
+fn power(delta: &CFDictionary, elapsed: Duration) -> Option<Power> {
     // SAFETY: IOReport dictionaries have string keys and CF object values;
     // their channel arrays retain CF objects. Check concrete types before use.
     let delta = unsafe { delta.cast_unchecked::<CFString, CFType>() };
     let values = delta.get(&CFString::from_static_str("IOReportChannels"))?;
     let array = values.downcast_ref::<CFArray>()?;
     let channels = unsafe { array.cast_unchecked::<CFType>() };
-    let target = CFString::from_static_str("GPU Energy");
-    let mut power = None;
+    let cpu = CFString::from_static_str("CPU Energy");
+    let gpu = CFString::from_static_str("GPU Energy");
+    // Track duplicate channels independently: ambiguity in one counter
+    // must not discard a valid reading from the other.
+    let mut cpu_sample = None;
+    let mut gpu_sample = None;
     for value in channels.iter() {
         let channel = value.downcast_ref::<CFDictionary>()?;
-        // SAFETY: these are IOReport channel dictionaries. Get strings are
-        // borrowed only while the channel is live. GPU Energy is scalar slot 0.
+        // SAFETY: these IOReport channel dictionaries own the borrowed
+        // strings for this iteration. Both energy counters are scalar slot 0.
         unsafe {
-            if IOReportChannelGetChannelName(channel).as_ref() != Some(&target) {
+            let name = IOReportChannelGetChannelName(channel).as_ref();
+            let slot = if name == Some(&cpu) {
+                &mut cpu_sample
+            } else if name == Some(&gpu) {
+                &mut gpu_sample
+            } else {
                 continue;
-            }
-            if power.is_some() {
-                return None;
-            }
-            let unit = IOReportChannelGetUnitLabel(channel).as_ref()?;
-            let energy = IOReportSimpleGetIntegerValue(channel, 0);
-            power = Some(milliwatts(energy, &unit.to_string(), elapsed)?);
+            };
+            let reading = IOReportChannelGetUnitLabel(channel)
+                .as_ref()
+                .and_then(|unit| {
+                    let energy = IOReportSimpleGetIntegerValue(channel, 0);
+                    milliwatts(energy, &unit.to_string(), elapsed)
+                });
+            *slot = Some(if slot.is_some() { None } else { reading });
         }
     }
-    power
+    Some(Power {
+        cpu_mw: cpu_sample.flatten(),
+        gpu_mw: gpu_sample.flatten(),
+    })
 }
 
 fn milliwatts(energy: i64, unit: &str, elapsed: Duration) -> Option<u32> {

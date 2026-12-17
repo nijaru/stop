@@ -1115,6 +1115,34 @@ fn cpu_sensor_arrival_does_not_reflow_either_graph() {
 }
 
 #[test]
+fn cpu_page_separates_chip_power_from_system_power_and_shows_topology() {
+    let mut app = App::default();
+    let mut sample = reading(Instant::now(), Some(25.), vec![]);
+    sample
+        .history
+        .set_cpus((0..16).map(|n| (format!("cpu{n}"), Some(10.))).collect());
+    sample.cpu_sensors.info = Some(super::cpu_sensors::CpuInfo {
+        model: "Apple M3 Max".into(),
+        topology: Some("12P + 4E".into()),
+    });
+    sample.cpu_sensors.cpu_mw = Some(479);
+    sample.cpu_sensors.system_w = Some(25.2);
+    sample.host.load = Some([1., 2., 3.]);
+    app.observe(sample);
+    assert!(draw(&app, 140, 40)[1].contains("0.48W"));
+    key(&mut app, KeyCode::Char('c'));
+    for width in [45, 110] {
+        let rows = draw(&app, width, 37);
+        assert!(rows[0].contains("Apple M3 Max · 12P + 4E · 60s"));
+        let screen = rows.join("\n");
+        assert!(screen.contains("CPU 0.48W") && screen.contains("System 25.2 W"));
+        if width == 110 {
+            assert!(screen.contains("Load 1.00 2.00 3.00"));
+        }
+    }
+}
+
+#[test]
 fn cpu_detail_distinguishes_system_power_and_keeps_a_core_visible() {
     let mut app = App::default();
     let mut sample = reading(Instant::now(), Some(25.0), vec![]);
