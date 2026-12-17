@@ -829,16 +829,16 @@ fn cpu_history_precedes_focus_and_follows_names_across_reordering() {
     assert_eq!(&history[57..], &[Some(75.0), None, Some(100.0)]);
     let phone = draw(&app, 45, 37);
     assert!(phone[0].contains("60s") && phone[1].contains("Pkg 81°C"));
-    assert!(phone[2].contains(braille) && phone[3].starts_with("cpu1"));
-    assert!(phone[3].ends_with("100.0%  72°C"), "{phone:?}");
-    assert!(phone[5].ends_with('—'));
+    assert!(phone[2].contains(braille) && phone[18].starts_with("cpu1"));
+    assert!(phone[18].ends_with("100.0%  72°C"), "{phone:?}");
+    assert!(phone[35].starts_with("cpu0") && phone[35].ends_with('—'));
     let tiny = draw(&app, 24, 4);
     assert!(
         tiny[1].contains("100.0%") && tiny[1].ends_with("72°C"),
         "{tiny:?}"
     );
     let wide = draw(&app, 140, 40);
-    assert!(wide[3].contains('█') && wide[3].contains(braille));
+    assert!(wide[19].contains('█') && wide[19].contains(braille));
     assert_eq!(draw(&app, 45, 37), phone);
 }
 
@@ -1484,7 +1484,7 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
     assert!(narrow.contains("VRAM 22.0 / 24.0 GiB"), "{narrow}");
     assert!(narrow.contains("GPU usage —") && narrow.contains("Shared system memory"));
     let mut sample = reading(now + Duration::from_secs(1), Some(25.0), procs());
-    *sample.history.graphics_mut() = GpuReading::Devices(vec![Gpu {
+    let graphics = GpuReading::Devices(vec![Gpu {
         id: Some("nvidia".into()),
         name: "NVIDIA GeForce RTX 4090".into(),
         busy: Some(60),
@@ -1503,6 +1503,20 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
             },
         ],
     }]);
+    sample.memory.swap = Some(Swap {
+        used: 1 << 30,
+        total: 4 << 30,
+    });
+    sample.memory.cached = Some(4 << 30);
+    sample.history = History::default();
+    sample.history.push(
+        sample.at,
+        &sample.data,
+        &sample.memory,
+        Activity::default(),
+        graphics,
+        (0..16).map(|i| (format!("cpu{i}"), Some(50.0))).collect(),
+    );
     timeline.observe(&mut app, sample);
     let detail = draw(&app, 45, 12);
     for label in [
@@ -1526,8 +1540,45 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
             .iter()
             .any(|row| row.contains("Decoder 73%"))
     );
+    let zoom = draw(&app, 110, 68);
+    assert!(zoom[66].contains(braille));
     key(&mut app, KeyCode::Esc);
     assert!(app.graphs());
+    let phone = draw(&app, 45, 37);
+    assert!(!phone.iter().any(|row| row.contains("Logical CPUs")));
+    for (width, height) in [(110, 68), (140, 40)] {
+        let rows = draw(&app, width, height);
+        let column = |x| {
+            rows.iter()
+                .map(|row| {
+                    row.chars()
+                        .skip(x)
+                        .take(width as usize / 2 - 1)
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let left = column(0);
+        let right = column(width as usize / 2 + 1);
+        assert!(left.contains("Logical CPUs") && left.contains("cpu15"));
+        assert!(!left.contains("Swap") && !left.contains("Cache"));
+        let mut rest = right.as_str();
+        for label in [
+            "RAM",
+            "Swap",
+            "Cache",
+            "RTX 4090",
+            "GPU usage 60%",
+            "Decoder 73%",
+        ] {
+            rest = rest
+                .split_once(label)
+                .unwrap_or_else(|| panic!("{label}: {right}"))
+                .1;
+        }
+    }
+    assert_eq!(draw(&app, 45, 37), phone);
     key(&mut app, KeyCode::Esc);
     assert_eq!(focused_pid(&app), 1);
     timeline.observe(

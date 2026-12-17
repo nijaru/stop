@@ -98,7 +98,8 @@ pub(super) fn render(
         1
     };
     let height = cpus.len().div_ceil(columns).min(rows);
-    let plot_rows = if height * 2 <= rows { 2 } else { 1 };
+    // Keep at least one row per CPU before increasing history resolution.
+    let boundary = |row: usize| body.y + (row * rows / height) as u16;
     let page = height * columns;
     let end = cpus.len().saturating_sub(page);
     let offset = offset.min(end);
@@ -122,10 +123,11 @@ pub(super) fn render(
     for (i, (name, value)) in cpus[offset..last].iter().enumerate() {
         let index = offset + i;
         let x = body.x + (i / height * column_width) as u16;
-        let y = body.y + (i % height * plot_rows) as u16;
+        let row = i % height;
+        let y = boundary(row);
         let start = x + name_width as u16 + 1;
-        let plot = Rect::new(start, y, width as u16, plot_rows as u16);
-        graph::percent_plot(
+        let plot = Rect::new(start, y, width as u16, boundary(row + 1) - y);
+        graph::history_plot(
             frame,
             plot,
             app,

@@ -20,14 +20,61 @@ pub(super) enum SystemChart {
 }
 
 pub(super) fn expanded(frame: &mut Frame, area: Rect, app: &App, color: bool) {
-    let extra = area.height >= 12;
-    let (charts_area, bottom) = top(area, area.height - 1 - u16::from(extra));
-    let (details, readout) = top(bottom, u16::from(extra));
-    if extra {
+    let host = app.reading.as_ref().map(|r| &r.host);
+    if area.width >= 84
+        && area.height >= 22
+        && app.reading.as_ref().is_some_and(|r| !r.cpus().is_empty())
+    {
+        let (left, _, right) = across(area, (area.width - 2) / 2, 2);
+        let left = super::host::split(frame, left, host);
+        // Reserve room for the memory traces and GPU before sizing both histories.
+        let main = area.height / 3;
+        let (cpu, cores) = top(left, main);
+        system(
+            frame,
+            cpu,
+            app,
+            SystemChart::Cpu,
+            color,
+            INLINE_LABEL_WIDTH,
+            false,
+        );
+        cpus::render(frame, cores, app, 0, color);
+
+        let ram = if app.recent_gpus().is_some() {
+            let (ram, rest) = top(right, main);
+            let rest = memory_traces(frame, rest, app, color, (area.height / 8).min(6), top);
+            let (facts, graphics) = top(rest, 2);
+            memory_details(frame, facts, app, color);
+            super::gpu::render(frame, graphics, app, 0, color);
+            ram
+        } else {
+            let (ram, facts) = top(right, right.height - 2);
+            memory_details(frame, facts, app, color);
+            memory_footer(frame, ram, app, color, 6)
+        };
+        system(
+            frame,
+            ram,
+            app,
+            SystemChart::Ram,
+            color,
+            INLINE_LABEL_WIDTH,
+            false,
+        );
+        return;
+    }
+    let (charts_area, facts) = top(area, area.height - 1 - u16::from(area.height >= 12));
+    memory_details(frame, facts, app, color);
+    let plots = super::host::split(frame, charts_area, host);
+    charts(frame, plots, app, color);
+}
+
+fn memory_details(frame: &mut Frame, area: Rect, app: &App, color: bool) {
+    let (details, readout) = top(area, area.height - 1);
+    if details.height > 0 {
         memory_line(frame, details, app, false, color);
     }
-    let plots = super::host::split(frame, charts_area, app.reading.as_ref().map(|r| &r.host));
-    charts(frame, plots, app, color);
     let label = match app.reading.as_ref().map(|r| &r.memory.swap) {
         Some(Some(swap)) if swap.total == 0 => "Swap: none allocated".into(),
         Some(Some(swap)) => {
@@ -413,12 +460,22 @@ pub(super) fn percent_plot(
 ) -> Vec<Option<f32>> {
     let scaled = area.height >= 4;
     let (axis, _, plot) = across(area, if scaled { SCALE_WIDTH } else { 0 }, 0);
-    let bins = (usize::from(plot.width) * 2).min(HISTORY_SECS);
-    let peaks = metric.map_or_else(|| vec![None; bins], |metric| app.peaks(metric, bins));
-    paint(frame, plot, &peaks, gradient);
     if scaled {
         scale(frame, axis);
     }
+    history_plot(frame, plot, app, metric, gradient)
+}
+
+pub(super) fn history_plot(
+    frame: &mut Frame,
+    plot: Rect,
+    app: &App,
+    metric: Option<Metric<'_>>,
+    gradient: palette::Gradient,
+) -> Vec<Option<f32>> {
+    let bins = (usize::from(plot.width) * 2).min(HISTORY_SECS);
+    let peaks = metric.map_or_else(|| vec![None; bins], |metric| app.peaks(metric, bins));
+    paint(frame, plot, &peaks, gradient);
     peaks
 }
 

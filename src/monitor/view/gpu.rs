@@ -157,17 +157,50 @@ pub(super) fn render(
     }
     let height = usize::from(area.height);
     let end = lines.len().saturating_sub(height);
+    // The embedded panel cannot scroll. Show the busiest device rather than
+    // cutting off a device or losing the last trace during a collection gap.
+    if app.graphs()
+        && (end > 0
+            || !matches!(app.graphics(), Some(Reading::Devices(devices)) if !devices.is_empty()))
+        && let Some(device) = busiest(app)
+    {
+        let (plot, facts) = super::top(area, area.height - 1);
+        overview(frame, plot, app, device, color, INLINE_LABEL_WIDTH);
+        memory(frame, facts, device, color);
+        return 0;
+    }
     let offset = offset.min(end);
-    for ((line, metric), y) in lines.into_iter().skip(offset).zip(area.y..area.bottom()) {
+    // Distribute only spare rows. Scrolling still advances by one logical line.
+    let mut spare = height.saturating_sub(lines.len());
+    let mut plots = lines.iter().filter(|(_, metric)| metric.is_some()).count();
+    let mut y = area.y;
+    for (line, metric) in lines.into_iter().skip(offset).take(height) {
+        let extra = if metric.is_some() {
+            let extra = spare / plots;
+            spare -= extra;
+            plots -= 1;
+            extra as u16
+        } else {
+            0
+        };
         // Keep a common sparkline column for usage, VRAM and engines when possible.
         let start = (line.width() + 1).max(22.min(width.saturating_sub(4)));
-        frame.render_widget(Paragraph::new(line), Rect::new(area.x, y, area.width, 1));
-        if let Some(metric) = metric
-            && width >= start + 4
-        {
-            let plot = Rect::new(area.x + start as u16, y, (width - start) as u16, 1);
-            percent_plot(frame, plot, app, Some(metric), GPU.gradient(color));
+        let separate = extra >= 4 || (extra > 0 && width < start + 4);
+        let label_y = if separate { y } else { y + extra };
+        frame.render_widget(
+            Paragraph::new(line),
+            Rect::new(area.x, label_y, area.width, 1),
+        );
+        if let Some(metric) = metric {
+            if separate {
+                let plot = Rect::new(area.x, y + 1, area.width, extra);
+                percent_plot(frame, plot, app, Some(metric), GPU.gradient(color));
+            } else if width >= start + 4 {
+                let plot = Rect::new(area.x + start as u16, y, (width - start) as u16, extra + 1);
+                percent_plot(frame, plot, app, Some(metric), GPU.gradient(color));
+            }
         }
+        y += 1 + extra;
     }
     end
 }

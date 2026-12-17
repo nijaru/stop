@@ -76,7 +76,10 @@ figures overlap with other memory categories; don’t add them together.
 With room below RAM, stop plots the last minute of swap usage and cached
 memory. Swap is a percentage of allocated swap at each
 sample, and cache is a percentage of physical RAM. Gaps mean no reading
-or no allocated swap. Press `g` for larger graphs.
+or no allocated swap. Press `g` for larger graphs. On roomy terminals, this view shows logical
+CPU histories below CPU usage and groups swap and cache with RAM. GPU
+readings appear below memory when available. Press `c` or `v` to give
+CPUs or GPUs the full screen.
 `Swap` shows how much swap is in use. Press `g` to see the allocated size too.
 
 The CPU strip shows current usage by logical CPU. A dot means idle and a
