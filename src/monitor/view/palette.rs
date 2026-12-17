@@ -51,31 +51,31 @@ pub(super) struct Accent([Color; 2], [Rgb; 2]);
 // Saturated low values and brighter peaks. Text and background stay terminal-native.
 pub(super) const CPU: Accent = Accent(
     [Color::Blue, Color::LightBlue],
-    [[56, 144, 241], [88, 218, 246]],
+    [[52, 148, 249], [82, 225, 255]],
 );
 pub(super) const RAM: Accent = Accent(
     [Color::Magenta, Color::LightMagenta],
-    [[132, 101, 235], [181, 153, 248]],
+    [[137, 103, 245], [188, 157, 255]],
 );
 pub(super) const GPU: Accent = Accent(
     [Color::Green, Color::LightGreen],
-    [[32, 183, 135], [93, 236, 162]],
+    [[26, 188, 137], [86, 243, 164]],
 );
 pub(super) const READ: Accent = Accent(
     [Color::Yellow, Color::LightYellow],
-    [[235, 149, 47], [246, 200, 82]],
+    [[235, 149, 47], [253, 205, 76]],
 );
 pub(super) const WRITE: Accent = Accent(
     [Color::Red, Color::LightRed],
-    [[239, 101, 101], [248, 131, 88]],
+    [[239, 101, 101], [255, 135, 82]],
 );
 pub(super) const RX: Accent = Accent(
     [Color::Cyan, Color::LightCyan],
-    [[22, 186, 188], [71, 221, 205]],
+    [[22, 186, 188], [65, 227, 211]],
 );
 pub(super) const TX: Accent = Accent(
     [Color::Blue, Color::LightBlue],
-    [[101, 117, 255], [132, 164, 244]],
+    [[101, 117, 255], [132, 169, 253]],
 );
 
 impl Accent {
