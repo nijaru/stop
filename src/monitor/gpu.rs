@@ -2,7 +2,7 @@
 
 #[cfg(any(test, target_os = "linux"))]
 mod clients;
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(all(test, unix), target_os = "linux"))]
 mod drm;
 #[cfg(target_os = "linux")]
 #[path = "gpu/linux.rs"]

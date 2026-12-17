@@ -32,20 +32,32 @@ pub(super) fn read() -> Sensors {
         (Some(false), _, Some(false)) => Some("on battery"),
         _ => None,
     };
-    result.battery = Some(Battery {
-        percent: number("CurrentCapacity")
-            .zip(number("MaxCapacity"))
-            .and_then(|(now, max)| percent(now, max)),
-        status,
-    });
+    if flag("BatteryInstalled") != Some(false) {
+        result.battery = Some(Battery {
+            percent: number("CurrentCapacity")
+                .zip(number("MaxCapacity"))
+                .and_then(|(now, max)| percent(now, max)),
+            status,
+        });
+    }
     // Apple silicon exposes the whole machine's load in mW. SystemPowerIn
     // is adapter input and can include charging; neither is CPU power.
     result.system_w = pack
         .property("PowerTelemetryData")
         .and_then(|data| dictionary_number(data.downcast_ref::<CFDictionary>()?, "SystemLoad"))
-        .filter(|mw| (1..=1_000_000).contains(mw))
-        .map(|mw| mw as f64 / 1000.0);
+        .and_then(system_watts);
     result
+}
+
+fn system_watts(mw: i64) -> Option<f64> {
+    (1..=1_000_000).contains(&mw).then_some(mw as f64 / 1000.0)
+}
+
+#[test]
+fn system_load_is_milliwatts() {
+    assert_eq!(system_watts(46179), Some(46.179));
+    assert_eq!(system_watts(0), None);
+    assert_eq!(system_watts(-1), None);
 }
 
 fn percent(now: i64, max: i64) -> Option<u8> {

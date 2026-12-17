@@ -1,5 +1,11 @@
 use super::{Gpu, Memory, Sensors, percent};
-use std::{fs, path::Path};
+use std::{fs, os::unix::fs::MetadataExt, path::Path};
+
+// Card numbers and even PCI slots can be reused after hot unplug.
+fn device_id(path: &Path) -> Option<(u64, u64)> {
+    let metadata = fs::metadata(path).ok()?;
+    Some((metadata.dev(), metadata.ino()))
+}
 
 fn number<T: std::str::FromStr>(path: impl AsRef<Path>) -> Option<T> {
     fs::read_to_string(path).ok()?.trim().parse().ok()
@@ -17,6 +23,9 @@ pub(super) fn cards(root: &Path, details: bool) -> Option<Vec<Gpu>> {
         };
         let card = entry.path();
         let Ok(dev) = card.join("device").canonicalize() else {
+            continue;
+        };
+        let Some(identity) = device_id(&dev) else {
             continue;
         };
         let Ok(vendor) = fs::read_to_string(dev.join("vendor")) else {
@@ -45,6 +54,16 @@ pub(super) fn cards(root: &Path, details: bool) -> Option<Vec<Gpu>> {
             if let Ok(nodes) = fs::read_dir(dev.join("hwmon")) {
                 for node in nodes.flatten() {
                     let path = node.path();
+                    // Channel numbers are driver-specific, not generic GPU labels.
+                    let Ok(driver) = fs::read_to_string(path.join("name")) else {
+                        continue;
+                    };
+                    if !matches!(
+                        (brand, driver.trim()),
+                        ("AMD", "amdgpu" | "radeon") | ("Intel", "i915" | "xe")
+                    ) {
+                        continue;
+                    }
                     let scaled = |name: &str, scale| {
                         u32::try_from(number::<u64>(path.join(name))? / scale).ok()
                     };
@@ -63,8 +82,13 @@ pub(super) fn cards(root: &Path, details: bool) -> Option<Vec<Gpu>> {
                 }
             }
         }
+        if device_id(&card.join("device")) != Some(identity) {
+            continue;
+        }
         let gpu = Gpu {
-            id: dev.to_str().map(|s| format!("drm:{s}")),
+            id: dev
+                .to_str()
+                .map(|path| format!("drm:{path}:{brand}:{}:{}", identity.0, identity.1)),
             name: format!("{brand} GPU (card{index})"),
             busy,
             memory,
@@ -100,7 +124,27 @@ fn mixed_drm_cards_skip_connectors_and_preserve_unknowns() {
     ] {
         fs::write(root.join(file), value).unwrap();
     }
+    let hwmon = root.join("card0/device/hwmon/hwmon0");
+    fs::create_dir_all(&hwmon).unwrap();
+    for (key, value) in [
+        ("name", "amdgpu\n"),
+        ("temp1_input", "54000"),
+        ("power1_average", "123456000"),
+        ("power1_cap", "200000000"),
+        ("freq1_input", "1500000000"),
+        ("freq2_input", "900000000"),
+    ] {
+        fs::write(hwmon.join(key), value).unwrap();
+    }
     let devices = cards(&root, true).unwrap();
+    let sensors = &devices[0].sensors;
+    assert_eq!(sensors.temp_c, Some(54));
+    assert_eq!(sensors.power_mw, Some(123456));
+    assert_eq!(sensors.limit_mw, Some(200000));
+    assert_eq!(sensors.graphics_mhz, Some(1500));
+    assert_eq!(sensors.memory_mhz, Some(900));
+    fs::write(hwmon.join("name"), "unrelated").unwrap();
+    assert_eq!(cards(&root, true).unwrap()[0].sensors.power_mw, None);
     assert_eq!(devices.len(), 2);
     assert_eq!(devices[0].busy, Some(0));
     assert!(matches!(
@@ -111,5 +155,12 @@ fn mixed_drm_cards_skip_connectors_and_preserve_unknowns() {
     assert!(matches!(devices[1].memory, Memory::DedicatedUnknown));
     assert_eq!(devices[1].sensors.graphics_mhz, Some(850));
     assert_eq!(cards(&root, false).unwrap()[1].sensors.graphics_mhz, None);
+    let slot = root.join("card0/device");
+    fs::rename(&slot, root.join("removed")).unwrap();
+    fs::create_dir(&slot).unwrap();
+    fs::write(slot.join("vendor"), "0x1002").unwrap();
+    let replaced = cards(&root, false).unwrap();
+    assert_ne!(devices[0].id, replaced[0].id);
+    assert_eq!(devices[1].id, replaced[1].id);
     fs::remove_dir_all(root).unwrap();
 }
