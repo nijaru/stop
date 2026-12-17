@@ -46,37 +46,25 @@ fn depth(term: &str, colorterm: &str, count: u16) -> Depth {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Accent([Color; 2], [Rgb; 2]);
+pub(super) struct Accent([Color; 2], [Rgb; 3]);
 
-// Saturated low values and brighter peaks. Text and background stay terminal-native.
+// Adapta-inspired low, midpoint and peak colors.
 pub(super) const CPU: Accent = Accent(
-    [Color::Blue, Color::LightBlue],
-    [[57, 132, 255], [101, 223, 255]],
+    [Color::Cyan, Color::LightRed],
+    [[0, 188, 212], [212, 212, 0], [255, 0, 64]],
 );
 pub(super) const RAM: Accent = Accent(
     [Color::Magenta, Color::LightMagenta],
-    [[144, 92, 255], [218, 154, 255]],
+    [[144, 92, 255], [211, 55, 203], [255, 64, 128]],
 );
 pub(super) const GPU: Accent = Accent(
     [Color::Green, Color::LightGreen],
-    [[25, 184, 137], [101, 255, 178]],
+    [[0, 188, 162], [154, 222, 69], [255, 220, 64]],
 );
-pub(super) const READ: Accent = Accent(
-    [Color::Yellow, Color::LightYellow],
-    [[235, 149, 47], [255, 209, 102]],
-);
-pub(super) const WRITE: Accent = Accent(
-    [Color::Red, Color::LightRed],
-    [[239, 101, 101], [255, 153, 128]],
-);
-pub(super) const RX: Accent = Accent(
-    [Color::Cyan, Color::LightCyan],
-    [[22, 186, 188], [101, 245, 236]],
-);
-pub(super) const TX: Accent = Accent(
-    [Color::Blue, Color::LightBlue],
-    [[101, 117, 255], [168, 184, 255]],
-);
+pub(super) const READ: Accent = Accent([Color::Yellow, Color::LightYellow], [[255, 209, 102]; 3]);
+pub(super) const WRITE: Accent = Accent([Color::Red, Color::LightRed], [[255, 96, 112]; 3]);
+pub(super) const RX: Accent = Accent([Color::Cyan, Color::LightCyan], [[0, 188, 212]; 3]);
+pub(super) const TX: Accent = Accent([Color::Blue, Color::LightBlue], [[200, 105, 232]; 3]);
 
 impl Accent {
     pub fn gradient(self, enabled: bool) -> Gradient {
@@ -85,7 +73,7 @@ impl Accent {
 
     // Paired traces use color for identity, not magnitude.
     pub fn direction(self, enabled: bool) -> Gradient {
-        Accent([self.0[1]; 2], [self.1[1]; 2]).gradient(enabled)
+        Accent([self.0[1]; 2], [self.1[2]; 3]).gradient(enabled)
     }
 
     pub fn style(self, enabled: bool) -> Style {
@@ -94,7 +82,7 @@ impl Accent {
 }
 
 pub(super) fn swap(enabled: bool) -> Gradient {
-    Accent([RAM.0[0]; 2], [RAM.1[0]; 2]).gradient(enabled)
+    Accent([RAM.0[0]; 2], [RAM.1[0]; 3]).gradient(enabled)
 }
 
 pub(super) fn cache(enabled: bool) -> Gradient {
@@ -106,13 +94,18 @@ pub(super) struct Gradient(Option<(Accent, Depth)>);
 
 impl Gradient {
     pub fn at(self, level: f32, age: f32) -> Style {
-        let Some((Accent(ansi, [low, high]), depth)) = self.0 else {
+        let Some((Accent(ansi, [low, mid, high]), depth)) = self.0 else {
             return Style::new();
         };
         if matches!(depth, Depth::Ansi) {
             let style = if age > 0.5 { MUTED } else { Style::new() };
             return style.fg(ansi[usize::from(level >= 0.5)]);
         }
+        let (low, high, level) = if level < 0.5 {
+            (low, mid, level * 2.)
+        } else {
+            (mid, high, level * 2. - 1.)
+        };
         let [r, g, b] = [0, 1, 2].map(|i| {
             let start = f32::from(low[i]);
             let value = start + (f32::from(high[i]) - start) * level;
@@ -177,15 +170,15 @@ fn depth_uses_advertised_color_support_even_without_colorterm_over_ssh() {
 #[test]
 fn height_and_age_vary_independently_without_setting_a_background() {
     let rgb = Gradient(Some((CPU, Depth::Truecolor)));
-    assert_eq!(rgb.at(0., 0.), Style::new().fg(Color::Rgb(57, 132, 255)));
-    assert_eq!(rgb.at(0.5, 0.), Style::new().fg(Color::Rgb(79, 178, 255)));
-    assert_eq!(rgb.at(1., 1.), Style::new().fg(Color::Rgb(81, 178, 204)));
+    assert_eq!(rgb.at(0., 0.), Style::new().fg(Color::Rgb(0, 188, 212)));
+    assert_eq!(rgb.at(0.5, 0.), Style::new().fg(Color::Rgb(212, 212, 0)));
+    assert_eq!(rgb.at(1., 1.), Style::new().fg(Color::Rgb(204, 0, 51)));
     let indexed = Gradient(Some((CPU, Depth::Indexed)));
     assert!(matches!(indexed.at(1., 0.).fg, Some(Color::Indexed(_))));
     assert_ne!(indexed.at(1., 0.), indexed.at(1., 1.));
     let ansi = Gradient(Some((CPU, Depth::Ansi)));
-    assert_eq!(ansi.at(0., 1.), MUTED.fg(Color::Blue));
-    assert_eq!(ansi.at(1., 0.), Style::new().fg(Color::LightBlue));
+    assert_eq!(ansi.at(0., 1.), MUTED.fg(Color::Cyan));
+    assert_eq!(ansi.at(1., 0.), Style::new().fg(Color::LightRed));
     assert_eq!(CPU.gradient(false).at(1., 1.), Style::new());
 }
 
