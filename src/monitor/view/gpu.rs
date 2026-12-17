@@ -74,7 +74,7 @@ pub(super) fn overview(
     let metric = gpu.id.map(|id| Metric::Gpu(id, Counter::Busy));
     let value = usage(gpu.busy);
     let plot = labeled_plot(frame, area, &device, &value, style, inline_label_width);
-    percent_plot(frame, plot, app, metric, style);
+    percent_plot(frame, plot, app, metric, GPU.gradient(color));
 }
 
 pub(super) fn memory(frame: &mut Frame, area: Rect, gpu: Summary<'_>, color: bool) {
@@ -158,7 +158,6 @@ pub(super) fn render(
     let height = usize::from(area.height);
     let end = lines.len().saturating_sub(height);
     let offset = offset.min(end);
-    let style = GPU.style(color);
     for ((line, metric), y) in lines.into_iter().skip(offset).zip(area.y..area.bottom()) {
         // Keep a common sparkline column for usage, VRAM and engines when possible.
         let start = (line.width() + 1).max(22.min(width.saturating_sub(4)));
@@ -167,7 +166,7 @@ pub(super) fn render(
             && width >= start + 4
         {
             let plot = Rect::new(area.x + start as u16, y, (width - start) as u16, 1);
-            percent_plot(frame, plot, app, Some(metric), style);
+            percent_plot(frame, plot, app, Some(metric), GPU.gradient(color));
         }
     }
     end

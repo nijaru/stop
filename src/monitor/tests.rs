@@ -1797,22 +1797,14 @@ fn desktop_contrast_separates_live_values_from_labels_and_outlines() {
     assert_ne!(rich[(0, 1)].fg, Color::Reset);
     assert_ne!(rich[(139, 0)].fg, Color::Reset);
 
-    // A single reading must not split into differently colored bands.
+    // The newest full-height reading reaches the label color at its peak.
     let x = (0..rich.area.width)
+        .rev()
         .find(|&x| rich[(x, 2)].symbol().chars().any(braille))
         .unwrap();
-    let column: Vec<_> = (2..rich.area.height)
-        .map(|y| &rich[(x, y)])
-        .take_while(|cell| cell.symbol().chars().any(braille))
-        .collect();
-    assert!(column.len() >= 4);
-    let accent = rich[(2, 1)].fg;
-    assert_ne!(accent, Color::Reset);
-    assert!(
-        column
-            .iter()
-            .all(|cell| cell.fg == accent && cell.modifier == column[0].modifier)
-    );
+    assert_eq!(rich[(x, 2)].fg, rich[(2, 1)].fg);
+    assert!(rich[(x, 5)].symbol().chars().any(braille));
+    assert_ne!(rich[(x, 5)].fg, Color::Reset);
 }
 
 #[test]

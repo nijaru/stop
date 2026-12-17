@@ -174,7 +174,13 @@ pub(super) fn history(
             "",
         );
         if plot.height > 0 {
-            graph::paint(frame, plot, &points, style, plot.height >= 5);
+            graph::paint(
+                frame,
+                plot,
+                &points,
+                accent(resource, inbound).gradient(color),
+                plot.height >= 5,
+            );
         }
     }
 }

@@ -130,7 +130,7 @@ pub(super) fn render(
             plot,
             app,
             Some(Metric::LogicalCpu(index, name)),
-            style,
+            CPU.gradient(color),
         );
         let baseline = plot.bottom() - 1;
         let text = value.map_or_else(|| "     —".into(), |n| format!("{n:>5.1}%"));

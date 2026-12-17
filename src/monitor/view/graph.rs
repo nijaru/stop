@@ -155,10 +155,16 @@ pub(super) fn desktop_system(
     let (chart, stats) = top(area, area.height - 1);
     let (heading, plot) = top(chart, 1);
     let style = gauge.accent.style(color);
-    let peak = percent_plot(frame, plot, app, Some(gauge.metric), style)
-        .into_iter()
-        .flatten()
-        .reduce(f32::max);
+    let peak = percent_plot(
+        frame,
+        plot,
+        app,
+        Some(gauge.metric),
+        gauge.accent.gradient(color),
+    )
+    .into_iter()
+    .flatten()
+    .reduce(f32::max);
     let name = format!("{}  ", gauge.name);
     let now = percent(gauge.now);
     let mut label = measurement(&name, &now, style);
@@ -259,7 +265,7 @@ fn chart(
     let now = now.filter(|v| v.is_finite());
     if area.height == 1 {
         let plot = labeled_plot(frame, area, name, &percent(now), style, inline_label_width);
-        percent_plot(frame, plot, app, Some(metric), style);
+        percent_plot(frame, plot, app, Some(metric), gauge.accent.gradient(color));
         return;
     }
     let window = format!("{HISTORY_SECS}s");
@@ -299,7 +305,13 @@ fn chart(
         title_line(frame, heading, measurement(&label, &value, style), suffix);
     }
 
-    let peaks = percent_plot(frame, graph, app, Some(metric), style);
+    let peaks = percent_plot(
+        frame,
+        graph,
+        app,
+        Some(metric),
+        gauge.accent.gradient(color),
+    );
     if with_summary {
         let peak = peaks.iter().flatten().copied().reduce(f32::max);
         readout(frame, divider, summary, now, peak, ram, style);
@@ -311,13 +323,13 @@ pub(super) fn percent_plot(
     area: Rect,
     app: &App,
     metric: Option<Metric<'_>>,
-    style: Style,
+    gradient: palette::Gradient,
 ) -> Vec<Option<f32>> {
     let scaled = area.height >= 4;
     let (axis, _, plot) = across(area, if scaled { SCALE_WIDTH } else { 0 }, 0);
     let bins = (usize::from(plot.width) * 2).min(HISTORY_SECS);
     let peaks = metric.map_or_else(|| vec![None; bins], |metric| app.peaks(metric, bins));
-    paint(frame, plot, &peaks, style, scaled);
+    paint(frame, plot, &peaks, gradient, scaled);
     if scaled {
         scale(frame, axis);
     }
@@ -404,20 +416,27 @@ pub(super) fn paint(
     frame: &mut Frame,
     area: Rect,
     peaks: &[Option<f32>],
-    style: Style,
+    gradient: palette::Gradient,
     grid: bool,
 ) {
     let buf = frame.buffer_mut();
     let width = usize::from(area.width);
     let height = usize::from(area.height);
     for (x, (left, right)) in columns(peaks, width, height).enumerate() {
+        let age = (width - 1 - x) as f32 / width.saturating_sub(1).max(1) as f32;
         for row in 0..height {
             let base = 4 * (height - row - 1);
             let left = left.saturating_sub(base).min(4);
             let right = right.saturating_sub(base).min(4);
             let cell = &mut buf[(area.x + x as u16, area.y + row as u16)];
             if left != 0 || right != 0 {
-                cell.set_char(braille(left, right)).set_style(style);
+                let level = if height == 1 {
+                    left.max(right) as f32 / 4.0
+                } else {
+                    (height - 1 - row) as f32 / (height - 1) as f32
+                };
+                cell.set_char(braille(left, right))
+                    .set_style(gradient.at(level, age));
             } else if row == height - 1 {
                 cell.set_char(TRACK).set_style(MUTED);
             } else if grid && row == height / 2 && x.is_multiple_of(2) {

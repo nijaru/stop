@@ -93,6 +93,18 @@ or the process’s peak, whichever is higher. A dash means stop couldn’t
 verify the process’s identity. On desktop, CPU and RAM values use the
 same colors as their charts.
 
+Graph colors change with height. On terminals with at least 256 colors,
+older samples fade toward the left. To replace the default accents, point
+`STOP_THEME` at a single [Windows Terminal color scheme](https://learn.microsoft.com/en-us/windows/terminal/customize-settings/color-schemes)
+JSON object, not the entire settings file:
+
+```sh
+STOP_THEME=~/themes/GruvboxDark.json stop
+```
+
+Each graph uses a normal and bright pair (for example, `cyan` and
+`brightCyan` for CPU). Missing pairs fall back to stop’s colors.
+
 The process tree uses parent relationships from the current snapshot.
 Sorting ranks siblings; filtering keeps matching processes and their
 ancestors, temporarily opening folded branches.
