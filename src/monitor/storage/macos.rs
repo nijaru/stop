@@ -102,13 +102,26 @@ pub(in crate::monitor) fn memory() -> (Memory, SwapBytes) {
         // fields were zero-initialized and are not interpreted as observations.
         let stats = unsafe { stats.assume_init() };
         let bytes = |pages: u32| u64::from(pages).checked_mul(size as u64);
-        memory.available = bytes(stats.free_count);
+        memory.available = free_pages(stats.free_count, stats.speculative_count).and_then(bytes);
         memory.cached = bytes(stats.external_page_count);
         // Both swap counters precede external_page_count in VM_INFO64.
         counters.incoming = stats.swapins.checked_mul(size as u64);
         counters.outgoing = stats.swapouts.checked_mul(size as u64);
     }
     (memory, counters)
+}
+
+// Mach includes speculative read-ahead in free_count. Match vm_stat's
+// “Pages free”, which reports those pages separately.
+fn free_pages(free: u32, speculative: u32) -> Option<u32> {
+    free.checked_sub(speculative)
+}
+
+#[test]
+fn free_excludes_speculative_pages_without_masking_inconsistent_counts() {
+    assert_eq!(free_pages(4_284_611, 713_403), Some(3_571_208));
+    assert_eq!(free_pages(42, 42), Some(0));
+    assert_eq!(free_pages(41, 42), None);
 }
 
 fn swap() -> Option<Swap> {
