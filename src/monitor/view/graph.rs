@@ -104,36 +104,49 @@ pub(super) fn memory_traces(
 pub(super) fn memory_line(frame: &mut Frame, area: Rect, app: &App, include_swap: bool) {
     let Some(reading) = &app.reading else { return };
     let memory = &reading.memory;
-    let first = if cfg!(target_os = "macos") {
-        "Free"
+    let (first, short) = if cfg!(target_os = "macos") {
+        ("Free", "Fr")
     } else {
-        "Avail"
+        ("Avail", "Av")
     };
-    let second = CACHE_LABEL;
+    let width = usize::from(area.width);
     let value = |bytes: Option<u64>| bytes.map_or_else(|| "—".into(), compact_bytes);
-    let mut line = Line::from(vec![
-        Span::styled(format!("{first} "), MUTED),
-        Span::raw(value(memory.available)),
-    ]);
-    let cache = value(memory.cached);
-    let swap = include_swap.then(|| match &memory.swap {
-        None => "—".into(),
-        Some(swap) if swap.total == 0 => "off".into(),
-        Some(swap) => compact_bytes(swap.used),
-    });
-    // Keep swap ahead of cache on narrow panels. Never clip a unit.
-    let cache_width = second.len() + 1 + cache.len();
-    let swap_width = swap.as_ref().map_or(0, |v| "Swap ".len() + v.len());
-    let remaining = usize::from(area.width).saturating_sub(line.width() + cache_width + swap_width);
-    let gaps = 1 + usize::from(include_swap);
-    let gap = if remaining >= 2 * gaps { "  " } else { " " };
-    if remaining >= gaps {
-        line.push_span(Span::styled(format!("{gap}{second} "), MUTED));
-        line.push_span(cache);
-    }
-    if let Some(swap) = swap {
-        line.push_span(Span::styled(format!("{gap}Swap "), MUTED));
-        line.push_span(swap);
+    let swap = match &memory.swap {
+        Some(s) if s.total == 0 => "off".into(),
+        other => value(other.as_ref().map(|s| s.used)),
+    };
+    let values = [value(memory.available), value(memory.cached), swap];
+    let count = if include_swap { 3 } else { 2 };
+    // Reserve five cells per value (99.9G or 1023M) so a changing
+    // reading never displaces another metric or moves its label.
+    let required = |labels: &[&str; 3]| {
+        labels[..count]
+            .iter()
+            .map(|label| label.len() + 1 + 5)
+            .sum::<usize>()
+            + count
+            - 1
+    };
+    let labels = [
+        [first, CACHE_LABEL, "Swap"],
+        [short, CACHE_LABEL, "Swap"],
+        [short, CACHE_LABEL, "Sw"],
+    ]
+    .into_iter()
+    .find(|labels| required(labels) <= width)
+    .unwrap_or([&first[..1], CACHE_LABEL, "S"]);
+    let gap = if required(&labels) + count - 1 <= width {
+        "  "
+    } else {
+        " "
+    };
+    let mut line = Line::default();
+    for (i, value) in values.into_iter().take(count).enumerate() {
+        if i > 0 {
+            line.push_span(gap);
+        }
+        line.push_span(Span::styled(format!("{} ", labels[i]), MUTED));
+        line.push_span(format!("{value:<5}"));
     }
     frame.render_widget(Paragraph::new(line), area);
 }

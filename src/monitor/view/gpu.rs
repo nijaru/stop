@@ -204,13 +204,11 @@ fn vram(used: u64, total: u64) -> String {
 }
 
 fn compact_vram(used: u64, total: u64) -> String {
-    let (used, used_unit) = format_bytes_parts(used);
-    let (total, total_unit) = format_bytes_parts(total);
-    let used_suffix = used_unit.as_bytes()[0] as char;
-    let total_suffix = total_unit.as_bytes()[0] as char;
+    let (used, used_unit) = super::compact_parts(used);
+    let (total, total_unit) = super::compact_parts(total);
     if used_unit == total_unit {
-        format!("{used}/{total}{total_suffix}")
+        format!("{used}/{total}{total_unit}")
     } else {
-        format!("{used}{used_suffix}/{total}{total_suffix}")
+        format!("{used}{used_unit}/{total}{total_unit}")
     }
 }

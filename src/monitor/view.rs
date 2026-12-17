@@ -5,7 +5,6 @@ use ratatui::layout::{Alignment, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Paragraph, Wrap};
-use stop::model::format_bytes_parts;
 use stop::output::safe;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -381,9 +380,40 @@ fn cpu_value(value: Option<f32>) -> String {
     }
 }
 
+// Compact dashboard values get at most three significant digits below
+// 1000, and never more than one decimal. Keep raw bytes exact.
+fn compact_parts(bytes: u64) -> (String, char) {
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024. {
+        value /= 1024.;
+        unit += 1;
+    }
+    let amount = if unit == 0 || value >= 99.95 {
+        format!("{value:.0}")
+    } else {
+        format!("{value:.1}")
+    };
+    (amount, b"BKMGTPE"[unit] as char)
+}
+
 fn compact_bytes(value: u64) -> String {
-    let (amount, unit) = format_bytes_parts(value);
-    format!("{amount}{}", unit.as_bytes()[0] as char)
+    let (amount, unit) = compact_parts(value);
+    format!("{amount}{unit}")
+}
+
+#[test]
+fn compact_sizes_round_instead_of_truncating() {
+    for (bytes, expected) in [
+        (692, "692B"),
+        (6923 << 20, "6.8G"),
+        (99 << 30, "99.0G"),
+        (100 << 30, "100G"),
+        ((692 * 1024 + 800) << 20, "693G"),
+        (1023 << 30, "1023G"),
+    ] {
+        assert_eq!(compact_bytes(bytes), expected);
+    }
 }
 
 fn fit(value: &str, width: usize) -> String {

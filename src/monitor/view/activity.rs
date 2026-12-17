@@ -298,14 +298,6 @@ fn rate(value: Option<f64>) -> String {
 fn compact(value: Option<f64>) -> String {
     value.map_or_else(
         || "—".into(),
-        |value| {
-            let (amount, unit) = format_bytes_parts(value.round() as u64);
-            // Preserve the unit and fit even "1023B/s" in seven cells.
-            let short = amount
-                .split_once('.')
-                .filter(|(whole, _)| whole.len() >= 3)
-                .map_or(amount.as_str(), |(whole, _)| whole);
-            format!("{short}{}/s", unit.as_bytes()[0] as char)
-        },
+        |rate| format!("{}/s", super::compact_bytes(rate.round() as u64)),
     )
 }

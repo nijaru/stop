@@ -1112,6 +1112,23 @@ fn memory_traces_share_the_timeline_and_preserve_gaps() {
 }
 
 #[test]
+fn memory_footer_keeps_cache_when_values_gain_digits() {
+    let mut app = App::default();
+    for n in [9, 10, 99, 100, 1023] {
+        let mut sample = reading(Instant::now(), Some(25.), vec![]);
+        sample.memory.available = Some(n << 20);
+        sample.memory.cached = Some(89 << 30);
+        sample.memory.swap = Some(Swap {
+            used: 99 << 20,
+            total: 1 << 30,
+        });
+        app.observe(sample);
+        let screen = draw(&app, 32, 37).join("\n");
+        assert!(screen.contains("Cache 89.0G Swap 99.0M"), "{screen}");
+    }
+}
+
+#[test]
 fn overview_spends_spare_rows_on_memory_and_the_system_volume() {
     let mut app = App::default();
     let workers = (1..=32).map(|pid| process(pid, "worker", 20.0)).collect();
@@ -1140,7 +1157,7 @@ fn overview_spends_spare_rows_on_memory_and_the_system_volume() {
     for (width, height) in [(45, 37), (110, 30), (140, 40)] {
         let rows = draw(&app, width, height);
         let screen = rows.join("\n");
-        assert!(screen.contains("Swap 256.0M"), "{screen}");
+        assert!(screen.contains("Swap 256M"), "{screen}");
         assert!(screen.contains("12.0G used  4.0G free  75%"), "{screen}");
         assert!(!screen.contains("/tmp/image"));
         if width == 45 {
