@@ -1450,8 +1450,7 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
                 .iter()
                 .position(|row| row.starts_with("╭─Network"))
                 .unwrap();
-            assert_eq!(disk - 1, 9);
-            assert!(net - disk > disk - 1);
+            assert!((disk - 1).abs_diff(net - disk) <= 1);
             assert_eq!(
                 desktop.iter().filter(|row| row.contains("worker")).count(),
                 20

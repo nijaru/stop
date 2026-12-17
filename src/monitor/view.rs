@@ -183,8 +183,8 @@ fn desktop(
     color: bool,
 ) -> usize {
     // A heading, four scaled plot rows, a readout and a bottom border.
-    // Give additional height to the process list and stacked I/O histories.
-    let rows = body.height.saturating_sub(21).clamp(7, 9);
+    // Balance the primary row with each I/O panel once 18 processes fit.
+    let rows = (body.height / 3).min(body.height.saturating_sub(21)).max(7);
     let (primary, lower) = top(body, rows);
     let graphics = gpu::busiest(app);
     let count = if graphics.is_some() { 3 } else { 2 };
