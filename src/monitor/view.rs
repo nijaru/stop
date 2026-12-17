@@ -188,7 +188,8 @@ fn desktop(
     let (primary, lower) = top(body, rows);
     let graphics = gpu::busiest(app);
     let count = if graphics.is_some() { 3 } else { 2 };
-    let (cpu, _, rest) = across(primary, (primary.width - count + 1) / count, 1);
+    let column_width = (primary.width - count + 1) / count;
+    let (cpu, _, rest) = across(primary, column_width, 1);
     let (ram, gpu) = if let Some(summary) = graphics {
         let (ram, _, gpu) = across(rest, (rest.width - 1) / 2, 1);
         (ram, Some((gpu, summary)))
@@ -207,7 +208,12 @@ fn desktop(
         gpu::memory(frame, memory, summary, color);
     }
 
-    let (rail, _, inventory) = across(lower, (lower.width / 3).clamp(40, 64), 1);
+    let rail_width = if graphics.is_some() {
+        column_width
+    } else {
+        (lower.width / 3).clamp(40, 64)
+    };
+    let (rail, _, inventory) = across(lower, rail_width, 1);
     let (disk, net) = top(rail, rail.height / 2);
     let disk = desktop_panel(frame, disk, outline(palette::READ));
     let net = desktop_panel(frame, net, outline(palette::RX));

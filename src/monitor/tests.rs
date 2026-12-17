@@ -1436,6 +1436,14 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
     assert_eq!(wide[2].matches("100% ┤").count(), 3);
     assert_eq!(wide[5].matches("  0% ┤").count(), 3);
     assert!(wide[1].contains("12.0G/16.0G") && wide[6].contains("Swap"));
+    for width in [96, 110, 144, 240] {
+        let desktop = draw(&app, width, 40);
+        let divider = |row: &str| row.chars().position(|c| c == '╮').unwrap();
+        for panel in ["╭─Disk", "╭─Net"] {
+            let row = desktop.iter().find(|row| row.starts_with(panel)).unwrap();
+            assert_eq!(divider(row), divider(&desktop[1]), "{width} columns");
+        }
+    }
     for height in [21, 30, 40, 55] {
         let desktop = draw(&app, 110, height);
         assert_eq!(desktop[2].matches("100% ┤").count(), 3);
