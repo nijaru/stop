@@ -1576,6 +1576,7 @@ fn memory_traces_share_the_timeline_and_preserve_gaps() {
     }
 }
 
+#[test]
 fn swap_activity_only_uses_spare_memory_line_space() {
     let mut app = App::default();
     for (incoming, expected) in [(None, "—"), (Some(0.), "0B/s"), (Some(2048.), "2.0K/s")] {
@@ -1602,6 +1603,8 @@ fn swap_activity_only_uses_spare_memory_line_space() {
     app.observe(idle);
     assert!(!draw(&app, 78, 37).join("\n").contains(" Out "));
 }
+
+#[test]
 fn memory_footer_keeps_cache_when_values_gain_digits() {
     let mut app = App::default();
     for n in [9, 10, 99, 100, 1023] {
