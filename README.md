@@ -114,22 +114,10 @@ or the process’s peak, whichever is higher. A dash means stop couldn’t
 verify the process’s identity. On desktop, CPU and RAM values use the
 same colors as their charts.
 
-CPU, GPU, and RAM graphs change color with height. Swap uses normal magenta
-and cache uses bright blue. These traces and the I/O graphs keep the same
-color at every height so each matches its label.
-On terminals with at least 256 colors,
-older samples fade toward the left. To replace the default accents, point
-`STOP_THEME` at a [Ghostty theme file](https://ghostty.org/docs/features/theme):
-
-```sh
-STOP_THEME="$HOME/.config/ghostty/themes/Gruvbox Dark" stop
-```
-
-stop uses the theme’s `palette` entries for graph colors and fades older
-samples toward its `background` color (black if omitted). It doesn’t
-change your terminal’s background.
-Each graph uses a normal and bright pair (6 and 14 for CPU). Missing
-pairs fall back to stop’s colors. Ghostty itself isn’t required.
+stop uses your terminal’s ANSI palette and leaves the background alone.
+CPU, GPU, and RAM graphs use normal and bright colors to show height.
+Swap, cache, and I/O traces keep the same color as their labels. Older
+samples are dimmed. Set `NO_COLOR=1` for monochrome.
 
 The process tree uses parent relationships from the current snapshot.
 Sorting ranks siblings; filtering keeps matching processes and their
