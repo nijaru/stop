@@ -165,7 +165,7 @@ pub(super) fn history(
         } else {
             plot
         };
-        let style = accent(resource, inbound).style(color);
+        let direction = accent(resource, inbound).direction(color);
         let full = rate(now);
         let (tag, value) = if label.len() + 1 + full.len() <= usize::from(heading.width) {
             (label, full)
@@ -181,17 +181,11 @@ pub(super) fn history(
         title_line(
             frame,
             heading,
-            measurement(&format!("{tag} "), &value, style),
+            measurement(&format!("{tag} "), &value, direction.at(1., 0.)),
             if inline_peak { &peak_label } else { "" },
         );
         if plot.height > 0 {
-            graph::paint(
-                frame,
-                plot,
-                &points,
-                accent(resource, inbound).gradient(color),
-                plot.height >= 5,
-            );
+            graph::paint(frame, plot, &points, direction, plot.height >= 5);
         }
     }
 }

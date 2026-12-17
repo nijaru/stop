@@ -123,6 +123,16 @@ impl Accent {
         }
         Gradient::Rich(self.stops(&SCHEME), SCHEME.background, *COLORS > 256)
     }
+    // Direction is encoded by hue. Fade older points without changing
+    // the hue of low rates to one that resembles the opposite direction.
+    pub fn direction(self, enabled: bool) -> Gradient {
+        match self.gradient(enabled) {
+            Gradient::Plain => Gradient::Plain,
+            Gradient::Basic([_, high]) => Gradient::Basic([high; 2]),
+            Gradient::Rich([_, high], bg, rgb) => Gradient::Rich([high; 2], bg, rgb),
+        }
+    }
+
     pub fn style(self, enabled: bool) -> Style {
         self.gradient(enabled).at(1., 0.)
     }
@@ -136,6 +146,19 @@ pub(super) enum Gradient {
     Plain,
     Basic([Color; 2]),
     Rich([Rgb; 2], Rgb, bool),
+}
+
+#[test]
+fn direction_matches_its_label_at_every_height() {
+    for accent in [READ, WRITE, RX, TX] {
+        for enabled in [false, true] {
+            let plot = accent.direction(enabled);
+            for level in [0., 0.5, 1.] {
+                assert_eq!(plot.at(level, 0.), accent.style(enabled));
+                assert_eq!(plot.at(level, 1.), plot.at(1., 1.));
+            }
+        }
+    }
 }
 
 impl Gradient {
