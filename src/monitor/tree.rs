@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use stop::collector::Collection;
 
-use super::state::{Identity, matches_filter};
+use super::state::{Identity, ProcessFilter};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Branch {
@@ -54,7 +54,7 @@ impl Tree {
         }
     }
 
-    pub fn project(&mut self, data: &Collection, filter: &str, rows: &mut Vec<Row>) {
+    pub fn project(&mut self, data: &Collection, filter: ProcessFilter<'_>, rows: &mut Vec<Row>) {
         let processes = &data.processes;
         let by_pid: HashMap<_, _> = processes
             .iter()
@@ -85,7 +85,7 @@ impl Tree {
         let mut shown = vec![filter.is_empty(); processes.len()];
         if !filter.is_empty() {
             for (i, process) in processes.iter().enumerate() {
-                if matches_filter(process, filter) {
+                if filter.matches(process) {
                     let mut current = Some(i);
                     while let Some(index) = current.filter(|&i| !shown[i]) {
                         shown[index] = true;

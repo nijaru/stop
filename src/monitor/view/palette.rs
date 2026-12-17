@@ -187,14 +187,18 @@ fn scheme_pairs_control_height_and_age_independently() {
     assert_ne!(indexed.at(1., 0.), indexed.at(1., 1.));
 }
 
-pub(super) fn cpu_levels(enabled: bool) -> [Style; 6] {
-    let gradient = CPU.gradient(enabled);
-    std::array::from_fn(|i| {
-        let style = gradient.at(i as f32 / 5., 1. - i as f32 / 5.);
-        if matches!(gradient, Gradient::Basic(_)) && i < 2 {
-            style.patch(MUTED)
-        } else {
-            style
-        }
-    })
+pub(super) fn cpu_levels(enabled: bool) -> &'static [Style; 6] {
+    static LEVELS: LazyLock<[Style; 6]> = LazyLock::new(|| {
+        let gradient = CPU.gradient(true);
+        std::array::from_fn(|i| {
+            let style = gradient.at(i as f32 / 5., 1. - i as f32 / 5.);
+            if matches!(gradient, Gradient::Basic(_)) && i < 2 {
+                style.patch(MUTED)
+            } else {
+                style
+            }
+        })
+    });
+    static PLAIN: [Style; 6] = [Style::new(); 6];
+    if enabled { &LEVELS } else { &PLAIN }
 }

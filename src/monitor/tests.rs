@@ -102,6 +102,31 @@ fn focused_pid(app: &App) -> u32 {
 }
 
 #[test]
+fn history_distinguishes_birth_ids_beyond_inline_capacity() {
+    let mut timeline = Timeline::default();
+    let mut app = App::default();
+    let start = Instant::now();
+    for (second, suffix) in ["old", "new"].into_iter().enumerate() {
+        let mut worker = process(7, "worker", 25.);
+        worker.birth_id = Some(format!("{}:{suffix}", "x".repeat(64)));
+        timeline.observe(
+            &mut app,
+            reading(
+                start + Duration::from_secs(second as u64),
+                None,
+                vec![worker],
+            ),
+        );
+    }
+    key(&mut app, KeyCode::Enter);
+    let target = app.command_target().unwrap();
+    assert_eq!(
+        &app.peaks(Metric::ProcessCpu(target), 60)[58..],
+        &[None, Some(25.)]
+    );
+}
+
+#[test]
 fn process_filters_apply_to_flat_and_tree_rows() {
     for query in ["pid:42", "user:Case", "user:123", "WORK"] {
         for tree in [false, true] {

@@ -109,7 +109,8 @@ struct Point {
 /// correlate later readings against, so they stay absent rather than guess.
 struct ProcPoint {
     pid: u32,
-    birth_id: String,
+    // Native IDs usually fit inline. Longer tokens stay exact, never hashed or truncated.
+    birth_id: compact_str::CompactString,
     cpu: Option<f32>,
     rss: Option<u64>,
 }
@@ -167,7 +168,7 @@ impl History {
             .filter_map(|p| {
                 Some(ProcPoint {
                     pid: p.pid,
-                    birth_id: p.birth_id.clone()?,
+                    birth_id: p.birth_id.as_deref()?.into(),
                     cpu: p.cpu_percent,
                     rss: p.rss_bytes,
                 })
@@ -319,13 +320,33 @@ struct Search {
     cursor: Option<usize>,
 }
 
-pub(super) fn matches_filter(process: &ProcessInfo, filter: &str) -> bool {
-    if let Some(pid) = filter.strip_prefix("pid:") {
-        pid.parse::<u32>() == Ok(process.pid)
-    } else if let Some(user) = filter.strip_prefix("user:") {
-        !user.is_empty() && process.user_matches(user)
-    } else {
-        process.name_matches(filter)
+#[derive(Clone, Copy)]
+pub(super) enum ProcessFilter<'a> {
+    Name(&'a str),
+    Pid(Option<u32>),
+    User(&'a str),
+}
+
+impl<'a> ProcessFilter<'a> {
+    fn parse(input: &'a str) -> Self {
+        match input.split_once(':') {
+            Some(("pid", pid)) => Self::Pid(pid.parse().ok()),
+            Some(("user", user)) => Self::User(user),
+            _ => Self::Name(input),
+        }
+    }
+
+    pub fn is_empty(self) -> bool {
+        matches!(self, Self::Name(""))
+    }
+
+    pub fn matches(self, process: &ProcessInfo) -> bool {
+        match self {
+            Self::Name("") => true,
+            Self::Name(name) => process.name_matches(name),
+            Self::Pid(pid) => pid == Some(process.pid),
+            Self::User(user) => !user.is_empty() && process.user_matches(user),
+        }
     }
 }
 
@@ -369,7 +390,6 @@ impl Default for App {
 
 impl App {
     pub fn observe(&mut self, reading: Reading) {
-        let selection = self.selection();
         let activity_focus = match &mut self.focus {
             Focus::Activity(focus) | Focus::Filesystems { disk: focus, .. } => Some(focus),
             _ => None,
@@ -397,10 +417,13 @@ impl App {
             }
             *cursor = (*cursor).min(next.len().saturating_sub(1));
         }
-        self.reading = Some(reading);
-        if self.paused.is_none() {
-            self.rank_and_project(selection);
+        if self.paused.is_some() {
+            self.reading = Some(reading);
+            return;
         }
+        let selection = self.selection();
+        self.reading = Some(reading);
+        self.rank_and_project(selection);
     }
 
     // Keep the overview slot during brief gaps, never the old counters.
@@ -551,7 +574,7 @@ impl App {
             return;
         };
         let data = self.paused.as_ref().map_or(&reading.data, |p| &p.0);
-        let filter = self.filter.as_str();
+        let filter = ProcessFilter::parse(&self.filter);
         self.visible.clear();
         if self.tree.enabled {
             self.tree.project(data, filter, &mut self.visible);
@@ -560,7 +583,7 @@ impl App {
                 data.processes
                     .iter()
                     .enumerate()
-                    .filter(|(_, p)| filter.is_empty() || matches_filter(p, filter))
+                    .filter(|(_, p)| filter.matches(p))
                     .map(|(index, _)| Row::flat(index)),
             );
         }
@@ -569,7 +592,7 @@ impl App {
             self.cursor = self
                 .visible
                 .iter()
-                .position(|row| matches_filter(&data.processes[row.index], filter));
+                .position(|row| filter.matches(&data.processes[row.index]));
         } else if self.cursor.is_some() {
             self.cursor = selection
                 .and_then(|id| {
