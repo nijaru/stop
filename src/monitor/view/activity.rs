@@ -185,7 +185,7 @@ pub(super) fn history(
             if inline_peak { &peak_label } else { "" },
         );
         if plot.height > 0 {
-            graph::paint(frame, plot, &points, direction, plot.height >= 5);
+            graph::paint(frame, plot, &points, direction);
         }
     }
 }

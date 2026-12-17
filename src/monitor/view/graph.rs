@@ -11,7 +11,7 @@ use super::{BOLD, MUTED, across, compact_bytes, cpus, measurement, palette, titl
 
 const SCALE_WIDTH: u16 = 6;
 const SUMMARY_WIDTH: u16 = 17;
-pub(super) const TRACK: char = '┄';
+pub(super) const TRACK: char = '▁';
 pub(super) const INLINE_LABEL_WIDTH: u16 = 12;
 
 #[derive(Clone, Copy)]
@@ -100,7 +100,7 @@ pub(super) fn memory_traces(
             Paragraph::new(Span::styled(name, accent.at(1., 0.))),
             top(label, height - 1).1,
         );
-        paint(frame, plot, points, accent, false);
+        paint(frame, plot, points, accent);
     }
     main
 }
@@ -425,7 +425,7 @@ pub(super) fn percent_plot(
     let (axis, _, plot) = across(area, if scaled { SCALE_WIDTH } else { 0 }, 0);
     let bins = (usize::from(plot.width) * 2).min(HISTORY_SECS);
     let peaks = metric.map_or_else(|| vec![None; bins], |metric| app.peaks(metric, bins));
-    paint(frame, plot, &peaks, gradient, scaled);
+    paint(frame, plot, &peaks, gradient);
     if scaled {
         scale(frame, axis);
     }
@@ -459,13 +459,11 @@ fn panel_title(frame: &mut Frame, area: Rect, name: &str, window: &str, style: S
 
 fn scale(frame: &mut Frame, axis: Rect) {
     let buf = frame.buffer_mut();
-    for row in 0..axis.height {
-        let label = match row {
-            0 => "100% ┤",
-            row if row == axis.height / 2 => " 50% ┤",
-            row if row == axis.height - 1 => "  0% ┤",
-            _ => "     │",
-        };
+    for (row, label) in [
+        (0, "100%"),
+        (axis.height / 2, " 50%"),
+        (axis.height - 1, "  0%"),
+    ] {
         buf.set_string(axis.x, axis.y + row, label, MUTED);
     }
 }
@@ -518,7 +516,6 @@ pub(super) fn paint(
     area: Rect,
     peaks: &[Option<f32>],
     gradient: palette::Gradient,
-    grid: bool,
 ) {
     let buf = frame.buffer_mut();
     let width = usize::from(area.width);
@@ -540,8 +537,6 @@ pub(super) fn paint(
                     .set_style(gradient.at(level, age));
             } else if row == height - 1 {
                 cell.set_char(TRACK).set_style(MUTED);
-            } else if grid && row == height / 2 && x.is_multiple_of(2) {
-                cell.set_char('·').set_style(MUTED);
             }
         }
     }
@@ -555,7 +550,7 @@ fn five_dot_swap_bar_matches_the_label_across_both_cells() {
     let swap = palette::swap(true);
     terminal
         .draw(|frame| {
-            paint(frame, frame.area(), &[Some(62.5); 4], swap, false);
+            paint(frame, frame.area(), &[Some(62.5); 4], swap);
         })
         .unwrap();
     let buf = terminal.backend().buffer();
@@ -596,7 +591,7 @@ fn readout(
     let filled = now.map_or(0, |v| quantize(v, width));
     let meter = Line::from(vec![
         Span::styled("━".repeat(filled), accent),
-        Span::styled(TRACK.to_string().repeat(width - filled), MUTED),
+        Span::styled("┄".repeat(width - filled), MUTED),
     ]);
     let mut lines = vec![
         Line::styled("Now", MUTED),
