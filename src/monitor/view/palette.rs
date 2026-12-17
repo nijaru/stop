@@ -51,31 +51,31 @@ pub(super) struct Accent([Color; 2], [Rgb; 2]);
 // Saturated low values and brighter peaks. Text and background stay terminal-native.
 pub(super) const CPU: Accent = Accent(
     [Color::Blue, Color::LightBlue],
-    [[57, 132, 255], [101, 223, 255]],
+    [[32, 139, 255], [48, 232, 255]],
 );
 pub(super) const RAM: Accent = Accent(
     [Color::Magenta, Color::LightMagenta],
-    [[144, 92, 255], [218, 154, 255]],
+    [[122, 79, 255], [173, 133, 255]],
 );
 pub(super) const GPU: Accent = Accent(
     [Color::Green, Color::LightGreen],
-    [[25, 184, 137], [101, 255, 178]],
+    [[0, 194, 139], [60, 255, 150]],
 );
 pub(super) const READ: Accent = Accent(
     [Color::Yellow, Color::LightYellow],
-    [[235, 149, 47], [255, 209, 102]],
+    [[235, 149, 47], [255, 204, 51]],
 );
 pub(super) const WRITE: Accent = Accent(
     [Color::Red, Color::LightRed],
-    [[239, 101, 101], [255, 153, 128]],
+    [[239, 101, 101], [255, 113, 66]],
 );
 pub(super) const RX: Accent = Accent(
     [Color::Cyan, Color::LightCyan],
-    [[22, 186, 188], [101, 245, 236]],
+    [[22, 186, 188], [32, 239, 215]],
 );
 pub(super) const TX: Accent = Accent(
     [Color::Blue, Color::LightBlue],
-    [[101, 117, 255], [168, 184, 255]],
+    [[101, 117, 255], [118, 157, 255]],
 );
 
 impl Accent {
@@ -177,9 +177,9 @@ fn depth_uses_advertised_color_support_even_without_colorterm_over_ssh() {
 #[test]
 fn height_and_age_vary_independently_without_setting_a_background() {
     let rgb = Gradient(Some((CPU, Depth::Truecolor)));
-    assert_eq!(rgb.at(0., 0.), Style::new().fg(Color::Rgb(57, 132, 255)));
-    assert_eq!(rgb.at(0.5, 0.), Style::new().fg(Color::Rgb(79, 178, 255)));
-    assert_eq!(rgb.at(1., 1.), Style::new().fg(Color::Rgb(81, 178, 204)));
+    assert_eq!(rgb.at(0., 0.), Style::new().fg(Color::Rgb(32, 139, 255)));
+    assert_eq!(rgb.at(0.5, 0.), Style::new().fg(Color::Rgb(40, 186, 255)));
+    assert_eq!(rgb.at(1., 1.), Style::new().fg(Color::Rgb(38, 186, 204)));
     let indexed = Gradient(Some((CPU, Depth::Indexed)));
     assert!(matches!(indexed.at(1., 0.).fg, Some(Color::Indexed(_))));
     assert_ne!(indexed.at(1., 0.), indexed.at(1., 1.));
