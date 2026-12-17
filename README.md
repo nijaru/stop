@@ -68,6 +68,11 @@ when there’s room. The RAM panel shows used and total memory. On Linux,
 `Avail` and `Cache` come from `MemAvailable` and `Cached`. On macOS,
 `Free` counts free pages and `Files` counts file-backed pages. These
 figures overlap with other memory categories; don’t add them together.
+
+With room below RAM, stop plots the last minute of swap usage and cached
+memory (`Files` on macOS). Swap is a percentage of allocated swap at each
+sample, and cache is a percentage of physical RAM. Gaps mean no reading
+or no allocated swap. Press `g` for larger graphs.
 `Swap` shows how much swap is in use. Press `g` to see the allocated size too.
 
 The CPU strip shows current usage by logical CPU. A dot means idle and a

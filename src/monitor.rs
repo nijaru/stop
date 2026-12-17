@@ -131,7 +131,7 @@ fn collect(
         }
         let memory = storage::memory();
         let graphics = gpu.sample();
-        timeline.push(at, &data, activity, graphics, cpus);
+        timeline.push(at, &data, &memory, activity, graphics, cpus);
         let host = host::Host::sample(hostname.clone());
         *latest
             .lock()

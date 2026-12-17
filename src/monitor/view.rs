@@ -299,6 +299,7 @@ fn stacked(frame: &mut Frame, body: Rect, app: &App, color: bool) {
     let spare = area.height.saturating_sub(gpu_rows + summary_rows + 2 + 12);
     let details = body.width >= 32 && spare > 0;
     if details {
+        area = graph::memory_traces(frame, area, app, color, spare.saturating_sub(2).min(2), top);
         let (memory, rest) = top(area, 1);
         graph::memory_line(frame, memory, app, true);
         area = rest;

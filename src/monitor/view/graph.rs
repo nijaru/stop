@@ -21,6 +21,8 @@ pub(super) enum SystemChart {
 }
 
 pub(super) fn expanded(frame: &mut Frame, area: Rect, app: &App, color: bool) {
+    let budget = (area.height.saturating_sub(14) / 3).min(6);
+    let area = memory_footer(frame, area, app, color, budget);
     let extra = area.height >= 12;
     let (charts_area, bottom) = top(area, area.height - 1 - u16::from(extra));
     let (details, readout) = top(bottom, u16::from(extra));
@@ -49,14 +51,69 @@ pub(super) fn expanded(frame: &mut Frame, area: Rect, app: &App, color: bool) {
     frame.render_widget(Paragraph::new(Span::styled(label, BOLD)), readout);
 }
 
+fn memory_footer(frame: &mut Frame, area: Rect, app: &App, color: bool, budget: u16) -> Rect {
+    memory_traces(frame, area, app, color, budget, |area, rows| {
+        let (main, traces) = top(area, area.height - rows);
+        (traces, main)
+    })
+}
+
+const CACHE_LABEL: &str = if cfg!(target_os = "macos") {
+    "Files"
+} else {
+    "Cache"
+};
+
+/// Keep a trace through missing samples until its last observation ages out.
+pub(super) fn memory_traces(
+    frame: &mut Frame,
+    area: Rect,
+    app: &App,
+    color: bool,
+    budget: u16,
+    split: impl FnOnce(Rect, u16) -> (Rect, Rect),
+) -> Rect {
+    if budget == 0 {
+        return area;
+    }
+    let bins = (usize::from(area.width.saturating_sub(SCALE_WIDTH)) * 2).min(HISTORY_SECS);
+    let traces = [
+        ("Swap", Metric::Swap, palette::WRITE),
+        (CACHE_LABEL, Metric::Cache, palette::TX),
+    ]
+    .map(|(name, metric, accent)| (name, app.peaks(metric, bins), accent));
+    let visible = traces
+        .iter()
+        .filter(|(_, points, _)| points.iter().any(Option::is_some))
+        .take(usize::from(budget));
+    let count = visible.clone().count() as u16;
+    if count == 0 {
+        return area;
+    }
+    let height = (budget / count).min(3);
+    let (mut rest, main) = split(area, height * count);
+    for &(name, ref points, accent) in visible {
+        let (trace, next) = top(rest, height);
+        rest = next;
+        let (label, _, plot) = across(trace, SCALE_WIDTH, 0);
+        frame.render_widget(
+            Paragraph::new(Span::styled(name, accent.style(color))),
+            top(label, height - 1).1,
+        );
+        paint(frame, plot, points, accent.gradient(color), false);
+    }
+    main
+}
+
 pub(super) fn memory_line(frame: &mut Frame, area: Rect, app: &App, include_swap: bool) {
     let Some(reading) = &app.reading else { return };
     let memory = &reading.memory;
-    let (first, second) = if cfg!(target_os = "macos") {
-        ("Free", "Files")
+    let first = if cfg!(target_os = "macos") {
+        "Free"
     } else {
-        ("Avail", "Cache")
+        "Avail"
     };
+    let second = CACHE_LABEL;
     let value = |bytes: Option<u64>| bytes.map_or_else(|| "—".into(), compact_bytes);
     let mut line = Line::from(vec![
         Span::styled(format!("{first} "), MUTED),
@@ -153,6 +210,12 @@ pub(super) fn desktop_system(
 ) {
     let gauge = gauge(app, kind);
     let (chart, stats) = top(area, area.height - 1);
+    let chart = if matches!(kind, SystemChart::Ram) {
+        let budget = chart.height.saturating_sub(5).min(4);
+        memory_footer(frame, chart, app, color, budget)
+    } else {
+        chart
+    };
     let (heading, plot) = top(chart, 1);
     let style = gauge.accent.style(color);
     let peak = percent_plot(

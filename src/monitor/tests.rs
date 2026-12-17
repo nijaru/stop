@@ -59,7 +59,14 @@ fn reading(at: Instant, cpu: Option<f32>, processes: Vec<ProcessInfo>) -> Readin
     };
     let graphics = super::gpu::Reading::Unavailable;
     let mut history = History::default();
-    history.push(at, &data, Activity::default(), graphics, vec![]);
+    history.push(
+        at,
+        &data,
+        &Default::default(),
+        Activity::default(),
+        graphics,
+        vec![],
+    );
     Reading {
         at,
         host: Default::default(),
@@ -769,6 +776,7 @@ fn desktop_ram_peak_reflects_history_not_just_current_usage() {
     history.push(
         now,
         &sample.data,
+        &sample.memory,
         Activity::default(),
         super::gpu::Reading::Unavailable,
         vec![],
@@ -1047,6 +1055,66 @@ fn gpu_history_joins_only_the_same_adapter_and_keeps_missing_samples() {
     assert_eq!(
         recent("a", Counter::Engine("Encoder")),
         [Some(0.0), Some(40.0), None]
+    );
+}
+
+#[test]
+fn memory_traces_share_the_timeline_and_preserve_gaps() {
+    let mut app = App::default();
+    let mut history = History::default();
+    let start = Instant::now();
+    for (i, total) in [4, 0, 8].into_iter().enumerate() {
+        let at = start + Duration::from_secs(i as u64);
+        let mut sample = reading(at, Some(25.), vec![]);
+        sample.memory.cached = (i != 1).then_some(4 << 30);
+        sample.memory.swap = Some(Swap {
+            used: if total == 0 { 0 } else { 2 << 30 },
+            total: total << 30,
+        });
+        history.push(
+            at,
+            &sample.data,
+            &sample.memory,
+            Activity::default(),
+            super::gpu::Reading::Unavailable,
+            vec![],
+        );
+        sample.history = history.clone();
+        app.observe(sample);
+    }
+    assert_eq!(
+        &app.peaks(Metric::Swap, 60)[57..],
+        &[Some(50.), None, Some(25.)]
+    );
+    assert_eq!(
+        &app.peaks(Metric::Cache, 60)[57..],
+        &[Some(25.), None, Some(25.)]
+    );
+    for (w, h) in [(45, 37), (140, 40), (24, 9), (45, 37)] {
+        let rows = draw(&app, w, h);
+        for label in [
+            "Swap",
+            if cfg!(target_os = "macos") {
+                "Files"
+            } else {
+                "Cache"
+            },
+        ] {
+            assert_eq!(
+                rows.iter()
+                    .any(|line| line.contains(label) && line.chars().any(braille)),
+                h > 9,
+                "{rows:?}"
+            );
+        }
+    }
+    key(&mut app, KeyCode::Char('g'));
+    assert_eq!(
+        draw(&app, 45, 37)
+            .iter()
+            .filter(|row| row.starts_with("Swap"))
+            .count(),
+        2
     );
 }
 

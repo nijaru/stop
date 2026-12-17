@@ -53,6 +53,8 @@ pub(super) enum Metric<'a> {
     Cpu,
     LogicalCpu(usize, &'a str),
     Ram,
+    Cache,
+    Swap,
     Gpu(&'a str, gpu::Counter),
     Incoming(ActivitySeries),
     Outgoing(ActivitySeries),
@@ -93,6 +95,8 @@ struct Point {
     cpus: CpuReadings,
     cpu: Option<f32>,
     ram: Option<f32>,
+    cache: Option<f32>,
+    swap: Option<f32>,
     graphics: gpu::Reading,
     activity: Activity,
     scope: Option<String>,
@@ -149,6 +153,7 @@ impl History {
         &mut self,
         at: Instant,
         data: &Collection,
+        memory: &Memory,
         activity: Activity,
         graphics: gpu::Reading,
         cpus: CpuReadings,
@@ -168,7 +173,14 @@ impl History {
             })
             .collect();
         procs.sort_unstable_by_key(|p| p.pid);
+        // Use each sample's capacity: macOS can grow swap during the window.
+        let percent =
+            |used: u64, total: u64| (total > 0).then(|| 100. * used as f32 / total as f32);
         self.append(Arc::new(Point {
+            cache: memory
+                .cached
+                .and_then(|bytes| percent(bytes, system.memory_total_bytes)),
+            swap: memory.swap.as_ref().and_then(|s| percent(s.used, s.total)),
             at,
             cpus,
             cpu: system.cpu_percent,
@@ -212,6 +224,8 @@ impl History {
                     .or_else(|| point.cpus.iter().find(|(id, _)| id == name))
                     .and_then(|(_, load)| *load),
                 Metric::Ram => point.ram,
+                Metric::Cache => point.cache,
+                Metric::Swap => point.swap,
                 Metric::Gpu(id, counter) => point.graphics.percent(id, counter),
                 Metric::Incoming(series) => series
                     .rates(&point.activity)
