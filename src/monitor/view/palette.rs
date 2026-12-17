@@ -6,39 +6,53 @@ use ratatui::style::{Color, Style};
 
 static COLORS: LazyLock<u16> = LazyLock::new(crossterm::style::available_color_count);
 type Rgb = [u8; 3];
-type Scheme = [Option<Rgb>; 16];
+#[derive(Default)]
+struct Scheme {
+    colors: [Option<Rgb>; 16],
+    background: Rgb,
+}
 
 static SCHEME: LazyLock<Scheme> = LazyLock::new(|| {
     std::env::var_os("STOP_THEME")
         .and_then(|path| std::fs::read_to_string(path).ok())
-        .map_or([None; 16], |text| ghostty_palette(&text))
+        .map_or_else(Scheme::default, |text| ghostty_palette(&text))
 });
 
 fn ghostty_palette(text: &str) -> Scheme {
-    let mut colors = [None; 16];
+    let mut scheme = Scheme::default();
     for line in text.lines() {
         let Some((key, entry)) = line.split_once('=') else {
             continue;
         };
-        if key.trim() != "palette" {
-            continue;
-        }
-        let Some((index, value)) = entry.split_once('=') else {
-            continue;
-        };
-        let value = value.trim();
-        let hex = value.strip_prefix('#').unwrap_or(value);
-        if let Ok(index) = index.trim().parse::<usize>()
-            && let Some(slot) = colors.get_mut(index)
-            && hex.len() == 6
-            && hex.bytes().all(|b| b.is_ascii_hexdigit())
-            && let Ok(rgb) = u32::from_str_radix(hex, 16)
-        {
-            let [_, r, g, b] = rgb.to_be_bytes();
-            *slot = Some([r, g, b]);
+        match key.trim() {
+            "background" => {
+                if let Some(rgb) = parse_rgb(entry) {
+                    scheme.background = rgb;
+                }
+            }
+            "palette" => {
+                if let Some((index, value)) = entry.split_once('=')
+                    && let Ok(index) = index.trim().parse::<usize>()
+                    && let Some(slot) = scheme.colors.get_mut(index)
+                    && let Some(rgb) = parse_rgb(value)
+                {
+                    *slot = Some(rgb);
+                }
+            }
+            _ => {}
         }
     }
-    colors
+    scheme
+}
+
+fn parse_rgb(value: &str) -> Option<Rgb> {
+    let value = value.trim();
+    let hex = value.strip_prefix('#').unwrap_or(value);
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let [_, r, g, b] = u32::from_str_radix(hex, 16).ok()?.to_be_bytes();
+    Some([r, g, b])
 }
 
 #[derive(Clone, Copy)]
@@ -94,7 +108,7 @@ pub(super) const TX: Accent = accent(
 
 impl Accent {
     fn stops(self, scheme: &Scheme) -> [Rgb; 2] {
-        match (scheme[self.index], scheme[self.index + 8]) {
+        match (scheme.colors[self.index], scheme.colors[self.index + 8]) {
             (Some(low), Some(high)) => [low, high],
             _ => self.defaults,
         }
@@ -107,7 +121,7 @@ impl Accent {
         if *COLORS < 256 {
             return Gradient::Basic(self.ansi);
         }
-        Gradient::Rich(self.stops(&SCHEME), *COLORS > 256)
+        Gradient::Rich(self.stops(&SCHEME), SCHEME.background, *COLORS > 256)
     }
     pub fn style(self, enabled: bool) -> Style {
         self.gradient(enabled).at(1., 0.)
@@ -121,7 +135,7 @@ impl Accent {
 pub(super) enum Gradient {
     Plain,
     Basic([Color; 2]),
-    Rich([Rgb; 2], bool),
+    Rich([Rgb; 2], Rgb, bool),
 }
 
 impl Gradient {
@@ -129,11 +143,11 @@ impl Gradient {
         let color = match self {
             Self::Plain => return Style::new(),
             Self::Basic(pair) => pair[usize::from(level >= 0.5)],
-            Self::Rich([low, high], truecolor) => {
+            Self::Rich([low, high], background, truecolor) => {
                 let rgb = [0, 1, 2].map(|i| {
                     let start = f32::from(low[i]);
-                    ((start + (f32::from(high[i]) - start) * level) * (1. - 0.4 * age)).round()
-                        as u8
+                    let color = start + (f32::from(high[i]) - start) * level;
+                    (color + (f32::from(background[i]) - color) * 0.4 * age).round() as u8
                 });
                 if truecolor {
                     Color::Rgb(rgb[0], rgb[1], rgb[2])
@@ -161,11 +175,15 @@ fn scheme_pairs_control_height_and_age_independently() {
     );
     let stops = CPU.stops(&scheme);
     assert_eq!(RAM.stops(&scheme), RAM.defaults);
-    let gradient = Gradient::Rich(stops, true);
+    let gradient = Gradient::Rich(stops, scheme.background, true);
     assert_eq!(gradient.at(0., 0.).fg, Some(Color::Rgb(0, 100, 200)));
     assert_eq!(gradient.at(1., 0.).fg, Some(Color::Rgb(100, 200, 250)));
     assert_eq!(gradient.at(1., 1.).fg, Some(Color::Rgb(60, 120, 150)));
-    let indexed = Gradient::Rich(stops, false);
+    let light = ghostty_palette("background = #ffffff");
+    let faded = Gradient::Rich(stops, light.background, true);
+    assert_eq!(faded.at(1., 1.).fg, Some(Color::Rgb(162, 222, 252)));
+    assert_eq!(faded.at(1., 0.), gradient.at(1., 0.));
+    let indexed = Gradient::Rich(stops, scheme.background, false);
     assert_ne!(indexed.at(1., 0.), indexed.at(1., 1.));
 }
 

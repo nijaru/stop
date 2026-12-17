@@ -1101,14 +1101,36 @@ fn memory_traces_share_the_timeline_and_preserve_gaps() {
             );
         }
     }
-    key(&mut app, KeyCode::Char('g'));
-    assert_eq!(
-        draw(&app, 45, 37)
-            .iter()
-            .filter(|row| row.starts_with("Swap"))
-            .count(),
-        2
-    );
+    // Track bounds must match even with a side-by-side CPU plot and readout.
+    for expanded in [false, true] {
+        if expanded {
+            key(&mut app, KeyCode::Char('g'));
+        }
+        for width in [45, 96, 140] {
+            let rows = draw(&app, width, 40);
+            let bounds = |line: &str| {
+                let is_plot = |c: char| c == '┄' || braille(c);
+                let through_plot = line.trim_end_matches(|c| !is_plot(c));
+                let start = through_plot.trim_end_matches(is_plot).chars().count();
+                (start, through_plot.chars().count())
+            };
+            let cache = rows
+                .iter()
+                .position(|row| row.contains("Cache") && row.contains('┄'))
+                .unwrap();
+            let swap = rows[..cache]
+                .iter()
+                .rposition(|row| row.contains("Swap"))
+                .unwrap();
+            let ram = rows[..swap].iter().rfind(|row| row.contains('┄')).unwrap();
+            assert_eq!(
+                bounds(ram),
+                bounds(&rows[cache]),
+                "{width} expanded={expanded}"
+            );
+            assert_eq!(bounds(ram), bounds(&rows[swap]));
+        }
+    }
 }
 
 #[test]

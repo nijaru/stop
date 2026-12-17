@@ -291,14 +291,25 @@ fn stacked(frame: &mut Frame, body: Rect, app: &App, color: bool) {
     });
     let (cpu, rest) = top(body, rows);
     let (ram, mut area) = top(rest, rows);
-    system(frame, cpu, app, SystemChart::Cpu, color, label);
-    system(frame, ram, app, SystemChart::Ram, color, label);
+    system(frame, cpu, app, SystemChart::Cpu, color, label, false);
     // Add one row at a time, keeping the table header and a dozen processes.
     let gpu_rows = if graphics.is_some() { rows + 1 } else { 0 };
     let spare = area.height.saturating_sub(gpu_rows + summary_rows + 2 + 12);
     let details = body.width >= 32 && spare > 0;
+    let before = area.y;
     if details {
         area = graph::memory_traces(frame, area, app, color, spare.saturating_sub(2).min(2), top);
+    }
+    system(
+        frame,
+        ram,
+        app,
+        SystemChart::Ram,
+        color,
+        label,
+        area.y != before,
+    );
+    if details {
         let (memory, rest) = top(area, 1);
         graph::memory_line(frame, memory, app, true);
         area = rest;
@@ -385,7 +396,7 @@ fn cpu_value(value: Option<f32>) -> String {
 fn compact_parts(bytes: u64) -> (String, char) {
     let mut value = bytes as f64;
     let mut unit = 0;
-    while value >= 1024. {
+    while value >= 1023.5 {
         value /= 1024.;
         unit += 1;
     }
@@ -411,6 +422,8 @@ fn compact_sizes_round_instead_of_truncating() {
         (100 << 30, "100G"),
         ((692 * 1024 + 800) << 20, "693G"),
         (1023 << 30, "1023G"),
+        ((1 << 40) - 1, "1.0T"),
+        (1023, "1023B"),
     ] {
         assert_eq!(compact_bytes(bytes), expected);
     }

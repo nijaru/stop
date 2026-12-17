@@ -106,7 +106,9 @@ older samples fade toward the left. To replace the default accents, point
 STOP_THEME="$HOME/.config/ghostty/themes/Gruvbox Dark" stop
 ```
 
-stop reads only the `palette` entries, not the background or foreground.
+stop uses the theme’s `palette` entries for graph colors and fades older
+samples toward its `background` color (black if omitted). It doesn’t
+change your terminal’s background.
 Each graph uses a normal and bright pair (6 and 14 for CPU). Missing
 pairs fall back to stop’s colors. Ghostty itself isn’t required.
 

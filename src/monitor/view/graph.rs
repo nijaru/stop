@@ -21,8 +21,6 @@ pub(super) enum SystemChart {
 }
 
 pub(super) fn expanded(frame: &mut Frame, area: Rect, app: &App, color: bool) {
-    let budget = (area.height.saturating_sub(14) / 3).min(6);
-    let area = memory_footer(frame, area, app, color, budget);
     let extra = area.height >= 12;
     let (charts_area, bottom) = top(area, area.height - 1 - u16::from(extra));
     let (details, readout) = top(bottom, u16::from(extra));
@@ -134,7 +132,7 @@ pub(super) fn memory_line(frame: &mut Frame, area: Rect, app: &App, include_swap
     ]
     .into_iter()
     .find(|labels| required(labels) <= width)
-    .unwrap_or([&first[..1], CACHE_LABEL, "S"]);
+    .unwrap_or([short, "Cch", "Sw"]);
     let gap = if required(&labels) + count - 1 <= width {
         "  "
     } else {
@@ -158,25 +156,23 @@ pub(super) fn charts(frame: &mut Frame, area: Rect, app: &App, color: bool) {
     } else {
         top(area, area.height / 2)
     };
-    system(frame, cpu, app, SystemChart::Cpu, color, INLINE_LABEL_WIDTH);
-    system(frame, ram, app, SystemChart::Ram, color, INLINE_LABEL_WIDTH);
-}
-
-pub(super) fn system(
-    frame: &mut Frame,
-    area: Rect,
-    app: &App,
-    kind: SystemChart,
-    color: bool,
-    inline_label_width: u16,
-) {
-    chart(
+    system(
         frame,
-        area,
+        cpu,
         app,
-        gauge(app, kind),
+        SystemChart::Cpu,
         color,
-        inline_label_width,
+        INLINE_LABEL_WIDTH,
+        false,
+    );
+    system(
+        frame,
+        ram,
+        app,
+        SystemChart::Ram,
+        color,
+        INLINE_LABEL_WIDTH,
+        false,
     );
 }
 
@@ -318,14 +314,16 @@ struct Gauge<'a> {
     accent: palette::Accent,
 }
 
-fn chart(
+pub(super) fn system(
     frame: &mut Frame,
     area: Rect,
     app: &App,
-    gauge: Gauge<'_>,
+    kind: SystemChart,
     color: bool,
     inline_label_width: u16,
+    align_traces: bool,
 ) {
+    let gauge = gauge(app, kind);
     let style = gauge.accent.style(color);
     let Gauge {
         name,
@@ -352,6 +350,15 @@ fn chart(
         across(area, area.width, 0)
     };
     let (heading, graph) = top(panel, 1);
+    // Split after reserving the readout so every memory plot has the same time axis.
+    let graph = if matches!(kind, SystemChart::Ram) && graph.height > 4 {
+        let budget = (graph.height / 2).min(graph.height - 4).min(6);
+        memory_footer(frame, graph, app, color, budget)
+    } else if align_traces {
+        across(graph, SCALE_WIDTH, 0).2
+    } else {
+        graph
+    };
     if with_summary {
         panel_title(frame, heading, name, &timeline, style);
     } else {
