@@ -148,11 +148,24 @@ busiest GPU. The GPU chart sits between CPU and RAM. GPU memory gets its
 own line when there's room. When height is tight, all three charts switch
 to inline sparklines.
 
-Press `v` to see each GPU separately. On Linux, NVML can report NVIDIA GPU
+Press `v` to see each GPU separately. On Linux, stop reads AMD and Intel
+cards from DRM sysfs. AMD drivers can report utilization and VRAM. The
+detail page also shows available temperatures, power readings, and clocks,
+including Intel i915 and Xe core clocks. A clock speed isn’t a measure of
+utilization: if the driver exposes no busy counter, usage stays unknown.
+
+On Linux, NVML can report NVIDIA GPU
 utilization, dedicated VRAM, memory I/O, and video encoder and decoder
 utilization. While `v` is open, stop also asks NVML for power draw, enforced
 power limit, GPU temperature, fan 0 speed (% of intended maximum), and
 core and memory clocks. Unsupported sensors are omitted.
+
+Below the sensors, NVIDIA process rows show VRAM and the latest streaming
+multiprocessor utilization (`SM`) when available. Use ↑ / ↓ to scroll.
+Rows require a current compute or graphics client and a verified process
+birth ID in the host PID namespace. SM readings need two consecutive
+samples of the same process while `v` is open. A dash means unknown,
+not zero.
 
 On Apple silicon, the I/O Registry can report device, renderer,
 and tiler utilization; those GPUs share system RAM. The page charts the

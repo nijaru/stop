@@ -134,7 +134,7 @@ fn collect(
             refresh_capacity = at + CAPACITY_PERIOD;
         }
         let memory = storage::memory();
-        let graphics = gpu.sample(gpu_details);
+        let graphics = gpu.sample(gpu_details.then_some(&data));
         timeline.push(at, &data, &memory, activity, graphics, cpus);
         let host = host::Host::sample(hostname.clone());
         *latest

@@ -44,6 +44,7 @@ fn sample() -> Option<Reading> {
                 busy: usage("Device Utilization %"),
                 memory: Memory::Shared,
                 engines,
+                clients: vec![],
                 sensors: Default::default(),
             }
         })

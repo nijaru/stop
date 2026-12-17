@@ -186,6 +186,19 @@ pub(super) fn render(
                             .map(|line| (Line::raw(line), None)),
                     );
                 }
+                if !app.graphs() && !gpu.clients.is_empty() {
+                    lines.push((Line::styled("    PID   SM   VRAM Name", MUTED), None));
+                    for client in &gpu.clients {
+                        let bytes = client
+                            .bytes
+                            .map_or_else(|| "—".into(), super::compact_bytes);
+                        let prefix =
+                            format!("{:>7} {:>4} {:>6}", client.pid, usage(client.sm), bytes);
+                        let room = width.saturating_sub(prefix.width() + 1);
+                        let name = fit_name(&safe(&client.name), room);
+                        lines.push((Line::raw(format!("{prefix} {name}")), None));
+                    }
+                }
                 for engine in &gpu.engines {
                     lines.push((
                         Line::raw(format!("{} {}%", engine.name, engine.busy)),

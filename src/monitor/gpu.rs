@@ -1,5 +1,9 @@
 //! Optional host telemetry for the overview and GPU page.
 
+#[cfg(any(test, target_os = "linux"))]
+mod clients;
+#[cfg(any(test, target_os = "linux"))]
+mod drm;
 #[cfg(target_os = "linux")]
 #[path = "gpu/linux.rs"]
 mod platform;
@@ -71,6 +75,14 @@ pub(super) struct Gpu {
     pub memory: Memory,
     pub engines: Vec<Engine>,
     pub sensors: Sensors,
+    pub clients: Vec<Client>,
+}
+
+pub(super) struct Client {
+    pub pid: u32,
+    pub name: String,
+    pub bytes: Option<u64>,
+    pub sm: Option<u8>,
 }
 
 #[derive(Default)]
@@ -100,8 +112,11 @@ pub(super) enum Memory {
 pub(super) struct Sampler(platform::Sampler);
 
 impl Sampler {
-    pub fn sample(&mut self, details: bool) -> Reading {
-        self.0.sample(details)
+    pub fn sample(&mut self, details: Option<&stop::collector::Collection>) -> Reading {
+        #[cfg(target_os = "linux")]
+        return self.0.sample(details);
+        #[cfg(not(target_os = "linux"))]
+        self.0.sample(details.is_some())
     }
 }
 

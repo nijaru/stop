@@ -1173,6 +1173,7 @@ fn desktop_cpu_strip_fits_individual_cores_or_groups_them_without_hiding_peaks()
             name: "Graphics".into(),
             busy: Some(20),
             memory: Memory::Shared,
+            clients: vec![],
             sensors: Default::default(),
             engines: vec![],
         }]);
@@ -1232,6 +1233,7 @@ fn vram_label_shares_the_gpu_color_without_tinting_the_value() {
             used: 22 << 30,
             total: 24 << 30,
         },
+        clients: vec![],
         sensors: Default::default(),
         engines: vec![],
     }]);
@@ -1282,6 +1284,7 @@ fn gpu_sparkline_keeps_its_columns_when_usage_changes() {
             name: "Apple M3 Max".into(),
             busy,
             memory: Memory::Shared,
+            clients: vec![],
             sensors: Default::default(),
             engines: vec![],
         }]);
@@ -1335,6 +1338,7 @@ fn stacked_histories_put_the_same_samples_in_the_same_columns() {
                     name: "Adapter".into(),
                     busy: Some(if index == 10 { 80 } else { 0 }),
                     memory: Memory::Shared,
+                    clients: vec![],
                     sensors: Default::default(),
                     engines: vec![],
                 })
@@ -1403,6 +1407,7 @@ fn gpu_history_joins_only_the_same_adapter_and_keeps_missing_samples() {
         name: "Same model".into(),
         busy: Some(busy),
         memory: Memory::Dedicated { used: 1, total: 4 },
+        clients: vec![],
         sensors: Default::default(),
         engines: encoder
             .into_iter()
@@ -1609,6 +1614,12 @@ fn gpu_sensors_wrap_without_replacing_charts_or_inventing_missing_values() {
         busy: Some(87),
         memory: Memory::DedicatedUnknown,
         engines: vec![],
+        clients: vec![super::gpu::Client {
+            pid: 123,
+            name: "job".into(),
+            bytes: None,
+            sm: Some(0),
+        }],
         sensors: Sensors {
             power_mw: Some(157_500),
             limit_mw: Some(300_000),
@@ -1631,6 +1642,7 @@ fn gpu_sensors_wrap_without_replacing_charts_or_inventing_missing_values() {
             "Temp 72°C",
             "Fan 0 0%",
             "Core 2130 MHz",
+            "123   0%      — job",
         ] {
             assert!(page.contains(value), "{page}");
         }
@@ -1657,6 +1669,7 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
                 used: 22 << 30,
                 total: 24 << 30,
             },
+            clients: vec![],
             sensors: Default::default(),
             engines: vec![],
         },
@@ -1665,6 +1678,7 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
             name: "Apple M3 Max".into(),
             busy: None,
             memory: Memory::Shared,
+            clients: vec![],
             sensors: Default::default(),
             engines: vec![],
         },
@@ -1794,6 +1808,7 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
             used: 22 << 30,
             total: 24 << 30,
         },
+        clients: vec![],
         sensors: Default::default(),
         engines: vec![
             Engine {
