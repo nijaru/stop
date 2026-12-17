@@ -70,8 +70,8 @@ full retained minute immediately, without restarting collection.
 They use a fixed 0–100% scale and keep peaks when space is tight. Missing
 readings leave a gap. A dot at the baseline marks a measured
 zero or very low usage. On wide screens, framed panels separate the charts,
-I/O, and process list. The CPU and RAM panels show the selected window’s peak
-when there’s room. The RAM panel shows used and total memory. On Linux,
+I/O, and process list. The CPU panel shows the selected window’s peak
+when there’s room. The RAM panel shows current usage and total memory. On Linux,
 `Avail` and `Cache` come from `MemAvailable` and `Cached`. On macOS,
 `Free` counts free pages and `Cache` counts file-backed pages. These
 figures overlap with other memory categories; don’t add them together.
@@ -80,8 +80,9 @@ With room below RAM, stop plots swap usage and cached
 memory. Swap is a percentage of allocated swap at each
 sample, and cache is a percentage of physical RAM. Gaps mean no reading
 or no allocated swap. Press `g` for larger graphs. On roomy terminals,
-this view shows logical CPU histories below CPU usage and groups swap
-and cache with RAM. GPU readings appear below memory when available.
+CPU and RAM share the top row, with swap and cache inside the RAM panel.
+Logical CPUs and GPU share the bottom row. Without a GPU, logical CPUs
+use the full width.
 If all CPU histories won’t fit, a grid shows current loads instead.
 Use `g`, `c`, `v`, `d`, or `n` to switch directly between monitoring views.
 Repeat the current shortcut or press Esc to go back. If you opened a
@@ -191,8 +192,9 @@ counters each driver exposes, not individual GPU cores. Missing device
 readings show as a dash.
 
 Disk and network show bytes per second. Each pair of directions shares
-a scale that follows the selected window’s peak. Taller plots show each direction’s
-peak rate separately. In the disk and network views, wide terminals show
+a scale set by the higher of the two peaks in the selected window.
+Each direction shows its own peak when it differs from the current rate
+and there’s room. In the disk and network views, wide terminals show
 both directions side by side. Device lists put the busiest rows first.
 Selecting a disk or interface shows its name and history and keeps it
 selected even if the order changes. Disk totals sum observed whole

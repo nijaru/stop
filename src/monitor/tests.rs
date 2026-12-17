@@ -1128,37 +1128,35 @@ fn cpu_detail_distinguishes_system_power_and_keeps_a_core_visible() {
 }
 
 #[test]
-fn hardware_dashboard_borrows_only_enough_width_for_complete_cpu_columns() {
+fn graph_dashboard_shares_the_bottom_row_when_no_gpu_is_present() {
     let mut app = App::default();
     key(&mut app, KeyCode::Char('g'));
-    for (count, width, ram_start) in [(16, 110, 56), (32, 110, 74), (48, 146, 110)] {
-        let mut sample = reading(Instant::now(), Some(25.0), vec![]);
-        sample.history.set_cpus(
-            (0..count)
-                .map(|i| (format!("cpu{i}"), Some(50.0)))
-                .collect(),
-        );
+    for (count, width) in [(16, 110), (32, 110), (48, 146)] {
+        let mut sample = reading(Instant::now(), Some(25.), vec![]);
+        sample
+            .history
+            .set_cpus((0..count).map(|i| (format!("cpu{i}"), Some(50.))).collect());
         app.observe(sample);
         let rows = draw(&app, width, 30);
         assert!(
-            rows[1]
-                .chars()
-                .skip(ram_start)
-                .collect::<String>()
-                .starts_with("╭─RAM  ")
+            rows[1].starts_with("╭─CPU")
+                && rows[1]
+                    .chars()
+                    .skip(width as usize / 2 + 1)
+                    .collect::<String>()
+                    .starts_with("╭─RAM")
         );
+        let header = rows
+            .iter()
+            .find(|line| line.starts_with("╭─Logical CPUs"))
+            .unwrap();
+        assert_eq!(header.matches('╭').count(), 1);
+        assert!(header.ends_with("─╮") && header.contains(&format!("1–{count}/{count}")));
         assert!(
             rows.iter()
                 .any(|row| row.contains(&format!("cpu{} ", count - 1)))
         );
-        assert!(
-            rows.iter()
-                .any(|row| row.contains(&format!("1–{count}/{count}")))
-        );
     }
-    let narrow = draw(&app, 109, 30);
-    assert!(narrow.iter().any(|row| row.contains("Logical CPUs (48)")));
-    assert!(narrow[1].contains("RAM  12.0 / 16.0 GiB"));
 }
 
 #[test]
@@ -1182,7 +1180,14 @@ fn core_plots_have_equal_height_and_direct_shortcuts_return_to_overview() {
                         .then_some(i)
                 })
                 .collect();
-            assert_eq!(positions.len(), 16);
+            assert!(!positions.is_empty());
+            for core in 0..16 {
+                assert!(
+                    screen
+                        .iter()
+                        .any(|row| row.contains(&format!("cpu{core} ")))
+                );
+            }
             assert!(positions.windows(3).all(|p| p[1] - p[0] == p[2] - p[1]));
         }
         key(&mut app, KeyCode::Char('q'));
@@ -1213,12 +1218,13 @@ fn overflow_grid_keeps_the_last_busy_cpu_visible_and_details_scroll() {
         let screen = draw(&app, 110, 30);
         let start = screen
             .iter()
-            .position(|line| line.starts_with("Logical CPUs"))
+            .position(|line| line.starts_with("╭─Logical CPUs"))
             .unwrap();
-        assert!(screen[start + 1..].iter().any(|line| {
-            let left = line.chars().take(72).collect::<String>();
-            left.contains("100") || left.contains('█')
-        }));
+        assert!(
+            screen[start + 1..]
+                .iter()
+                .any(|line| { line.contains("100") || line.contains('█') })
+        );
         key(&mut app, KeyCode::Char('c'));
         let (_, end) = draw_with_scroll(&app, 45, 37);
         assert!(app.scroll(KeyEvent::new(KeyCode::End, KeyModifiers::NONE), end));
@@ -1287,7 +1293,7 @@ fn host_summary_and_cpu_page_work_without_changing_the_phone_overview() {
 }
 
 #[test]
-fn desktop_ram_peak_reflects_history_not_just_current_usage() {
+fn ram_heading_shows_current_usage_without_a_second_percentage() {
     let now = Instant::now();
     let mut sample = reading(now, Some(20.0), vec![]);
     let mut history = History::default();
@@ -1309,7 +1315,7 @@ fn desktop_ram_peak_reflects_history_not_just_current_usage() {
     assert!(
         desktop
             .iter()
-            .any(|row| row.contains("12.0 / 16.0 GiB") && row.contains("Peak 93.8%"))
+            .any(|row| row.contains("12.0 / 16.0 GiB") && !row.contains("Peak"))
     );
     assert!(!draw(&app, 45, 37).join("\n").contains("Peak 93.8%"));
 }
@@ -2097,6 +2103,13 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
         };
         let left = column(0);
         let right = column(width as usize / 2 + 1);
+        let headers: Vec<_> = rows.iter().filter(|row| row.starts_with("╭─")).collect();
+        assert_eq!(headers.len(), 2);
+        assert!(headers[0].contains("╭─CPU") && headers[0].contains("╭─RAM"));
+        assert!(headers[1].contains("╭─Logical CPUs") && headers[1].contains("╭─GPU"));
+        for row in headers {
+            assert_eq!(row.chars().nth(width as usize / 2 + 1), Some('╭'));
+        }
         assert!(left.contains("Logical CPUs") && left.contains("cpu15"));
         assert!(!left.contains("Swap") && !left.contains("Cache"));
         let mut rest = right.as_str();
@@ -2295,7 +2308,7 @@ fn widening_keeps_the_filter_and_process_details() {
     assert!(wide[1].starts_with("╭─CPU  25.0%"));
     assert!(
         wide.iter()
-            .any(|row| row.contains("RAM  75.0%") && row.contains("12.0G/16.0G"))
+            .any(|row| row.contains("RAM  75.0%") && row.contains("12.0 / 16.0 GiB"))
     );
     assert!(wide.iter().any(|row| row.contains("Peak 25.0%")));
     assert!(
@@ -2359,8 +2372,14 @@ fn activity_uses_same_history_in_overview_and_phone_focus() {
         Some(1_048_576.0)
     );
     let desktop = draw(&app, 110, 30);
-    assert!(desktop.iter().any(|row| row.starts_with("╭─Disk · 60s")));
-    assert!(desktop.iter().any(|row| row.starts_with("╭─Network · 60s")));
+    assert_eq!(desktop.join("\n").matches("60s → now").count(), 1);
+    for title in ["╭─Disk", "╭─Network"] {
+        assert!(
+            desktop
+                .iter()
+                .any(|row| row.starts_with(title) && !row.contains("Scale"))
+        );
+    }
     assert!(
         desktop
             .iter()
@@ -2375,8 +2394,8 @@ fn activity_uses_same_history_in_overview_and_phone_focus() {
                 .unwrap()
         };
         assert!(line(outgoing) >= line(incoming) + 2);
-        assert!(desktop[line(incoming)].contains("Peak 1.0M/s"));
-        assert!(desktop[line(outgoing)].contains("Peak 0B/s"));
+        assert!(!desktop[line(incoming)].contains("Peak"));
+        assert!(!desktop[line(outgoing)].contains("Peak"));
     }
     let mobile = draw(&app, 32, 16);
     assert!(
@@ -2397,20 +2416,23 @@ fn activity_uses_same_history_in_overview_and_phone_focus() {
     assert!(wide[28].contains("en2"));
     let focus = draw(&app, 24, 9).join("\n");
     assert!(
-        focus.contains("Scale 1.0M/s") && focus.contains("en0"),
+        focus.contains("60s → now") && focus.contains("en0"),
         "{focus}"
     );
     key(&mut app, KeyCode::End);
     let scrolled = draw(&app, 24, 9).join("\n");
     assert!(
-        !scrolled.contains("›All") && scrolled.contains("›en2") && scrolled.contains("en2 · 60s"),
+        !scrolled.contains("›All")
+            && scrolled.contains("›en2")
+            && scrolled.lines().nth(1).unwrap().starts_with("en2")
+            && scrolled.contains("60s → now"),
         "{scrolled}"
     );
     key(&mut app, KeyCode::Char('d'));
     let disk = draw(&app, 24, 9).join("\n");
     assert!(disk.contains("disk0") && disk.contains("›All"));
     key(&mut app, KeyCode::Down);
-    assert!(draw(&app, 24, 9).join("\n").contains("disk0 · 60s"));
+    assert!(draw(&app, 24, 9)[1].starts_with("disk0"));
     let page = draw(&app, 24, 16).join("\n");
     assert!(
         page.contains("IOPS R/W") && page.contains("ms R/W") && page.contains("Busy"),
@@ -2566,8 +2588,8 @@ fn selected_device_survives_reranking_and_does_not_follow_a_reused_name() {
     let peak = app.peaks(Metric::Incoming(series), 60);
     assert_eq!(&peak[58..], &[Some(1_048_576.0), Some(750.0)]);
     let after_rank = draw(&app, 32, 16).join("\n");
-    assert!(after_rank.contains("›en0") && after_rank.contains("Scale 1.0 MiB/s"));
-    assert!(after_rank.contains("RX 750 B/s"));
+    assert!(after_rank.contains("›en0") && after_rank.contains("60s → now"));
+    assert!(after_rank.contains("RX 750 B/s") && after_rank.contains("Peak 1.0M/s"));
     for (w, h) in [(24, 18), (45, 37), (100, 20)] {
         let page = draw(&app, w, h).join("\n");
         assert!(
@@ -2587,7 +2609,9 @@ fn selected_device_survives_reranking_and_does_not_follow_a_reused_name() {
         ),
     );
     let detached = draw(&app, 24, 9).join("\n");
-    assert!(detached.contains("en0 · 60s") && detached.contains("Not seen"));
+    assert!(
+        detached.contains("en0") && detached.contains("60s → now") && detached.contains("Not seen")
+    );
     assert!(!detached.contains("›en0"));
     assert!(!detached.contains("MTU"));
     assert!(app.activity_rates(series).incoming.is_none());

@@ -20,28 +20,29 @@ pub(super) enum SystemChart {
 
 pub(super) fn expanded(frame: &mut Frame, area: Rect, app: &App, color: bool) {
     let host = app.reading.as_ref().map(|r| &r.host);
-    if area.width >= cpus::DASHBOARD_WIDTH
+    if area.width >= 74
         && area.height >= 22
         && let Some(reading) = app.reading.as_ref().filter(|r| !r.cpus().is_empty())
     {
-        let main = area.height / 3;
-        // One row each for the logical CPU heading and host readout.
-        let rows = area.height - main - 2;
-        let width = cpus::panel_width(area.width - 2, rows, reading.cpus().len());
-        let (left, _, right) = across(area, width, 2);
-        let left = super::host::split(frame, left, host);
-        let main = cpus::dashboard(frame, left, app, reading.cpus(), main, color);
-
-        let ram = if app.recent_gpus().is_some() {
-            let rows = (area.height / 8).min(6);
-            let (memory, graphics) = top(right, (main + 2 + rows).min(right.height - 3));
-            super::gpu::render(frame, graphics, app, 0, color);
-            memory
-        } else {
-            right
-        };
-        let ram = super::graph_panel(frame, ram);
+        let area = super::host::split(frame, area, host);
+        let width = (area.width - 2) / 2;
+        let gpu = app.recent_gpus().is_some();
+        let core_width = if gpu { width } else { area.width };
+        let lower = cpus::dashboard_height(core_width, area.height, reading.cpus().len());
+        let (upper, lower) = top(area, area.height - lower);
+        let (cpu, _, ram) = across(upper, width, 2);
+        let cpu = super::desktop_panel(frame, cpu);
+        let ram = super::desktop_panel(frame, ram);
         let ram = memory_section(frame, ram, app, color);
+        system(
+            frame,
+            cpu,
+            app,
+            SystemChart::Cpu,
+            color,
+            INLINE_LABEL_WIDTH,
+            false,
+        );
         system(
             frame,
             ram,
@@ -51,6 +52,17 @@ pub(super) fn expanded(frame: &mut Frame, area: Rect, app: &App, color: bool) {
             INLINE_LABEL_WIDTH,
             false,
         );
+
+        let cores = if gpu {
+            let (cores, _, graphics) = across(lower, width, 2);
+            let graphics = super::desktop_panel(frame, graphics);
+            super::gpu::render(frame, graphics, app, 0, color);
+            cores
+        } else {
+            lower
+        };
+        let cores = super::desktop_panel(frame, cores);
+        cpus::dashboard(frame, cores, app, reading.cpus(), color);
         return;
     }
     let plots = super::host::split(frame, area, host);
@@ -386,17 +398,14 @@ pub(super) fn desktop_system(
                 let used = ram.memory_used_bytes;
                 let total = ram.memory_total_bytes;
                 let full = usage(used, total);
-                // Reserve space for " Peak 100.0%" when choosing units.
-                let usage = if label.width() + 2 + full.len() + " Peak 100.0%".len()
-                    <= usize::from(heading.width)
-                {
+                let usage = if label.width() + 2 + full.len() <= usize::from(heading.width) {
                     full
                 } else {
                     format!("{}/{}", compact_bytes(used), compact_bytes(total))
                 };
                 label.push_span(format!("  {usage}"));
             }
-            title_line(frame, heading, label, &format!("Peak {}", percent(peak)));
+            title_line(frame, heading, label, "");
             memory_line(frame, stats, app, true, color);
         }
     }
@@ -518,7 +527,9 @@ pub(super) fn system(
     }
     let peak = peaks.into_iter().flatten().reduce(f32::max);
     let with_peak = format!("Peak {}  {timeline}", percent(peak));
-    let suffix = if label.width() + value.width() + with_peak.width() < usize::from(heading.width) {
+    let suffix = if matches!(kind, SystemChart::Cpu)
+        && label.width() + value.width() + with_peak.width() < usize::from(heading.width)
+    {
         &with_peak
     } else if value.width() < room {
         &timeline

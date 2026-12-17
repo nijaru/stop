@@ -66,45 +66,34 @@ pub(super) fn strip(
 }
 
 const COLUMN_WIDTH: u16 = 36;
-const MIN_MEMORY_WIDTH: u16 = 36;
-pub(super) const DASHBOARD_WIDTH: u16 = COLUMN_WIDTH + 2 + MIN_MEMORY_WIDTH;
-
-/// Borrow width from memory only when it buys another complete CPU column.
-pub(super) fn panel_width(available: u16, rows: u16, count: usize) -> u16 {
-    let needed = count.div_ceil(usize::from(rows));
-    let capacity = available.saturating_sub(MIN_MEMORY_WIDTH) / COLUMN_WIDTH;
-    let columns = needed.min(usize::from(capacity)) as u16;
-    (available / 2).max(columns * COLUMN_WIDTH)
+// Keep the seam near halfway, moving it only to fit complete, equal-height
+// core histories. If they won't fit, show the grid rather than hiding cores.
+pub(super) fn dashboard_height(width: u16, height: u16, count: usize) -> u16 {
+    let capacity = ((width - 4) / COLUMN_WIDTH).max(1) as usize;
+    let target = height.div_ceil(2);
+    (8..=height - 8)
+        .filter(|&panel| {
+            let rows = usize::from(panel - 2);
+            let columns = count.div_ceil(rows);
+            columns <= capacity && rows.is_multiple_of(count.div_ceil(columns))
+        })
+        .min_by_key(|&panel| panel.abs_diff(target))
+        .unwrap_or(target)
 }
 
-/// Share the aggregate height with RAM. Use the leftover rows here rather
-/// than giving identical loads different heights on different cores.
 pub(super) fn dashboard(
     frame: &mut Frame,
     area: Rect,
     app: &App,
     cpus: &[(String, Option<f32>)],
-    preferred: u16,
     color: bool,
-) -> u16 {
-    let capacity = usize::from(area.width / COLUMN_WIDTH);
-    let available = usize::from(area.height - 1); // logical CPU heading
-    let minimum = cpus.len().div_ceil(capacity);
-    // A shorter aggregate can fit all 16 histories at 80×24.
-    if minimum + 4 > available {
-        let (chart, grid) = top(area, preferred);
-        aggregate(frame, chart, app, color);
-        load_grid(frame, grid, cpus, color);
-        return preferred;
+) {
+    let capacity = usize::from((area.width / COLUMN_WIDTH).max(1));
+    if cpus.len() > usize::from(area.height - 1) * capacity {
+        load_grid(frame, area, cpus, color);
+    } else {
+        render(frame, area, app, 0, color);
     }
-    let rows = (available - usize::from(preferred)).max(minimum);
-    let columns = cpus.len().div_ceil(rows);
-    let height = cpus.len().div_ceil(columns);
-    let used = rows - rows % height;
-    let (chart, cores) = top(area, (available - used) as u16);
-    aggregate(frame, chart, app, color);
-    render(frame, cores, app, 0, color);
-    chart.height
 }
 
 fn aggregate(frame: &mut Frame, area: Rect, app: &App, color: bool) {

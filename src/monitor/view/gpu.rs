@@ -160,7 +160,15 @@ pub(super) fn render(
                     name
                 };
                 let metric = |counter| gpu.id.as_deref().map(|id| Metric::Gpu(id, counter));
-                lines.push((Line::styled(fit_name(&name, width), BOLD), None));
+                let name = if app.graphs() && i == 0 {
+                    format!("GPU · {name}")
+                } else {
+                    name
+                };
+                lines.push((
+                    Line::styled(fit_name(&name, width).trim_end().to_owned(), BOLD),
+                    None,
+                ));
                 let busy = (
                     Line::raw(format!("GPU usage {}", usage(gpu.busy))),
                     metric(Counter::Busy),

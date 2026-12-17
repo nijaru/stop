@@ -191,17 +191,17 @@ pub(super) fn history(
     let bins = |pane: Rect| usize::from(pane.width) * 2;
     let mut incoming = app.peaks(Metric::Incoming(series), bins(first));
     let mut outgoing = app.peaks(Metric::Outgoing(series), bins(second));
-    // One scale per pair makes direction comparisons meaningful. Round the
-    // observed peak up to a power of two so small changes don't jitter the plot.
+    // The larger observed peak fills the plot; both directions share its scale.
     let peak_rate = |points: &[Option<f32>]| points.iter().flatten().copied().reduce(f32::max);
     let peak_in = peak_rate(&incoming);
     let peak_out = peak_rate(&outgoing);
     let peak = peak_in
         .unwrap_or_default()
         .max(peak_out.unwrap_or_default());
-    let scale = peak.max(1.0).log2().ceil().exp2();
-    for value in incoming.iter_mut().chain(&mut outgoing).flatten() {
-        *value = *value / scale * 100.0;
+    if peak > 0.0 {
+        for value in incoming.iter_mut().chain(&mut outgoing).flatten() {
+            *value = *value / peak * 100.0;
+        }
     }
     let name = match series {
         ActivitySeries::Device(..) => {
@@ -210,24 +210,17 @@ pub(super) fn history(
         ActivitySeries::Total(Resource::Network) if heading.width < 32 => "Net".into(),
         ActivitySeries::Total(_) => resource.name().into(),
     };
-    let scale_label = format!(
-        "Scale {}",
-        if heading.width < 32 {
-            compact(Some(f64::from(scale)))
-        } else {
-            rate(Some(f64::from(scale)))
-        }
-    );
-    let timeline = format!(" · {}s", app.window_secs());
-    let name_width = usize::from(heading.width)
-        .saturating_sub(scale_label.len() + timeline.chars().count() + 1)
-        .max(1);
-    let label = format!("{}{timeline}", fit_name(&name, name_width).trim_end());
+    let timeline = if app.active_resource().is_some() {
+        format!("{}s → now", app.window_secs())
+    } else {
+        String::new()
+    };
+    let name_width = usize::from(heading.width).saturating_sub(timeline.chars().count() + 1);
     title(
         frame,
         heading,
-        &label,
-        &scale_label,
+        fit_name(&name, name_width).trim_end(),
+        &timeline,
         BOLD.fg(ratatui::style::Color::Reset),
     );
     let current = app.activity_rates(series);
@@ -238,15 +231,11 @@ pub(super) fn history(
     ] {
         let (heading, plot) = top(area, 1);
         let peak = if inbound { peak_in } else { peak_out };
-        let peak_label = format!("Peak {}", compact(peak.map(f64::from)));
-        let inline_peak =
-            label.len() + rate(now).len() + peak_label.len() + 2 <= usize::from(heading.width);
-        let plot = if !inline_peak && plot.height >= 3 {
-            let (row, rest) = top(plot, 1);
-            frame.render_widget(Paragraph::new(peak_label.as_str()).style(MUTED), row);
-            rest
+        let peak = peak.map(f64::from);
+        let peak_label = if peak.is_some() && compact(peak) != compact(now) {
+            format!("Peak {}", compact(peak))
         } else {
-            plot
+            String::new()
         };
         let direction = accent(resource, inbound).direction(color);
         let full = rate(now);
@@ -265,7 +254,7 @@ pub(super) fn history(
             frame,
             heading,
             measurement(&format!("{tag} "), &value, direction.at(1., 0.)),
-            if inline_peak { &peak_label } else { "" },
+            &peak_label,
         );
         if plot.height > 0 {
             graph::paint(frame, plot, &points, direction);
