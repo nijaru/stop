@@ -107,7 +107,12 @@ height.
 The graph view and wide overview also show the host name, uptime, and
 1-, 5-, and 15-minute load averages.
 
-On Linux, the CPU page shows each logical CPU’s driver-reported frequency
+On Linux, `c` shows the firmware power profile when available. Otherwise
+it shows the CPU energy performance preference (`EPP`) or, as a last resort,
+the scaling governor. `mixed` means CPU policies differ. A `powersave`
+governor alone doesn’t mean the desktop is in power saver mode.
+
+The Linux CPU page also shows each logical CPU’s driver-reported frequency
 (`scaling_cur_freq`) when there’s room. This can be the requested frequency
 rather than a measured clock. Temperatures come from hardware monitors.
 `Pkg` shows the hottest reported Intel package or AMD die. Intel threads

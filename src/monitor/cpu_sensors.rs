@@ -8,6 +8,7 @@ pub(super) struct Sensors {
     pub package: Option<i32>,
     pub package_w: Option<f64>,
     pub system_w: Option<f64>,
+    pub power_policy: Option<String>,
     pub thermal: Option<&'static str>,
     pub battery: Option<Battery>,
     pub cores: Vec<Option<i32>>,
@@ -156,6 +157,80 @@ mod linux {
             .then(|| (milli as f64 / 1000.0).round() as i32)
     }
 
+    fn policy_value(path: &Path) -> Option<String> {
+        let raw = fs::read_to_string(path).ok()?;
+        let value = raw.trim();
+        (!value.is_empty()
+            && value.len() <= 20
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
+        .then(|| value.replace('_', "-"))
+    }
+
+    fn power_policy(sys: &Path) -> Option<String> {
+        if let Some(profile) = policy_value(&sys.join("firmware/acpi/platform_profile"))
+            && profile != "custom"
+        {
+            return Some(format!("Profile {profile}"));
+        }
+        // A governor describes the scaling algorithm, not the system profile.
+        // In particular, powersave can be paired with a performance-biased EPP.
+        let mut policies = Vec::new();
+        for entry in fs::read_dir(sys.join("devices/system/cpu/cpufreq")).ok()? {
+            let path = entry.ok()?.path();
+            if path
+                .file_name()?
+                .to_str()?
+                .strip_prefix("policy")
+                .is_some_and(|n| n.parse::<u32>().is_ok())
+            {
+                policies.push(path);
+            }
+        }
+        let common = |file: &str| {
+            let mut values = policies.iter().map(|path| policy_value(&path.join(file)));
+            let first = values.next()??;
+            let mut mixed = false;
+            for value in values {
+                mixed |= value? != first;
+            }
+            Some(if mixed { "mixed".to_owned() } else { first })
+        };
+        common("energy_performance_preference")
+            .map(|epp| format!("EPP {epp}"))
+            .or_else(|| common("scaling_governor").map(|gov| format!("Governor {gov}")))
+    }
+
+    #[test]
+    fn power_policy_distinguishes_firmware_preference_and_governor() {
+        let root = std::env::temp_dir().join(format!("stop-policy-{}", std::process::id()));
+        let policy = |id| root.join(format!("devices/system/cpu/cpufreq/policy{id}"));
+        for id in [0, 4] {
+            fs::create_dir_all(policy(id)).unwrap();
+            fs::write(policy(id).join("scaling_governor"), "powersave\n").unwrap();
+        }
+        assert_eq!(power_policy(&root).as_deref(), Some("Governor powersave"));
+        for id in [0, 4] {
+            fs::write(
+                policy(id).join("energy_performance_preference"),
+                "balance_performance\n",
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            power_policy(&root).as_deref(),
+            Some("EPP balance-performance")
+        );
+        fs::write(policy(4).join("energy_performance_preference"), "power").unwrap();
+        assert_eq!(power_policy(&root).as_deref(), Some("EPP mixed"));
+        let firmware = root.join("firmware/acpi");
+        fs::create_dir_all(&firmware).unwrap();
+        fs::write(firmware.join("platform_profile"), "balanced\n").unwrap();
+        assert_eq!(power_policy(&root).as_deref(), Some("Profile balanced"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
     pub(super) fn read(sys: &Path, cpus: &CpuReadings) -> Sensors {
         let mhz = cpus
             .iter()
@@ -171,6 +246,7 @@ mod linux {
         let mut result = Sensors {
             mhz,
             battery: battery(sys),
+            power_policy: power_policy(sys),
             ..Default::default()
         };
         let mut sensors = HashMap::new();

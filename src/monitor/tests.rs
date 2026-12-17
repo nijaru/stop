@@ -1069,7 +1069,7 @@ fn cpu_history_precedes_focus_and_follows_names_across_reordering() {
 }
 
 #[test]
-fn cpu_sensor_arrival_does_not_reflow_the_core_list() {
+fn cpu_sensor_arrival_does_not_reflow_either_graph() {
     let mut app = App::default();
     let sample = || {
         let mut reading = reading(Instant::now(), Some(25.), vec![]);
@@ -1088,7 +1088,15 @@ fn cpu_sensor_arrival_does_not_reflow_the_core_list() {
                 .filter_map(|(i, row)| row.contains("cpu").then_some(i))
                 .collect();
             assert!(!cores.is_empty());
-            (cores, end)
+            let graph: Vec<_> = rows
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| {
+                    row.contains(braille) || row.contains("CPU  ") || row.starts_with('╰')
+                })
+                .map(|(i, row)| (i, row.clone()))
+                .collect();
+            (cores, graph, end)
         })
     };
     app.observe(sample());

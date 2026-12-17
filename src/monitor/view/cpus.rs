@@ -186,7 +186,7 @@ pub(super) fn render(
     let cpus = reading.cpus();
     let temps = &reading.cpu_sensors;
     // Allocate the summary by geometry, not by the asynchronous sensor result.
-    // Missing fields leave more of this fixed region for aggregate history.
+    // Never lend pending sensor rows to the graph: that shifts its baseline.
     let focused = app.cpu_offset().is_some();
     let framed = focused && area.width >= 40 && area.height >= 12;
     let budget = if !focused || area.height < 5 {
@@ -217,6 +217,9 @@ pub(super) fn render(
     let (summary, list) = top(area, budget + (rows % height) as u16);
     let mut fields = Vec::new();
     if focused {
+        if let Some(policy) = &temps.power_policy {
+            fields.push(policy.clone());
+        }
         if let Some(w) = temps.package_w {
             fields.push(format!("CPU packages {w:.1} W"));
         }
@@ -234,12 +237,11 @@ pub(super) fn render(
         }
     }
     let lines = super::field_rows(fields, area.width.into());
-    let facts = budget.min(lines.len() as u16);
-    let (chart, sensors) = top(summary, summary.height - facts);
+    let (chart, sensors) = top(summary, summary.height - budget);
     if chart.height > 0 {
         aggregate(frame, chart, app, color);
     }
-    for (i, line) in lines.into_iter().take(facts.into()).enumerate() {
+    for (i, line) in lines.into_iter().take(budget.into()).enumerate() {
         frame.render_widget(
             Paragraph::new(line),
             Rect::new(sensors.x, sensors.y + i as u16, sensors.width, 1),
