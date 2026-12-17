@@ -5,73 +5,97 @@ use super::MUTED;
 use ratatui::style::{Color, Style};
 
 static COLORS: LazyLock<u16> = LazyLock::new(crossterm::style::available_color_count);
-static SCHEME: LazyLock<Option<serde_json::Value>> = LazyLock::new(|| {
-    let path = std::env::var_os("STOP_THEME")?;
-    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+type Rgb = [u8; 3];
+type Scheme = [Option<Rgb>; 16];
+
+static SCHEME: LazyLock<Scheme> = LazyLock::new(|| {
+    std::env::var_os("STOP_THEME")
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .map_or([None; 16], |text| ghostty_palette(&text))
 });
 
-type Rgb = [u8; 3];
+fn ghostty_palette(text: &str) -> Scheme {
+    let mut colors = [None; 16];
+    for line in text.lines() {
+        let Some((key, entry)) = line.split_once('=') else {
+            continue;
+        };
+        if key.trim() != "palette" {
+            continue;
+        }
+        let Some((index, value)) = entry.split_once('=') else {
+            continue;
+        };
+        let value = value.trim();
+        let hex = value.strip_prefix('#').unwrap_or(value);
+        if let Ok(index) = index.trim().parse::<usize>()
+            && let Some(slot) = colors.get_mut(index)
+            && hex.len() == 6
+            && hex.bytes().all(|b| b.is_ascii_hexdigit())
+            && let Ok(rgb) = u32::from_str_radix(hex, 16)
+        {
+            let [_, r, g, b] = rgb.to_be_bytes();
+            *slot = Some([r, g, b]);
+        }
+    }
+    colors
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Accent {
-    keys: [&'static str; 2],
+    index: usize,
     ansi: [Color; 2],
     defaults: [Rgb; 2],
 }
 
-const fn accent(keys: [&'static str; 2], ansi: [Color; 2], defaults: [Rgb; 2]) -> Accent {
+const fn accent(index: usize, ansi: [Color; 2], defaults: [Rgb; 2]) -> Accent {
     Accent {
-        keys,
+        index,
         ansi,
         defaults,
     }
 }
 
 pub(super) const CPU: Accent = accent(
-    ["cyan", "brightCyan"],
+    6,
     [Color::Cyan, Color::LightCyan],
     [[70, 145, 220], [95, 215, 255]],
 );
 pub(super) const RAM: Accent = accent(
-    ["purple", "brightPurple"],
+    5,
     [Color::Magenta, Color::LightMagenta],
     [[155, 110, 220], [215, 175, 255]],
 );
 pub(super) const GPU: Accent = accent(
-    ["green", "brightGreen"],
+    2,
     [Color::Green, Color::LightGreen],
     [[40, 180, 155], [95, 255, 135]],
 );
 pub(super) const READ: Accent = accent(
-    ["yellow", "brightYellow"],
+    3,
     [Color::Yellow, Color::LightYellow],
     [[255, 145, 50], [255, 215, 95]],
 );
 pub(super) const WRITE: Accent = accent(
-    ["red", "brightRed"],
+    1,
     [Color::Red, Color::LightRed],
     [[210, 75, 110], [255, 135, 95]],
 );
 pub(super) const RX: Accent = accent(
-    ["green", "brightGreen"],
+    2,
     [Color::Green, Color::LightGreen],
     [[35, 180, 155], [95, 215, 175]],
 );
 pub(super) const TX: Accent = accent(
-    ["blue", "brightBlue"],
+    4,
     [Color::Blue, Color::LightBlue],
     [[100, 110, 220], [135, 175, 255]],
 );
 
 impl Accent {
-    fn stops(self, scheme: Option<&serde_json::Value>) -> [Rgb; 2] {
-        let Some(scheme) = scheme else {
-            return self.defaults;
-        };
-        match self
-            .keys
-            .map(|key| scheme.get(key)?.as_str()?.parse::<Color>().ok())
-        {
-            [Some(Color::Rgb(r, g, b)), Some(Color::Rgb(x, y, z))] => [[r, g, b], [x, y, z]],
+    fn stops(self, scheme: &Scheme) -> [Rgb; 2] {
+        match (scheme[self.index], scheme[self.index + 8]) {
+            (Some(low), Some(high)) => [low, high],
             _ => self.defaults,
         }
     }
@@ -83,7 +107,7 @@ impl Accent {
         if *COLORS < 256 {
             return Gradient::Basic(self.ansi);
         }
-        Gradient::Rich(self.stops(SCHEME.as_ref()), *COLORS > 256)
+        Gradient::Rich(self.stops(&SCHEME), *COLORS > 256)
     }
     pub fn style(self, enabled: bool) -> Style {
         self.gradient(enabled).at(1., 0.)
@@ -132,9 +156,11 @@ impl Gradient {
 
 #[test]
 fn scheme_pairs_control_height_and_age_independently() {
-    let scheme = serde_json::json!({"cyan":"#0064c8", "brightCyan":"#64c8fa","purple":"#abcdef"});
-    let stops = CPU.stops(Some(&scheme));
-    assert_eq!(RAM.stops(Some(&scheme)), RAM.defaults);
+    let scheme = ghostty_palette(
+        "palette = 6=#0064c8\npalette=14=64c8fa\npalette = 5=#abcdef\npalette = 13=invalid\npalette = 256=#ffffff\nforeground = #ffffff",
+    );
+    let stops = CPU.stops(&scheme);
+    assert_eq!(RAM.stops(&scheme), RAM.defaults);
     let gradient = Gradient::Rich(stops, true);
     assert_eq!(gradient.at(0., 0.).fg, Some(Color::Rgb(0, 100, 200)));
     assert_eq!(gradient.at(1., 0.).fg, Some(Color::Rgb(100, 200, 250)));

@@ -95,15 +95,15 @@ same colors as their charts.
 
 Graph colors change with height. On terminals with at least 256 colors,
 older samples fade toward the left. To replace the default accents, point
-`STOP_THEME` at a single [Windows Terminal color scheme](https://learn.microsoft.com/en-us/windows/terminal/customize-settings/color-schemes)
-JSON object, not the entire settings file:
+`STOP_THEME` at a [Ghostty theme file](https://ghostty.org/docs/features/theme):
 
 ```sh
-STOP_THEME=~/themes/GruvboxDark.json stop
+STOP_THEME="$HOME/.config/ghostty/themes/Gruvbox Dark" stop
 ```
 
-Each graph uses a normal and bright pair (for example, `cyan` and
-`brightCyan` for CPU). Missing pairs fall back to stop’s colors.
+stop reads only the `palette` entries, not the background or foreground.
+Each graph uses a normal and bright pair (6 and 14 for CPU). Missing
+pairs fall back to stop’s colors. Ghostty itself isn’t required.
 
 The process tree uses parent relationships from the current snapshot.
 Sorting ranks siblings; filtering keeps matching processes and their
