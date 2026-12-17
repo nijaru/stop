@@ -80,20 +80,6 @@ pub(super) const RAM: Accent = accent(
     [Color::Magenta, Color::LightMagenta],
     [[155, 110, 220], [215, 175, 255]],
 );
-// A five-dot bar spans two cells: one dot above four. Keep both cells
-// pink so the top dot doesn't look like a separate series.
-pub(super) fn swap(enabled: bool) -> Gradient {
-    match RAM.gradient(enabled) {
-        Gradient::Rich([_, ram], bg, rgb) => {
-            let red = WRITE.stops(&SCHEME)[1];
-            let pink = [0, 1, 2].map(|i| ram[i].midpoint(ram[i].midpoint(red[i])));
-            Gradient::Rich([pink; 2], bg, rgb)
-        }
-        Gradient::Basic(_) => Gradient::Basic([Color::LightMagenta; 2]),
-        Gradient::Plain => Gradient::Plain,
-    }
-}
-
 pub(super) const GPU: Accent = accent(
     2,
     [Color::Green, Color::LightGreen],
@@ -114,11 +100,25 @@ pub(super) const RX: Accent = accent(
     [Color::Green, Color::LightGreen],
     [[35, 180, 155], [95, 215, 175]],
 );
-pub(super) const TX: Accent = accent(
+pub(super) const TX: Accent = BLUE;
+const BLUE: Accent = accent(
     4,
     [Color::Blue, Color::LightBlue],
     [[100, 110, 220], [135, 175, 255]],
 );
+
+pub(super) fn swap(enabled: bool) -> Gradient {
+    RAM.gradient(enabled).solid(Tone::Normal)
+}
+
+pub(super) fn cache(enabled: bool) -> Gradient {
+    BLUE.gradient(enabled).solid(Tone::Bright)
+}
+
+enum Tone {
+    Normal,
+    Bright,
+}
 
 impl Accent {
     fn stops(self, scheme: &Scheme) -> [Rgb; 2] {
@@ -137,14 +137,9 @@ impl Accent {
         }
         Gradient::Rich(self.stops(&SCHEME), SCHEME.background, *COLORS > 256)
     }
-    // Direction is encoded by hue. Fade older points without changing
-    // the hue of low rates to one that resembles the opposite direction.
+
     pub fn direction(self, enabled: bool) -> Gradient {
-        match self.gradient(enabled) {
-            Gradient::Plain => Gradient::Plain,
-            Gradient::Basic([_, high]) => Gradient::Basic([high; 2]),
-            Gradient::Rich([_, high], bg, rgb) => Gradient::Rich([high; 2], bg, rgb),
-        }
+        self.gradient(enabled).solid(Tone::Bright)
     }
 
     pub fn style(self, enabled: bool) -> Style {
@@ -176,6 +171,17 @@ fn direction_matches_its_label_at_every_height() {
 }
 
 impl Gradient {
+    // In small paired traces color identifies the series, not magnitude.
+    // Keep the background and age fade, but use one theme entry at every height.
+    fn solid(self, tone: Tone) -> Self {
+        let index = tone as usize;
+        match self {
+            Self::Plain => Self::Plain,
+            Self::Basic(pair) => Self::Basic([pair[index]; 2]),
+            Self::Rich(pair, bg, rgb) => Self::Rich([pair[index]; 2], bg, rgb),
+        }
+    }
+
     pub fn at(self, level: f32, age: f32) -> Style {
         let color = match self {
             Self::Plain => return Style::new(),
@@ -202,6 +208,26 @@ impl Gradient {
             }
         };
         Style::new().fg(color)
+    }
+}
+
+#[test]
+fn memory_traces_use_theme_entries_without_blending_series() {
+    let theme = ghostty_palette(
+        "palette=5=#8844cc\npalette=13=#eeaaff\npalette=4=#335599\npalette=12=#5599ff",
+    );
+    for (accent, tone, expected) in [
+        (RAM, Tone::Normal, Color::Rgb(136, 68, 204)),
+        (BLUE, Tone::Bright, Color::Rgb(85, 153, 255)),
+    ] {
+        let trace = Gradient::Rich(accent.stops(&theme), theme.background, true).solid(tone);
+        assert_eq!(trace.at(0., 0.).fg, Some(expected));
+        assert_eq!(trace.at(1., 0.).fg, Some(expected));
+        assert_ne!(trace.at(1., 1.).fg, Some(expected));
+    }
+    for enabled in [false, true] {
+        assert_eq!(swap(enabled).at(1., 0.), RAM.secondary(enabled));
+        assert_eq!(cache(enabled).at(0., 0.), BLUE.style(enabled));
     }
 }
 

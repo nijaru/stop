@@ -110,7 +110,10 @@ or the process’s peak, whichever is higher. A dash means stop couldn’t
 verify the process’s identity. On desktop, CPU and RAM values use the
 same colors as their charts.
 
-Graph colors change with height. On terminals with at least 256 colors,
+CPU, GPU, and RAM graphs change color with height. Swap uses normal magenta
+and cache uses bright blue. These traces and the I/O graphs keep the same
+color at every height so each matches its label.
+On terminals with at least 256 colors,
 older samples fade toward the left. To replace the default accents, point
 `STOP_THEME` at a [Ghostty theme file](https://ghostty.org/docs/features/theme):
 

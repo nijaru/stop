@@ -79,7 +79,7 @@ pub(super) fn memory_traces(
     let bins = (usize::from(area.width.saturating_sub(SCALE_WIDTH)) * 2).min(HISTORY_SECS);
     let traces = [
         ("Swap", Metric::Swap, palette::swap(color)),
-        (CACHE_LABEL, Metric::Cache, palette::TX.gradient(color)),
+        (CACHE_LABEL, Metric::Cache, palette::cache(color)),
     ]
     .map(|(name, metric, accent)| (name, app.peaks(metric, bins), accent));
     let visible = traces
@@ -155,10 +155,10 @@ pub(super) fn memory_line(
         if i > 0 {
             line.push_span(gap);
         }
-        let style = if i == 2 {
-            palette::swap(color).at(1., 0.)
-        } else {
-            MUTED
+        let style = match i {
+            1 => palette::cache(color).at(1., 0.),
+            2 => palette::swap(color).at(1., 0.),
+            _ => MUTED,
         };
         line.push_span(Span::styled(format!("{} ", labels[i]), style));
         line.push_span(format!("{value:<5}"));
@@ -565,7 +565,7 @@ fn five_dot_swap_bar_matches_the_label_across_both_cells() {
         assert_eq!((top.symbol(), bottom.symbol()), ("⣀", "⣿"));
         assert_eq!(top.fg, bottom.fg);
     }
-    assert_eq!(Some(buf[(1, 1)].fg), swap.at(1., 0.).fg);
+    assert_eq!(Some(buf[(1, 1)].fg), palette::RAM.secondary(true).fg);
 }
 
 fn braille(left: usize, right: usize) -> char {
