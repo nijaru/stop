@@ -51,31 +51,31 @@ pub(super) struct Accent([Color; 2], [Rgb; 2]);
 // Saturated low values and brighter peaks. Text and background stay terminal-native.
 pub(super) const CPU: Accent = Accent(
     [Color::Blue, Color::LightBlue],
-    [[32, 139, 255], [48, 232, 255]],
+    [[56, 144, 241], [88, 218, 246]],
 );
 pub(super) const RAM: Accent = Accent(
     [Color::Magenta, Color::LightMagenta],
-    [[122, 79, 255], [173, 133, 255]],
+    [[132, 101, 235], [181, 153, 248]],
 );
 pub(super) const GPU: Accent = Accent(
     [Color::Green, Color::LightGreen],
-    [[0, 194, 139], [60, 255, 150]],
+    [[32, 183, 135], [93, 236, 162]],
 );
 pub(super) const READ: Accent = Accent(
     [Color::Yellow, Color::LightYellow],
-    [[235, 149, 47], [255, 204, 51]],
+    [[235, 149, 47], [246, 200, 82]],
 );
 pub(super) const WRITE: Accent = Accent(
     [Color::Red, Color::LightRed],
-    [[239, 101, 101], [255, 113, 66]],
+    [[239, 101, 101], [248, 131, 88]],
 );
 pub(super) const RX: Accent = Accent(
     [Color::Cyan, Color::LightCyan],
-    [[22, 186, 188], [32, 239, 215]],
+    [[22, 186, 188], [71, 221, 205]],
 );
 pub(super) const TX: Accent = Accent(
     [Color::Blue, Color::LightBlue],
-    [[101, 117, 255], [118, 157, 255]],
+    [[101, 117, 255], [132, 164, 244]],
 );
 
 impl Accent {
@@ -135,12 +135,19 @@ impl Gradient {
     }
 }
 
+// Small text needs more contrast than filled graphs. Keep common RSS
+// values neutral and reserve lavender for large processes.
+const RSS: Accent = Accent(
+    [Color::Gray, Color::LightMagenta],
+    [[148, 158, 175], [202, 182, 244]],
+);
+
 // RSS spans orders of magnitude. Use a stable shade per factor of four,
 // from 4 MiB through 4 GiB, independent of sorting or the visible processes.
 pub(super) fn memory_style(bytes: u64, enabled: bool) -> Style {
     let step = bytes.max(1).ilog2().saturating_sub(22).min(10) / 2;
     let level = step as f32 / 5.;
-    RAM.gradient(enabled).at(level, (1. - level) * 0.75)
+    RSS.gradient(enabled).at(level, 0.)
 }
 
 pub(super) fn cpu_levels(enabled: bool) -> &'static [Style; 6] {
@@ -176,10 +183,11 @@ fn depth_uses_advertised_color_support_even_without_colorterm_over_ssh() {
 
 #[test]
 fn height_and_age_vary_independently_without_setting_a_background() {
-    let rgb = Gradient(Some((CPU, Depth::Truecolor)));
-    assert_eq!(rgb.at(0., 0.), Style::new().fg(Color::Rgb(32, 139, 255)));
-    assert_eq!(rgb.at(0.5, 0.), Style::new().fg(Color::Rgb(40, 186, 255)));
-    assert_eq!(rgb.at(1., 1.), Style::new().fg(Color::Rgb(38, 186, 204)));
+    let ramp = Accent(CPU.0, [[50, 100, 150], [100, 200, 250]]);
+    let rgb = Gradient(Some((ramp, Depth::Truecolor)));
+    assert_eq!(rgb.at(0., 0.), Style::new().fg(Color::Rgb(50, 100, 150)));
+    assert_eq!(rgb.at(0.5, 0.), Style::new().fg(Color::Rgb(75, 150, 200)));
+    assert_eq!(rgb.at(1., 1.), Style::new().fg(Color::Rgb(80, 160, 200)));
     let indexed = Gradient(Some((CPU, Depth::Indexed)));
     assert!(matches!(indexed.at(1., 0.).fg, Some(Color::Indexed(_))));
     assert_ne!(indexed.at(1., 0.), indexed.at(1., 1.));
@@ -190,10 +198,11 @@ fn height_and_age_vary_independently_without_setting_a_background() {
 }
 
 #[test]
-fn memory_shades_follow_size_without_changing_the_resource_hue() {
+fn memory_text_uses_its_own_size_scale() {
     assert_eq!(memory_style(0, true), memory_style(4 << 20, true));
     assert_ne!(memory_style(4 << 20, true), memory_style(4 << 30, true));
-    assert_eq!(memory_style(u64::MAX, true), RAM.style(true));
+    assert_eq!(memory_style(u64::MAX, true), RSS.style(true));
+    assert_ne!(memory_style(4 << 20, true), RAM.gradient(true).at(0., 0.));
     assert_eq!(memory_style(512 << 20, false), Style::new());
 }
 
