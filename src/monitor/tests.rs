@@ -190,8 +190,29 @@ fn disk_rates_require_consecutive_scoped_births_and_independent_counters() {
     assert_eq!(sample(8, &data), [None, None]);
 }
 
-#[test]
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn disk_interval_survives_graph_expiry_without_showing_false_zero() {
+    let mut app = App::default();
+    let mut timeline = Timeline::default();
+    let at = Instant::now();
+    for (ms, bytes, cpu) in [(0, 0, 90.), (60_500, 1, 10.)] {
+        let mut p = process(7, "worker", cpu);
+        p.io_read_bytes = Some(bytes);
+        p.io_written_bytes = Some(0);
+        timeline.observe(
+            &mut app,
+            reading(at + Duration::from_millis(ms), Some(cpu), vec![p]),
+        );
+    }
+    let (data, history) = app.table().unwrap();
+    assert_eq!(
+        history.disk_rate(data, &data.processes[0], SortKey::Read),
+        Some(1. / 60.5)
+    );
+    assert_eq!(app.peaks(Metric::Cpu, 1), [Some(10.)]);
+    let screen = draw(&app, 200, 30).join("\n");
+    let row = screen.lines().find(|line| line.contains("worker")).unwrap();
+    assert!(row.contains("<1B") && row.contains("0B"), "{row}");
+}
 fn disk_sort_uses_paused_timeline_and_keeps_unknowns_last() {
     let mut app = App::default();
     let mut timeline = Timeline::default();

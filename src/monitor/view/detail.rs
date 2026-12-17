@@ -116,10 +116,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, detail: Detail<'_>, app: &Ap
                 let rate = reading
                     .history
                     .disk_rate(&reading.data, record, key)
-                    .map_or_else(
-                        || "—".into(),
-                        |v| format!("{}/s", compact_bytes(v.round() as u64)),
-                    );
+                    .map_or_else(|| "—".into(), |v| format!("{}/s", super::process_rate(v)));
                 lines.push(Line::raw(format!("{label}: {rate}")));
             }
         }

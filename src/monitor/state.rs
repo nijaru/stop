@@ -245,11 +245,9 @@ impl History {
     }
 
     fn append(&mut self, next: Arc<Point>) {
-        while self
-            .0
-            .front()
-            .is_some_and(|p| next.at.duration_since(p.at) >= HISTORY)
-        {
+        // Even after a long stall, the immediately preceding observation is
+        // still the disk-counter baseline. Graph windows exclude it by age.
+        while self.0.len() > 1 && next.at.duration_since(self.0[0].at) >= HISTORY {
             self.0.pop_front();
         }
         self.0.push_back(next);
@@ -273,6 +271,9 @@ impl History {
             let age = latest.at.duration_since(point.at).as_nanos();
             let step = PERIOD.as_nanos();
             let slot_age = ((age + step / 2) / step) * step;
+            if slot_age >= window.as_nanos() {
+                continue;
+            }
             let from_right = (slot_age * count as u128 / window.as_nanos()) as usize;
             let value = match metric {
                 Metric::Cpu => point.cpu,
@@ -297,9 +298,7 @@ impl History {
                 Metric::ProcessCpu(id) => point.process(id).and_then(|p| p.cpu),
                 Metric::ProcessRam(id) => point.process(id).and_then(|p| p.rss.map(|v| v as f32)),
             };
-            if from_right < count
-                && let Some(value) = value.filter(|n| n.is_finite())
-            {
+            if let Some(value) = value.filter(|n| n.is_finite()) {
                 let bin = &mut bins[count - 1 - from_right];
                 *bin = Some(bin.map_or(value, |prev| prev.max(value)));
             }
