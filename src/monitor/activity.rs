@@ -45,7 +45,26 @@ pub(super) struct Rates {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct DeviceKey(pub u64);
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct Interface {
+    pub mtu: Option<u64>,
+    pub mbps: Option<u64>,
+    pub up: Option<bool>,
+    pub errors: [Option<u64>; 2],
+    pub drops: [Option<u64>; 2],
+}
+
+#[derive(Default)]
+pub(super) struct Diagnostics {
+    // Read/write operations or RX/TX packets per second.
+    pub per_sec: [Option<f64>; 2],
+    pub latency_ms: [Option<f64>; 2],
+    pub busy_pct: Option<f64>,
+    pub interface: Interface,
+}
+
 pub(super) struct Device {
+    pub diagnostics: Diagnostics,
     pub key: DeviceKey,
     pub name: String,
     pub rates: Rates,
@@ -98,7 +117,34 @@ impl Observation {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Id(u64, Option<u64>);
 
+#[derive(Default)]
+struct Statistics {
+    operations: [Option<u64>; 2],
+    time_ns: [Option<u64>; 2],
+    busy_ms: Option<u64>,
+    interface: Interface,
+}
+
+impl Statistics {
+    fn interval(&self, before: &Self, seconds: f64) -> Diagnostics {
+        let delta = |now: Option<u64>, old: Option<u64>| now?.checked_sub(old?);
+        let ops = [0, 1].map(|i| delta(self.operations[i], before.operations[i]));
+        Diagnostics {
+            per_sec: ops.map(|n| n.map(|n| n as f64 / seconds)),
+            latency_ms: [0, 1].map(|i| {
+                let count = ops[i].filter(|&n| n > 0)?;
+                let ns = delta(self.time_ns[i], before.time_ns[i])?;
+                Some(ns as f64 / 1e6 / count as f64)
+            }),
+            busy_pct: delta(self.busy_ms, before.busy_ms)
+                .map(|ms| (ms as f64 / seconds / 10.0).min(100.0)),
+            interface: self.interface,
+        }
+    }
+}
+
 struct Counters {
+    stats: Statistics,
     name: String,
     id: Id,
     incoming: Option<u64>,
@@ -114,21 +160,30 @@ impl Counters {
         self.name == before.name
             && !decreased(self.incoming, before.incoming)
             && !decreased(self.outgoing, before.outgoing)
+            && !decreased(self.stats.busy_ms, before.stats.busy_ms)
+            && (0..2).all(|i| {
+                !decreased(self.stats.operations[i], before.stats.operations[i])
+                    && !decreased(self.stats.time_ns[i], before.stats.time_ns[i])
+            })
     }
 
+    #[cfg(any(test, target_os = "macos"))]
     fn observed(name: String, id: Id, incoming: u64, outgoing: u64) -> Self {
         Self {
             name,
             id,
+            stats: Statistics::default(),
             incoming: Some(incoming),
             outgoing: Some(outgoing),
         }
     }
 
+    #[cfg(any(test, target_os = "macos"))]
     fn unavailable(name: String, id: Id) -> Self {
         Self {
             name,
             id,
+            stats: Statistics::default(),
             incoming: None,
             outgoing: None,
         }
@@ -190,7 +245,7 @@ impl Baseline {
         let mut devices = counters
             .values()
             .map(|(row, key)| {
-                let rates = previous
+                let (rates, diagnostics) = previous
                     .as_ref()
                     .and_then(|previous| {
                         let (before, before_key) = previous.devices.get(&row.id)?;
@@ -200,13 +255,25 @@ impl Baseline {
                         let rate = |new: Option<u64>, old: Option<u64>| {
                             Some(new?.checked_sub(old?)? as f64 / elapsed)
                         };
-                        Some(Rates {
-                            incoming: rate(row.incoming, before.incoming),
-                            outgoing: rate(row.outgoing, before.outgoing),
-                        })
+                        Some((
+                            Rates {
+                                incoming: rate(row.incoming, before.incoming),
+                                outgoing: rate(row.outgoing, before.outgoing),
+                            },
+                            row.stats.interval(&before.stats, elapsed),
+                        ))
                     })
-                    .unwrap_or_default();
+                    .unwrap_or_else(|| {
+                        (
+                            Rates::default(),
+                            Diagnostics {
+                                interface: row.stats.interface,
+                                ..Default::default()
+                            },
+                        )
+                    });
                 Device {
+                    diagnostics,
                     key: *key,
                     name: row.name.clone(),
                     rates,
@@ -338,6 +405,33 @@ mod tests {
     }
 
     #[test]
+    fn diagnostics_require_continuous_counters_and_completed_operations() {
+        let mut baseline = Baseline::default();
+        let start = Instant::now();
+        let mut observe = |t, reads, ms| {
+            let mut row = record("disk0", 1, 100, 100);
+            row.stats.operations = [Some(reads), Some(0)];
+            row.stats.time_ns = [Some(ms * 1_000_000), None];
+            row.stats.busy_ms = Some(ms);
+            baseline
+                .observe(start + Duration::from_millis(t), sample(vec![row]))
+                .unwrap()
+                .devices
+                .remove(0)
+        };
+        let first = observe(0, 10, 100);
+        assert_eq!(first.diagnostics.busy_pct, None);
+        let next = observe(500, 14, 200);
+        assert_eq!(next.diagnostics.per_sec, [Some(8.), Some(0.)]);
+        assert_eq!(next.diagnostics.latency_ms, [Some(25.), None]);
+        assert_eq!(next.diagnostics.busy_pct, Some(20.));
+        let reset = observe(1000, 1, 250);
+        assert_ne!(reset.key, next.key);
+        assert_eq!(reset.diagnostics.per_sec, [None, None]);
+        assert_eq!(reset.diagnostics.busy_pct, None);
+    }
+
+    #[test]
     fn device_rows_put_active_devices_first() {
         let mut sampler = Baseline::default();
         let at = Instant::now();
@@ -356,6 +450,7 @@ mod tests {
             disk: Some(Observation::new(
                 vec![
                     Device {
+                        diagnostics: Diagnostics::default(),
                         key: DeviceKey(1),
                         name: "a".into(),
                         rates: Rates {
@@ -364,6 +459,7 @@ mod tests {
                         },
                     },
                     Device {
+                        diagnostics: Diagnostics::default(),
                         key: DeviceKey(2),
                         name: "b".into(),
                         rates: Rates {

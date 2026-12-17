@@ -2117,6 +2117,7 @@ fn activity_uses_same_history_in_overview_and_phone_focus() {
             vec![process(42, "worker", 8.0)],
         );
         let device = |key, name: &str, incoming, outgoing| Device {
+            diagnostics: Default::default(),
             key: DeviceKey(key),
             name: name.into(),
             rates: Rates { incoming, outgoing },
@@ -2197,6 +2198,11 @@ fn activity_uses_same_history_in_overview_and_phone_focus() {
     assert!(disk.contains("disk0") && disk.contains("›All"));
     key(&mut app, KeyCode::Down);
     assert!(draw(&app, 24, 9).join("\n").contains("disk0 · 60s"));
+    let page = draw(&app, 24, 16).join("\n");
+    assert!(
+        page.contains("IOPS R/W") && page.contains("ms R/W") && page.contains("Busy"),
+        "{page}"
+    );
     key(&mut app, KeyCode::Esc);
     assert!(draw(&app, 24, 9).join("\n").contains("Processes"));
 }
@@ -2210,6 +2216,7 @@ fn filesystem_capacity_restores_disk_selection_and_keeps_the_mount_on_resize() {
         let mut sample = reading(now + Duration::from_secs(seconds), None, vec![]);
         sample.history.activity_mut().disk = Some(Observation::new(
             vec![Device {
+                diagnostics: Default::default(),
                 key: DeviceKey(1),
                 name: "disk0".into(),
                 rates: Rates::default(),
@@ -2278,6 +2285,7 @@ fn narrow_activity_view_keeps_port_suffixes_and_the_selected_name() {
             .into_iter()
             .enumerate()
             .map(|(index, name)| Device {
+                diagnostics: Default::default(),
                 key: DeviceKey(index as u64),
                 name: name.into(),
                 rates: Rates {
@@ -2306,6 +2314,13 @@ fn selected_device_survives_reranking_and_does_not_follow_a_reused_name() {
     let mut timeline = Timeline::default();
     let now = Instant::now();
     let device = |id, name: &str, bytes| Device {
+        diagnostics: super::activity::Diagnostics {
+            interface: super::activity::Interface {
+                mtu: Some(1500),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
         key: DeviceKey(id),
         name: name.into(),
         rates: Rates {
@@ -2340,6 +2355,16 @@ fn selected_device_survives_reranking_and_does_not_follow_a_reused_name() {
     let after_rank = draw(&app, 32, 16).join("\n");
     assert!(after_rank.contains("›en0") && after_rank.contains("Scale 1.0 MiB/s"));
     assert!(after_rank.contains("RX 750 B/s"));
+    for (w, h) in [(24, 18), (45, 37), (100, 20)] {
+        let page = draw(&app, w, h).join("\n");
+        assert!(
+            page.contains("RX/TX pps")
+                && page.contains("Drops")
+                && page.contains("MTU 1500")
+                && page.contains("›en0"),
+            "{page}"
+        );
+    }
 
     timeline.observe(
         &mut app,
@@ -2351,6 +2376,7 @@ fn selected_device_survives_reranking_and_does_not_follow_a_reused_name() {
     let detached = draw(&app, 24, 9).join("\n");
     assert!(detached.contains("en0 · 60s") && detached.contains("Not seen"));
     assert!(!detached.contains("›en0"));
+    assert!(!detached.contains("MTU"));
     assert!(app.activity_rates(series).incoming.is_none());
     key(&mut app, KeyCode::Char('a'));
     assert!(draw(&app, 24, 9).join("\n").contains("›All"));

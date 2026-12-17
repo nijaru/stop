@@ -6,7 +6,7 @@ use objc2_core_foundation::{CFDictionary, CFString};
 
 use crate::monitor::io_kit::{Entries, IoObject, dictionary_number};
 
-use super::{CounterReading, Counters, Id};
+use super::{CounterReading, Counters, Id, Interface, Statistics};
 
 fn bsd_name(driver: &IoObject) -> Option<String> {
     driver.children()?.find_map(|media| {
@@ -28,12 +28,18 @@ pub(super) fn disks() -> Option<CounterReading> {
         let stats = driver
             .property("Statistics")
             .and_then(|stats| stats.downcast::<CFDictionary>().ok());
-        let bytes = |key| u64::try_from(dictionary_number(stats.as_deref()?, key)?).ok();
+        let counter = |key| u64::try_from(dictionary_number(stats.as_deref()?, key)?).ok();
         rows.push(Counters {
             name,
             id: Id(id, None),
-            incoming: bytes("Bytes (Read)"),
-            outgoing: bytes("Bytes (Write)"),
+            incoming: counter("Bytes (Read)"),
+            outgoing: counter("Bytes (Write)"),
+            stats: Statistics {
+                operations: [counter("Operations (Read)"), counter("Operations (Write)")],
+                // Overlapping requests prevent inferring wall-clock utilization.
+                time_ns: [counter("Total Time (Read)"), counter("Total Time (Write)")],
+                ..Default::default()
+            },
         });
     }
     entries.valid().then(|| CounterReading::complete(rows))
@@ -67,12 +73,19 @@ pub(super) fn network() -> Option<CounterReading> {
         let label = name.to_string_lossy().into_owned();
         let row = match interface_data(entry.if_index, name) {
             Some(data) if data.ifmd_flags & libc::IFF_LOOPBACK as u32 != 0 => continue,
-            Some(data) => Counters::observed(
-                label,
-                id,
-                data.ifmd_data.ifi_ibytes,
-                data.ifmd_data.ifi_obytes,
-            ),
+            Some(data) => {
+                let d = data.ifmd_data;
+                let mut row = Counters::observed(label, id, d.ifi_ibytes, d.ifi_obytes);
+                row.stats.operations = [Some(d.ifi_ipackets), Some(d.ifi_opackets)];
+                row.stats.interface = Interface {
+                    up: Some(data.ifmd_flags & libc::IFF_UP as u32 != 0),
+                    mtu: Some(u64::from(d.ifi_mtu)).filter(|&n| n > 0),
+                    mbps: Some(d.ifi_baudrate / 1_000_000).filter(|&n| n > 0),
+                    errors: [Some(d.ifi_ierrors), Some(d.ifi_oerrors)],
+                    drops: [Some(d.ifi_iqdrops), Some(data.ifmd_snd_drops.into())],
+                };
+                row
+            }
             None => Counters::unavailable(label, id),
         };
         rows.push(row);

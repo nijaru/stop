@@ -7,7 +7,7 @@ use ratatui::widgets::Paragraph;
 use stop::model::format_bytes_parts;
 use stop::output::safe;
 
-use super::super::activity::Resource;
+use super::super::activity::{Diagnostics, Resource};
 use super::super::state::{ActivitySeries, App, HISTORY_SECS, Metric};
 use super::{
     BOLD, MUTED, across, fit, fit_name, graph, measurement, palette, title, title_line, top,
@@ -87,11 +87,79 @@ pub(super) fn focused(
     let devices_needed = app.devices(series.resource()).map_or(3, |devices| {
         (devices.len() + 2).clamp(3, usize::from(u16::MAX)) as u16
     });
-    let table_height = devices_needed.min(area.height.div_ceil(2));
-    let graph_height = area.height - table_height;
-    let (charts, rows) = top(area, graph_height);
+    let details = match series {
+        ActivitySeries::Device(resource, key) => app
+            .devices(resource)
+            .and_then(|devices| devices.iter().find(|d| d.key == key))
+            .map(|d| diagnostic_lines(resource, &d.diagnostics, usize::from(area.width))),
+        ActivitySeries::Total(_) => None,
+    }
+    .unwrap_or_default();
+    let height = (details.len() as u16).min(area.height.saturating_sub(7));
+    let table_height = devices_needed.min((area.height - height).div_ceil(2));
+    let graph_height = area.height - table_height - height;
+    let (charts, rest) = top(area, graph_height);
+    let (panel, rows) = top(rest, height);
+    frame.render_widget(Paragraph::new(details), panel);
     history(frame, charts, app, series, color);
     devices(frame, rows, app, series, color);
+}
+
+fn diagnostic_lines(resource: Resource, d: &Diagnostics, width: usize) -> Vec<Line<'static>> {
+    let number = |v: Option<f64>| {
+        v.map_or_else(
+            || "—".into(),
+            |n| {
+                if n >= 999_999.5 {
+                    format!("{n:.1e}")
+                } else if n > 0. && n < 10. {
+                    format!("{n:.2}")
+                } else {
+                    format!("{n:.0}")
+                }
+            },
+        )
+    };
+    let pair = |[a, b]: [Option<f64>; 2]| format!("{}/{}", number(a), number(b));
+    let fields = match resource {
+        Resource::Disk => vec![
+            format!("IOPS R/W {}", pair(d.per_sec)),
+            format!("ms R/W {}", pair(d.latency_ms)),
+            format!("Busy {}%", number(d.busy_pct)),
+        ],
+        Resource::Network => {
+            let info = d.interface;
+            let count = |values: [Option<u64>; 2]| pair(values.map(|v| v.map(|n| n as f64)));
+            let integer = |n: Option<u64>| n.map_or_else(|| "—".into(), |n| n.to_string());
+            let state = match info.up {
+                Some(true) => "up",
+                Some(false) => "down",
+                None => "—",
+            };
+            vec![
+                format!("RX/TX pps {}", pair(d.per_sec)),
+                format!("Errors {}", count(info.errors)),
+                format!("Drops {}", count(info.drops)),
+                format!("Admin {state}"),
+                format!("MTU {}", integer(info.mtu)),
+                format!("{} Mbps", integer(info.mbps)),
+            ]
+        }
+    };
+    let mut lines = Vec::new();
+    let mut row = String::new();
+    for field in fields {
+        if !row.is_empty() {
+            if row.chars().count() + 2 + field.chars().count() > width {
+                lines.push(Line::raw(std::mem::take(&mut row)));
+            } else {
+                row.push_str("  ");
+            }
+        }
+        row.push_str(&field);
+    }
+    lines.push(Line::raw(row));
+    lines
 }
 
 pub(super) fn history(

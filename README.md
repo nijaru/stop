@@ -191,6 +191,17 @@ devices, not volumes or partitions. Network totals sum non-loopback
 interfaces; traffic through multiple layers, such as a VPN, can appear on
 more than one interface. Unavailable rates show as a dash, not zero.
 
+Use ↑ / ↓ on the disk or network page to select a device. When space
+allows, the graphs also show:
+
+- **Disk:** read/write operations per second (IOPS) and mean time per
+  completed read/write in milliseconds. With no completions, latency is
+  unknown. Linux also reports the percentage of time the disk was busy.
+  macOS reports request times, which can overlap, but not busy time.
+- **Network:** packets per second and cumulative errors and drops, each
+  in RX/TX order, plus administrative state, MTU and reported speed in
+  Mbps. An interface marked up need not have a working connection.
+
 The overview shows space on `/` (on macOS, the writable `Data` volume
 when present). Press `d`, then `f` to see local mounts, fullest first.
 Free space is what an ordinary user can allocate. The used percentage
