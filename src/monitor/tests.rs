@@ -914,6 +914,91 @@ fn process_detail_shows_cpu_and_ram_history_when_there_is_room() {
     );
 }
 
+#[test]
+fn overview_footer_keeps_quit_whole_across_spacing_changes() {
+    let app = App::default();
+    for width in [87, 88, 89, 99, 100] {
+        let rows = draw(&app, width, 9);
+        let footer = rows.last().unwrap().trim_end();
+        assert!(
+            footer.ends_with(" q") || footer.ends_with(" q quit"),
+            "{footer}"
+        );
+    }
+}
+
+#[test]
+fn narrow_process_heading_keeps_sort_direction_with_large_counts() {
+    let mut app = App::default();
+    let mut sample = reading(Instant::now(), None, vec![process(17, "worker", 10.)]);
+    sample.data.total_processes = 12345;
+    app.observe(sample);
+    for c in ['/', 'w'] {
+        key(&mut app, KeyCode::Char(c));
+    }
+    key(&mut app, KeyCode::Enter);
+    app.sort = SortKey::Write;
+    for c in ['t', 'p', 'r'] {
+        key(&mut app, KeyCode::Char(c));
+    }
+    for width in [24, 45, 24] {
+        let rows = draw(&app, width, 9);
+        let heading = rows.iter().find(|row| row.starts_with("Paused")).unwrap();
+        assert!(
+            heading.contains("1/12345") && heading.ends_with("Write ↑"),
+            "{heading}"
+        );
+    }
+}
+
+#[test]
+fn grouped_cpu_scroll_range_survives_phone_resize() {
+    let mut app = App::default();
+    let mut sample = reading(Instant::now(), Some(100.), vec![]);
+    sample
+        .history
+        .set_cpus((0..16).map(|i| (format!("cpu{i}"), Some(100.))).collect());
+    sample.cpu_sensors.groups = Some(super::cpu_sensors::Groups {
+        performance: (0..12).collect(),
+        efficiency: (12..16).collect(),
+    });
+    sample.cpu_sensors.performance_mhz = Some(3500);
+    app.observe(sample);
+    key(&mut app, KeyCode::Char('c'));
+    for width in [24, 30, 45, 24] {
+        let rows = draw(&app, width, 9);
+        let heading = rows.iter().find(|row| row.contains("3500MHz")).unwrap();
+        assert!(
+            heading.contains("100.0%") && heading.ends_with("1–1/12"),
+            "{heading}"
+        );
+    }
+}
+
+#[test]
+fn long_command_keeps_pid_and_scroll_position_at_phone_width() {
+    let mut app = App::default();
+    let now = Instant::now();
+    let sample = |at| reading(at, None, vec![process(1234567, "worker", 10.)]);
+    app.observe(sample(now));
+    key(&mut app, KeyCode::Enter);
+    let mut updated = sample(now + Duration::from_secs(1));
+    updated.command = Some(CommandReading {
+        threads: None,
+        target: app.command_target().unwrap().clone(),
+        args: Some(vec!["x".repeat(3000)]),
+    });
+    app.observe(updated);
+    let (_, end) = draw_with_scroll(&app, 24, 9);
+    assert!(app.scroll(KeyEvent::new(KeyCode::End, KeyModifiers::NONE), end));
+    let rows = draw(&app, 24, 9);
+    assert!(
+        rows[1].contains("1234567") && rows[1].ends_with(&format!("/{}", end + 4)),
+        "{}",
+        rows[1]
+    );
+}
+
 fn draw(app: &App, width: u16, height: u16) -> Vec<String> {
     draw_with_scroll(app, width, height).0
 }

@@ -20,24 +20,16 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) -> u
     let table = app.table();
     let data = table.map(|(data, _)| data);
     let count = app.visible.len();
-    let label = if app.paused.is_some() {
-        if app.tree.enabled {
-            "Paused tree"
-        } else {
-            "Paused"
-        }
-    } else if app.tree.enabled {
-        "Tree"
-    } else {
-        "Processes"
+    let (label, short) = match (app.paused.is_some(), app.tree.enabled) {
+        (true, true) => ("Paused tree", "Paused T"),
+        (true, false) => ("Paused", "Paused"),
+        (false, true) => ("Tree", "Tree"),
+        (false, false) => ("Processes", "Procs"),
     };
-    let displayed = if app.filter.is_empty() && !app.tree.enabled {
-        data.map_or_else(
-            || label.into(),
-            |d| format!("{label} {}", d.total_processes),
-        )
+    let counts = if app.filter.is_empty() && !app.tree.enabled {
+        data.map_or_else(String::new, |d| format!(" {}", d.total_processes))
     } else {
-        format!("{label} {count}/{}", data.map_or(0, |d| d.total_processes))
+        format!(" {count}/{}", data.map_or(0, |d| d.total_processes))
     };
     let sort = match (app.sort, app.reversed) {
         (SortKey::Cpu, false) => "CPU ↓",
@@ -50,6 +42,15 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) -> u
         (SortKey::Write, true) => "Write ↑",
         (_, false) => "PID ↑",
         (_, true) => "PID ↓",
+    };
+    // Keep the sort direction visible even when filtering a large process tree.
+    let room = usize::from(heading.width) - sort.width() - 1;
+    let displayed = if label.len() + counts.len() <= room {
+        format!("{label}{counts}")
+    } else if short.len() + counts.len() <= room {
+        format!("{short}{counts}")
+    } else {
+        format!("{short} {count}")
     };
     title(frame, heading, &displayed, sort, BOLD);
 

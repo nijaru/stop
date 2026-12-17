@@ -765,7 +765,7 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool, scrollable: 
             "↑↓ / ↵ d/n g c ? help q"
         };
         vec![Line::styled(shortcuts, MUTED)]
-    } else if width < 88 {
+    } else if width < 89 {
         let shortcuts = if gpu::busiest(app).is_some() {
             "↑↓ /find ↵info t d/n g c v GPU ? q"
         } else {

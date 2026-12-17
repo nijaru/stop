@@ -161,13 +161,16 @@ pub(super) fn render(frame: &mut Frame, area: Rect, detail: Detail<'_>, app: &Ap
     } else {
         String::new()
     };
-    title(
-        frame,
-        heading,
-        &format!("Process {}", record.pid),
-        &suffix,
-        BOLD,
-    );
+    let mut label = format!("Process {}", record.pid);
+    if label.len() + suffix.width() >= width {
+        label = format!("PID {}", record.pid);
+    }
+    let suffix = if label.len() + suffix.width() >= width {
+        format!("{}/{}", offset + height, lines.len())
+    } else {
+        suffix
+    };
+    title(frame, heading, &label, &suffix, BOLD);
     frame.render_widget(
         Paragraph::new(
             lines

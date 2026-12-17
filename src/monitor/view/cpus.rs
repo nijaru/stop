@@ -310,13 +310,6 @@ pub(super) fn render(
                     .sum::<Option<u64>>()?;
                 Some((sum / indices.len() as u64) as u32)
             });
-            let mut caption = format!("{label}  {usage}");
-            if let Some(n) = clock {
-                if list.width < 30 {
-                    caption = format!("{}  {usage}", &label[..1]);
-                }
-                caption.push_str(&format!("  {n}MHz"));
-            }
             if framed && y > list.y {
                 // Reuse the second heading as a divider instead of taking
                 // a row from either group's histories.
@@ -333,10 +326,20 @@ pub(super) fn render(
                     indices.len()
                 )
             };
+            let reserved = range.chars().count() + usize::from(!range.is_empty());
+            let room = usize::from(list.width).saturating_sub(reserved);
+            let clock = clock.map(|n| format!("{n}MHz")).unwrap_or_default();
+            let caption = [
+                format!("{label}  {usage}  {clock}"),
+                format!("{} {usage} {clock}", &label[..1]),
+            ]
+            .into_iter()
+            .find(|s| s.trim_end().chars().count() <= room)
+            .unwrap_or_else(|| format!("{} {usage}", &label[..1]));
             title(
                 frame,
                 Rect::new(list.x, y, list.width, 1),
-                &caption,
+                caption.trim_end(),
                 &range,
                 BOLD,
             );
