@@ -672,10 +672,7 @@ fn process_detail_shows_cpu_and_ram_history_when_there_is_room() {
         .lines()
         .find(|line| line.starts_with("CPU ") && line.chars().any(braille))
         .unwrap();
-    assert!(
-        cpu_line.contains('▁') || cpu_line.chars().any(braille),
-        "{cpu_line}"
-    );
+    assert!(!cpu_line.contains('▁'), "{cpu_line}");
     let ram_line = portrait
         .lines()
         .find(|line| line.starts_with("RAM "))
@@ -1077,7 +1074,9 @@ fn gpu_sparkline_keeps_its_columns_when_usage_changes() {
     let mut timeline = Timeline::default();
     let now = Instant::now();
     let mut first_column = None;
-    for (tick, busy) in [Some(9), Some(25), Some(100), None].into_iter().enumerate() {
+    // Fill the minute so the first measured column marks the plot boundary.
+    let samples = std::iter::repeat_n(Some(9), 59).chain([Some(9), Some(25), Some(100), None]);
+    for (tick, busy) in samples.enumerate() {
         let mut sample = reading(now + Duration::from_secs(tick as u64), None, vec![]);
         *sample.history.graphics_mut() = GpuReading::Devices(vec![Gpu {
             id: Some("apple".into()),
@@ -1087,6 +1086,9 @@ fn gpu_sparkline_keeps_its_columns_when_usage_changes() {
             engines: vec![],
         }]);
         timeline.observe(&mut app, sample);
+        if tick < 59 {
+            continue;
+        }
         // Leave enough columns for one history bin per second.
         let screen = draw(&app, 48, 12);
         let meter_row = screen
@@ -1097,7 +1099,7 @@ fn gpu_sparkline_keeps_its_columns_when_usage_changes() {
         assert!(screen.last().unwrap().contains("v GPU") && !row.contains("VRAM"));
         let memory = &screen[meter_row + 1];
         assert!(memory.starts_with("Shared system memory") && memory.contains("Apple M3 Max"));
-        let first = row.chars().position(|cell| cell == '▁' || braille(cell));
+        let first = row.chars().position(braille);
         assert!(first.is_some() && row.contains(braille), "{row}");
         assert_eq!(*first_column.get_or_insert(first), first);
         let plot = row;
@@ -1167,7 +1169,7 @@ fn stacked_histories_put_the_same_samples_in_the_same_columns() {
                 assert!(!rows[heading].contains(braille));
                 let baseline = &rows[heading + plot_height - 1];
                 assert!(
-                    baseline.starts_with('▁') && baseline.ends_with(braille),
+                    baseline.starts_with(' ') && baseline.ends_with(braille),
                     "{baseline}"
                 );
             } else {
@@ -1238,7 +1240,11 @@ fn memory_traces_share_the_timeline_and_preserve_gaps() {
     let mut app = App::default();
     let mut history = History::default();
     let start = Instant::now();
-    for (i, total) in [4, 0, 8].into_iter().enumerate() {
+    for (i, total) in [4, 0, 8]
+        .into_iter()
+        .chain(std::iter::repeat_n(64, 60))
+        .enumerate()
+    {
         let at = start + Duration::from_secs(i as u64);
         let mut sample = reading(at, Some(25.), vec![]);
         sample.memory.cached = (i != 1).then_some(4 << 30);
@@ -1256,15 +1262,17 @@ fn memory_traces_share_the_timeline_and_preserve_gaps() {
         );
         sample.history = history.clone();
         app.observe(sample);
+        if i == 2 {
+            assert_eq!(
+                &app.peaks(Metric::Swap, 60)[57..],
+                &[Some(50.), None, Some(25.)]
+            );
+            assert_eq!(
+                &app.peaks(Metric::Cache, 60)[57..],
+                &[Some(25.), None, Some(25.)]
+            );
+        }
     }
-    assert_eq!(
-        &app.peaks(Metric::Swap, 60)[57..],
-        &[Some(50.), None, Some(25.)]
-    );
-    assert_eq!(
-        &app.peaks(Metric::Cache, 60)[57..],
-        &[Some(25.), None, Some(25.)]
-    );
     for (w, h) in [(45, 37), (140, 40), (24, 9), (45, 37)] {
         let rows = draw(&app, w, h);
         for label in ["Swap", "Cache"] {
@@ -1284,20 +1292,23 @@ fn memory_traces_share_the_timeline_and_preserve_gaps() {
         for width in [45, 96, 140] {
             let rows = draw(&app, width, 40);
             let bounds = |line: &str| {
-                let is_plot = |c: char| c == '▁' || braille(c);
-                let through_plot = line.trim_end_matches(|c| !is_plot(c));
-                let start = through_plot.trim_end_matches(is_plot).chars().count();
+                let through_plot = line.trim_end_matches(|c| !braille(c));
+                let start = through_plot.trim_end_matches(braille).chars().count();
                 (start, through_plot.chars().count())
             };
             let cache = rows
                 .iter()
-                .position(|row| row.contains("Cache") && row.contains('▁'))
+                .position(|row| row.contains("Cache") && row.contains(braille))
                 .unwrap();
             let swap = rows[..cache]
                 .iter()
                 .rposition(|row| row.contains("Swap"))
                 .unwrap();
-            let ram = rows[..swap].iter().rfind(|row| row.contains('▁')).unwrap();
+            // Swap stays in the bottom dot during the final minute.
+            let ram = rows[..swap]
+                .iter()
+                .rfind(|row| row.contains(braille))
+                .unwrap();
             assert_eq!(
                 bounds(ram),
                 bounds(&rows[cache]),
@@ -1748,7 +1759,7 @@ fn single_row_sparkline_packs_two_readings_and_distinguishes_zero_from_missing()
     let start = Instant::now();
     timeline.observe(&mut app, reading(start, None, vec![]));
     let graph = |app: &App| draw(app, 24, 9)[1].chars().skip(12).collect::<String>();
-    assert_eq!(graph(&app), "▁".repeat(12));
+    assert_eq!(graph(&app), " ".repeat(12));
     timeline.observe(
         &mut app,
         reading(start + Duration::from_secs(1), Some(0.0), vec![]),
@@ -2113,7 +2124,7 @@ fn wide_tables_keep_metrics_together_and_distinguish_long_helper_names() {
                 .any(|row| row.contains("PID   60s   CPU%     RAM NAME"))
         );
         assert!(
-            rows.iter().any(|row| row.contains("▁▁▁▁⢀   30.0")),
+            rows.iter().any(|row| row.contains("    ⢀   30.0")),
             "{width}"
         );
         for (metric, role) in [
@@ -2244,9 +2255,12 @@ fn process_styles_mark_the_sort_and_selection_without_relying_on_color() {
         assert_eq!(busy_cpu != Color::Reset, color);
         assert_eq!(busy_ram != Color::Reset, color);
         assert_eq!(busy_cpu != busy_ram, color);
-        let trace = busy.iter().rposition(|cell| cell.symbol() == "▁").unwrap();
-        assert!(busy[trace].modifier.contains(Modifier::DIM));
-        assert_eq!(busy[trace + 1].fg, busy_cpu);
+        let trace = busy
+            .iter()
+            .position(|cell| cell.symbol().contains(braille))
+            .unwrap();
+        assert_eq!(busy[trace - 1].symbol(), " ");
+        assert_eq!(busy[trace].fg, busy_cpu);
         let chosen = row(buffer, "chosen");
         let marker = chosen.iter().position(|cell| cell.symbol() == "›").unwrap();
         let gap = marker

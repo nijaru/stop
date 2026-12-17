@@ -1,26 +1,81 @@
-//! Use the terminal's normal and bright ANSI colors without assuming a background.
+//! Dashboard accents. Resolve terminal capabilities once, without querying the TTY.
+use std::sync::LazyLock;
+
 use ratatui::style::{Color, Style};
 
 use super::MUTED;
 
-#[derive(Clone, Copy)]
-pub(super) struct Accent(Color, Color);
+type Rgb = [u8; 3];
 
-pub(super) const CPU: Accent = Accent(Color::Cyan, Color::LightCyan);
-pub(super) const RAM: Accent = Accent(Color::Magenta, Color::LightMagenta);
-pub(super) const GPU: Accent = Accent(Color::Green, Color::LightGreen);
-pub(super) const READ: Accent = Accent(Color::Yellow, Color::LightYellow);
-pub(super) const WRITE: Accent = Accent(Color::Red, Color::LightRed);
-pub(super) const RX: Accent = GPU;
-pub(super) const TX: Accent = Accent(Color::Blue, Color::LightBlue);
+#[derive(Clone, Copy)]
+enum Depth {
+    Ansi,
+    Indexed,
+    Truecolor,
+}
+
+static DEPTH: LazyLock<Depth> = LazyLock::new(|| {
+    // SSH often forwards TERM but not COLORTERM.
+    let term = std::env::var("TERM").unwrap_or_default();
+    let colorterm = std::env::var("COLORTERM").unwrap_or_default();
+    depth(&term, &colorterm, crossterm::style::available_color_count())
+});
+
+fn depth(term: &str, colorterm: &str, count: u16) -> Depth {
+    if count > 256
+        || term == "xterm-ghostty"
+        || term.ends_with("-direct")
+        || colorterm.eq_ignore_ascii_case("truecolor")
+        || colorterm.eq_ignore_ascii_case("24bit")
+    {
+        Depth::Truecolor
+    } else if count == 256 || term.contains("256color") {
+        Depth::Indexed
+    } else {
+        Depth::Ansi
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Accent([Color; 2], [Rgb; 2]);
+
+pub(super) const CPU: Accent = Accent(
+    [Color::Cyan, Color::LightCyan],
+    [[70, 145, 220], [95, 215, 255]],
+);
+pub(super) const RAM: Accent = Accent(
+    [Color::Magenta, Color::LightMagenta],
+    [[155, 110, 220], [215, 175, 255]],
+);
+pub(super) const GPU: Accent = Accent(
+    [Color::Green, Color::LightGreen],
+    [[40, 180, 155], [95, 255, 135]],
+);
+pub(super) const READ: Accent = Accent(
+    [Color::Yellow, Color::LightYellow],
+    [[255, 145, 50], [255, 215, 95]],
+);
+pub(super) const WRITE: Accent = Accent(
+    [Color::Red, Color::LightRed],
+    [[210, 75, 110], [255, 135, 95]],
+);
+pub(super) const RX: Accent = Accent(
+    [Color::Green, Color::LightGreen],
+    [[35, 180, 155], [95, 215, 175]],
+);
+pub(super) const TX: Accent = Accent(
+    [Color::Blue, Color::LightBlue],
+    [[100, 110, 220], [135, 175, 255]],
+);
 
 impl Accent {
     pub fn gradient(self, enabled: bool) -> Gradient {
-        Gradient(enabled.then_some(self))
+        Gradient(enabled.then(|| (self, *DEPTH)))
     }
 
+    // Paired traces use color for identity, not magnitude.
     pub fn direction(self, enabled: bool) -> Gradient {
-        Gradient::solid(self.1, enabled)
+        Accent([self.0[1]; 2], [self.1[1]; 2]).gradient(enabled)
     }
 
     pub fn style(self, enabled: bool) -> Style {
@@ -33,48 +88,82 @@ impl Accent {
 }
 
 pub(super) fn swap(enabled: bool) -> Gradient {
-    Gradient::solid(RAM.0, enabled)
+    Accent([RAM.0[0]; 2], [RAM.1[0]; 2]).gradient(enabled)
 }
 
 pub(super) fn cache(enabled: bool) -> Gradient {
-    Gradient::solid(TX.1, enabled)
+    TX.direction(enabled)
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Gradient(Option<Accent>);
+pub(super) struct Gradient(Option<(Accent, Depth)>);
 
 impl Gradient {
-    // Paired traces use color for identity, not magnitude.
-    fn solid(color: Color, enabled: bool) -> Self {
-        Accent(color, color).gradient(enabled)
-    }
-
     pub fn at(self, level: f32, age: f32) -> Style {
-        let Some(Accent(normal, bright)) = self.0 else {
+        let Some((Accent(ansi, [low, high]), depth)) = self.0 else {
             return Style::new();
         };
-        let style = if age > 0.5 { MUTED } else { Style::new() };
-        style.fg(if level >= 0.5 { bright } else { normal })
+        if matches!(depth, Depth::Ansi) {
+            let style = if age > 0.5 { MUTED } else { Style::new() };
+            return style.fg(ansi[usize::from(level >= 0.5)]);
+        }
+        let [r, g, b] = [0, 1, 2].map(|i| {
+            let start = f32::from(low[i]);
+            let value = start + (f32::from(high[i]) - start) * level;
+            (value * (1. - 0.4 * age)).round() as u8
+        });
+        let color = if matches!(depth, Depth::Truecolor) {
+            Color::Rgb(r, g, b)
+        } else {
+            // Nearest xterm cube channel: 0, 95, 135, 175, 215, 255.
+            let [r, g, b] = [r, g, b].map(|v| {
+                if v < 48 {
+                    0
+                } else {
+                    1 + v.saturating_sub(75) / 40
+                }
+            });
+            Color::Indexed(16 + 36 * r + 6 * g + b)
+        };
+        Style::new().fg(color)
     }
 }
 
 pub(super) fn cpu_levels(enabled: bool) -> &'static [Style; 6] {
-    const LOW: Style = MUTED.fg(CPU.0);
-    const NORMAL: Style = Style::new().fg(CPU.0);
-    const HIGH: Style = Style::new().fg(CPU.1);
-    static LEVELS: [Style; 6] = [LOW, LOW, NORMAL, HIGH, HIGH, HIGH];
+    static LEVELS: LazyLock<[Style; 6]> = LazyLock::new(|| {
+        let cpu = CPU.gradient(true);
+        std::array::from_fn(|i| {
+            let level = i as f32 / 5.;
+            cpu.at(level, 1. - level)
+        })
+    });
     static PLAIN: [Style; 6] = [Style::new(); 6];
     if enabled { &LEVELS } else { &PLAIN }
 }
 
 #[test]
-fn terminal_colors_follow_height_and_dim_old_samples_without_setting_a_background() {
-    use ratatui::style::Modifier;
+fn depth_uses_advertised_color_support_even_without_colorterm_over_ssh() {
+    assert!(matches!(depth("xterm-ghostty", "", 8), Depth::Truecolor));
+    assert!(matches!(
+        depth("xterm-256color", "TRUECOLOR", 8),
+        Depth::Truecolor
+    ));
+    assert!(matches!(depth("screen-256color", "", 256), Depth::Indexed));
+    assert!(matches!(depth("vt100", "", 8), Depth::Ansi));
+}
 
-    let cpu = CPU.gradient(true);
-    assert_eq!(cpu.at(0., 0.), Style::new().fg(Color::Cyan));
-    assert_eq!(cpu.at(1., 0.), Style::new().fg(Color::LightCyan));
-    assert_eq!(cpu.at(1., 1.), cpu.at(1., 0.).add_modifier(Modifier::DIM));
+#[test]
+fn height_and_age_vary_independently_without_setting_a_background() {
+    let rgb = Gradient(Some((CPU, Depth::Truecolor)));
+    assert_eq!(rgb.at(0., 0.), Style::new().fg(Color::Rgb(70, 145, 220)));
+    assert_eq!(rgb.at(0.5, 0.), Style::new().fg(Color::Rgb(83, 180, 238)));
+    assert_eq!(rgb.at(1., 1.), Style::new().fg(Color::Rgb(57, 129, 153)));
+    let indexed = Gradient(Some((CPU, Depth::Indexed)));
+    assert!(matches!(indexed.at(1., 0.).fg, Some(Color::Indexed(_))));
+    assert_ne!(indexed.at(1., 0.), indexed.at(1., 1.));
+    let ansi = Gradient(Some((CPU, Depth::Ansi)));
+    assert_eq!(ansi.at(0., 1.), MUTED.fg(Color::Cyan));
+    assert_eq!(ansi.at(1., 0.), Style::new().fg(Color::LightCyan));
     assert_eq!(CPU.gradient(false).at(1., 1.), Style::new());
 }
 
@@ -91,7 +180,7 @@ fn paired_traces_keep_their_label_color_at_every_height() {
         ] {
             for level in [0., 0.5, 1.] {
                 assert_eq!(plot.at(level, 0.), label);
-                assert_eq!(plot.at(level, 1.).fg, label.fg);
+                assert_eq!(plot.at(level, 1.), plot.at(1., 1.));
             }
         }
     }

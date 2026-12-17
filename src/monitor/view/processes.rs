@@ -81,10 +81,8 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) -> u
                     100.0,
                 );
                 for (x, symbol) in line.chars().enumerate() {
-                    let style = if selected {
+                    let style = if selected || symbol == ' ' {
                         Style::new()
-                    } else if symbol == super::graph::TRACK {
-                        MUTED
                     } else {
                         trace_shades[1 + x * 5 / usize::from(trace.width)]
                     };

@@ -10,7 +10,6 @@ use super::super::state::{App, HISTORY_SECS, History, Metric};
 use super::{BOLD, MUTED, across, compact_bytes, cpus, measurement, palette, title_line, top};
 
 const SCALE_WIDTH: u16 = 6;
-pub(super) const TRACK: char = '▁';
 pub(super) const INLINE_LABEL_WIDTH: u16 = 12;
 
 #[derive(Clone, Copy)]
@@ -543,7 +542,7 @@ pub(super) fn sparkline(
     columns(&values, width, 1)
         .map(|(left, right)| {
             if left == 0 && right == 0 {
-                TRACK
+                ' '
             } else {
                 braille(left, right)
             }
@@ -575,8 +574,6 @@ pub(super) fn paint(
                 };
                 cell.set_char(braille(left, right))
                     .set_style(gradient.at(level, age));
-            } else if row == height - 1 {
-                cell.set_char(TRACK).set_style(MUTED);
             }
         }
     }

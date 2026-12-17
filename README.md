@@ -64,8 +64,8 @@ look up keys without leaving the current view.
 | Ctrl-C | Quit from any view |
 
 The CPU and RAM graphs show the last minute, with newer data to the right.
-They use a fixed 0–100% scale and keep peaks when space is tight. A faint
-track marks missing readings; a filled dot at the baseline is a measured
+They use a fixed 0–100% scale and keep peaks when space is tight. Missing
+readings leave a gap. A dot at the baseline marks a measured
 zero or very low usage. On wide screens, framed panels separate the charts,
 I/O, and process list. The CPU and RAM panels show the past minute’s peak
 when there’s room. The RAM panel shows used and total memory. On Linux,
@@ -114,10 +114,11 @@ or the process’s peak, whichever is higher. A dash means stop couldn’t
 verify the process’s identity. On desktop, CPU and RAM values use the
 same colors as their charts.
 
-stop uses your terminal’s ANSI palette and leaves the background alone.
-CPU, GPU, and RAM graphs use normal and bright colors to show height.
-Swap, cache, and I/O traces keep the same color as their labels. Older
-samples are dimmed. Set `NO_COLOR=1` for monochrome.
+CPU, GPU, and RAM graphs use brighter colors higher up and dim older
+samples toward the left. Swap, cache, and I/O use one hue per trace.
+stop uses smooth gradients on truecolor terminals, approximates them with
+256 colors where available, and otherwise uses your terminal’s ANSI palette.
+It leaves the background alone. Set `NO_COLOR=1` for monochrome.
 
 The process tree uses parent relationships from the current snapshot.
 Sorting ranks siblings; filtering keeps matching processes and their
