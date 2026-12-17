@@ -190,7 +190,7 @@ pub(super) fn render(
         return 0;
     };
     let cpus = reading.cpus();
-    let temps = &reading.temperatures;
+    let temps = &reading.cpu_sensors;
     let heat = temps.cores.iter().any(Option::is_some);
     let rows = usize::from(area.height - 1);
     let capacity = usize::from(area.width / COLUMN_WIDTH).max(1);
@@ -227,6 +227,8 @@ pub(super) fn render(
     let temp_width = if heat { 6 } else { 0 };
     let gap = if columns > 1 { 2 } else { 0 };
     let space = column_width - name_width - 8 - temp_width - gap;
+    let clocks = space >= 22 && temps.mhz.iter().any(Option::is_some);
+    let space = space - if clocks { 9 } else { 0 };
     let meter = if space >= 42 { (space / 3).min(24) } else { 0 };
     let width = space - meter - usize::from(meter > 0);
     let style = CPU.style(color);
@@ -263,6 +265,12 @@ pub(super) fn render(
                     .set_style(ink);
             }
             current += meter as u16 + 1;
+        }
+        if clocks {
+            let clock =
+                temps.mhz[index].map_or_else(|| "       —".into(), |n| format!("{n:>4} MHz"));
+            buf.set_string(current, baseline, clock, MUTED);
+            current += 9;
         }
         buf.set_string(current, baseline, text, BOLD);
         if heat {

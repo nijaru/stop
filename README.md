@@ -54,7 +54,7 @@ look up keys without leaving the current view.
 | `t` | Toggle the process tree; ← folds a branch or goes to its parent, → opens it or goes to its first child |
 | Enter | Inspect the selected process, command, runtime, and thread count; ↑ / ↓ scrolls |
 | `g` | Expand CPU and RAM history and show host details and swap |
-| `c` | Show logical CPU histories, usage and available temperatures; ↑ / ↓ scrolls |
+| `c` | Show logical CPU histories, usage, clocks and temperatures where available; ↑ / ↓ scrolls |
 | `v` | Show history, memory, and available engine counters for each GPU |
 | `d` / `n` | Open disk or network activity; ↑ / ↓ selects a device, `a` shows all |
 | `f` in disk activity | Show filesystem capacity; ↑ / ↓ selects a mount |
@@ -83,6 +83,9 @@ If all CPU histories won’t fit, a grid shows current loads instead.
 Press `c` or `v` from the overview or graphs for full-screen CPU or GPU
 details. Going back returns to the view you came from.
 `Swap` shows how much swap is in use. Press `g` to see the allocated size too.
+On Linux, the RAM breakdown adds `PSI10` when space and kernel support allow.
+It’s the 10-second average percentage of time at least one task was stalled
+waiting for memory, not the percentage of RAM in use.
 
 The CPU strip shows current usage by logical CPU. A dot means idle and a
 dash means unavailable. When there are more CPUs than bars, each bar shows
@@ -94,7 +97,9 @@ height. Wide terminals also show a meter for current load.
 The graph view and wide overview also show the host name, uptime, and
 1-, 5-, and 15-minute load averages.
 
-On Linux, the CPU page reads temperatures from supported hardware monitors.
+On Linux, the CPU page shows each logical CPU’s driver-reported frequency
+(`scaling_cur_freq`) when there’s room. This can be the requested frequency
+rather than a measured clock. Temperatures come from hardware monitors.
 `Pkg` shows the hottest reported Intel package or AMD die. Intel threads
 on the same physical core share a temperature. A dash marks a missing
 reading. Without supported sensors, including on macOS, the page uses

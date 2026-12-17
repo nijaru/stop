@@ -2,6 +2,7 @@
 //! and the history timeline, so a stalled terminal cannot drop observations.
 
 mod activity;
+mod cpu_sensors;
 mod gpu;
 mod host;
 #[cfg(target_os = "macos")]
@@ -10,7 +11,6 @@ mod state;
 mod storage;
 #[cfg(test)]
 mod tests;
-mod thermal;
 mod tree;
 mod view;
 
@@ -114,8 +114,8 @@ fn collect(
             .iter()
             .map(|cpu| (cpu.name().to_owned(), load(cpu)))
             .collect();
-        let temperatures = if matches!(view, ViewRequest::Cpus) {
-            thermal::sample(&cpus)
+        let cpu_sensors = if matches!(view, ViewRequest::Cpus) {
+            cpu_sensors::sample(&cpus)
         } else {
             Default::default()
         };
@@ -142,7 +142,7 @@ fn collect(
             at,
             data,
             host,
-            temperatures,
+            cpu_sensors,
             command,
             memory,
             filesystems: capacity.clone(),

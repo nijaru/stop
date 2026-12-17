@@ -27,6 +27,7 @@ pub(super) struct Memory {
     /// Linux MemAvailable or macOS free pages, in bytes. The UI distinguishes them.
     pub available: Option<u64>,
     pub cached: Option<u64>,
+    pub pressure_avg10: Option<f32>,
     pub swap: Option<Swap>,
 }
 

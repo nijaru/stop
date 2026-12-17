@@ -1,21 +1,22 @@
-//! Current CPU temperatures, sampled only while the CPU page is open.
+//! Current CPU clocks and temperatures, sampled only while the CPU page is open.
 
 use super::state::CpuReadings;
 
 #[derive(Default)]
-pub(super) struct Temperatures {
+pub(super) struct Sensors {
     /// Hottest observed package or die, never substituted for a core sensor.
     pub package: Option<i32>,
     pub cores: Vec<Option<i32>>,
+    pub mhz: Vec<Option<u32>>,
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(super) fn sample(_: &CpuReadings) -> Temperatures {
-    Temperatures::default()
+pub(super) fn sample(_: &CpuReadings) -> Sensors {
+    Sensors::default()
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn sample(cpus: &CpuReadings) -> Temperatures {
+pub(super) fn sample(cpus: &CpuReadings) -> Sensors {
     linux::read(std::path::Path::new("/sys"), cpus)
 }
 
@@ -34,8 +35,22 @@ mod linux {
             .then(|| (milli as f64 / 1000.0).round() as i32)
     }
 
-    pub(super) fn read(sys: &Path, cpus: &CpuReadings) -> Temperatures {
-        let mut result = Temperatures::default();
+    pub(super) fn read(sys: &Path, cpus: &CpuReadings) -> Sensors {
+        let mhz = cpus
+            .iter()
+            .map(|(name, _)| {
+                let id = name.strip_prefix("cpu")?.parse::<u32>().ok()?;
+                let path = sys.join(format!(
+                    "devices/system/cpu/cpu{id}/cpufreq/scaling_cur_freq"
+                ));
+                let khz = fs::read_to_string(path).ok()?.trim().parse::<u32>().ok()?;
+                (1_000..10_000_000).contains(&khz).then_some(khz / 1000)
+            })
+            .collect();
+        let mut result = Sensors {
+            mhz,
+            ..Default::default()
+        };
         let mut sensors = HashMap::new();
         let Ok(devices) = fs::read_dir(sys.join("class/hwmon")) else {
             return result;
@@ -120,6 +135,11 @@ mod linux {
     fn topology_maps_siblings_and_separates_sockets() {
         let root = std::env::temp_dir().join(format!("stop-thermal-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
+        let clocks = root.join("devices/system/cpu/cpu2/cpufreq");
+        fs::create_dir_all(&clocks).unwrap();
+        fs::write(clocks.join("scaling_cur_freq"), "3750123\n").unwrap();
+        let cpus = (0..4).map(|i| (format!("cpu{i}"), None)).collect();
+        assert_eq!(read(&root, &cpus).mhz, [None, None, Some(3750), None]);
         for socket in 0..2 {
             let dir = root.join(format!("class/hwmon/hwmon{socket}"));
             fs::create_dir_all(&dir).unwrap();
@@ -139,7 +159,6 @@ mod linux {
             fs::write(dir.join("core_id"), "7").unwrap();
             fs::write(dir.join("physical_package_id"), (cpu / 2).to_string()).unwrap();
         }
-        let cpus = (0..4).map(|i| (format!("cpu{i}"), None)).collect();
         let temps = read(&root, &cpus);
         fs::remove_dir_all(&root).unwrap();
         assert_eq!(temps.package, Some(72));

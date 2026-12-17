@@ -20,7 +20,7 @@ pub(super) struct Reading {
     pub at: Instant,
     pub data: Collection,
     pub host: Host,
-    pub temperatures: super::thermal::Temperatures,
+    pub cpu_sensors: super::cpu_sensors::Sensors,
     pub command: Option<CommandReading>,
     pub memory: Memory,
     pub filesystems: Filesystems,

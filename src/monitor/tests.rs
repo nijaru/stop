@@ -70,7 +70,7 @@ fn reading(at: Instant, cpu: Option<f32>, processes: Vec<ProcessInfo>) -> Readin
     Reading {
         at,
         host: Default::default(),
-        temperatures: Default::default(),
+        cpu_sensors: Default::default(),
         command: None,
         filesystems: Filesystems::Unavailable,
         memory: Default::default(),
@@ -816,8 +816,9 @@ fn cpu_history_precedes_focus_and_follows_names_across_reordering() {
     {
         let mut sample = reading(now + Duration::from_secs(second as u64), Some(50.0), vec![]);
         sample.history.set_cpus(loads);
-        sample.temperatures.package = Some(81);
-        sample.temperatures.cores = vec![Some(72), None];
+        sample.cpu_sensors.package = Some(81);
+        sample.cpu_sensors.mhz = vec![Some(3750), None];
+        sample.cpu_sensors.cores = vec![Some(72), None];
         timeline.observe(&mut app, sample);
     }
     key(&mut app, KeyCode::Char('g'));
@@ -827,6 +828,7 @@ fn cpu_history_precedes_focus_and_follows_names_across_reordering() {
     let phone = draw(&app, 45, 37);
     assert!(phone[0].contains("60s") && phone[1].contains("Pkg 81°C"));
     assert!(phone[2].contains(braille) && phone[18].starts_with("cpu1"));
+    assert!(phone[18].contains("3750 MHz"));
     assert!(phone[18].ends_with("100.0%  72°C"), "{phone:?}");
     assert!(phone[35].starts_with("cpu0") && phone[35].ends_with('—'));
     let tiny = draw(&app, 24, 4);
@@ -1397,6 +1399,7 @@ fn memory_footer_keeps_cache_when_values_gain_digits() {
         let mut sample = reading(Instant::now(), Some(25.), vec![]);
         sample.memory.available = Some(n << 20);
         sample.memory.cached = Some(89 << 30);
+        sample.memory.pressure_avg10 = Some(3.2);
         sample.memory.swap = Some(Swap {
             used: 99 << 20,
             total: 1 << 30,
@@ -1404,6 +1407,8 @@ fn memory_footer_keeps_cache_when_values_gain_digits() {
         app.observe(sample);
         let screen = draw(&app, 32, 37).join("\n");
         assert!(screen.contains("Cache 89.0G Swap 99.0M"), "{screen}");
+        assert!(!screen.contains("PSI10"));
+        assert!(draw(&app, 55, 37).join("\n").contains("PSI10 3.2%"));
     }
 }
 

@@ -200,6 +200,12 @@ pub(super) fn memory_line(
         line.push_span(Span::styled(format!("{} ", labels[i]), style));
         line.push_span(format!("{value:<5}"));
     }
+    if let Some(pressure) = memory.pressure_avg10
+        && line.width() + " PSI10 100.0%".len() <= width
+    {
+        line.push_span(Span::styled(" PSI10 ", MUTED));
+        line.push_span(format!("{pressure:.1}%"));
+    }
     frame.render_widget(Paragraph::new(line), area);
 }
 

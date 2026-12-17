@@ -126,8 +126,38 @@ fn mount_space(path: &OsStr, id: &str) -> Result<Option<Space>, NotDirectoryMoun
 }
 
 pub(in crate::monitor) fn memory() -> Memory {
-    fs::read_to_string("/proc/meminfo")
-        .map_or_else(|_| Memory::default(), |info| parse_memory(&info))
+    let mut memory = fs::read_to_string("/proc/meminfo")
+        .map_or_else(|_| Memory::default(), |info| parse_memory(&info));
+    memory.pressure_avg10 = fs::read_to_string("/proc/pressure/memory")
+        .ok()
+        .and_then(|raw| pressure(&raw));
+    memory
+}
+
+fn pressure(raw: &str) -> Option<f32> {
+    let some = raw.lines().find_map(|line| line.strip_prefix("some "))?;
+    let value = some
+        .split_ascii_whitespace()
+        .find_map(|s| s.strip_prefix("avg10="))?
+        .parse()
+        .ok()?;
+    (0.0..=100.0).contains(&value).then_some(value)
+}
+
+#[test]
+fn pressure_requires_valid_some_avg10() {
+    assert_eq!(
+        pressure("full avg10=1.0\nsome avg60=2.0 avg10=0.00"),
+        Some(0.0)
+    );
+    for bad in [
+        "full avg10=1",
+        "some avg100=10",
+        "some avg10=NaN",
+        "some avg10=101",
+    ] {
+        assert_eq!(pressure(bad), None);
+    }
 }
 
 fn parse_memory(info: &str) -> Memory {
@@ -151,6 +181,7 @@ fn parse_memory(info: &str) -> Memory {
     Memory {
         available: bytes("MemAvailable:"),
         cached: bytes("Cached:"),
+        pressure_avg10: None,
         swap,
     }
 }
