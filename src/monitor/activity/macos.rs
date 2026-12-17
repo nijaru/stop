@@ -8,10 +8,10 @@ use crate::monitor::io_kit::{Entries, IoObject, dictionary_number};
 
 use super::{CounterReading, Counters, Id, Interface, Statistics};
 
-fn bsd_name(driver: &IoObject) -> Option<String> {
+fn named_media(driver: &IoObject) -> Option<(String, IoObject)> {
     driver.children()?.find_map(|media| {
         let name = media.property("BSD Name")?.downcast::<CFString>().ok()?;
-        Some(name.to_string())
+        Some((name.to_string(), media))
     })
 }
 
@@ -21,17 +21,19 @@ pub(super) fn disks() -> Option<CounterReading> {
     for driver in entries.by_ref() {
         // Only drivers with a named media child represent attached disks; APFS
         // volumes and partitions are not independently summed with the driver.
-        let Some(name) = bsd_name(&driver) else {
+        let Some((name, media)) = named_media(&driver) else {
             continue;
         };
-        let id = driver.id()?;
+        // A removable drive can retain its driver and reuse the BSD name
+        // across media changes, even when driver counters keep increasing.
+        let id = Id(driver.id()?, Some(media.id()?));
         let stats = driver
             .property("Statistics")
             .and_then(|stats| stats.downcast::<CFDictionary>().ok());
         let counter = |key| u64::try_from(dictionary_number(stats.as_deref()?, key)?).ok();
         rows.push(Counters {
             name,
-            id: Id(id, None),
+            id,
             incoming: counter("Bytes (Read)"),
             outgoing: counter("Bytes (Write)"),
             stats: Statistics {

@@ -112,6 +112,8 @@ fn diagnostic_lines(resource: Resource, d: &Diagnostics, width: usize) -> Vec<Li
             |n| {
                 if n >= 999_999.5 {
                     format!("{n:.1e}")
+                } else if n > 0. && n < 0.005 {
+                    "<0.01".into()
                 } else if n > 0. && n < 10. {
                     format!("{n:.2}")
                 } else {
@@ -129,7 +131,13 @@ fn diagnostic_lines(resource: Resource, d: &Diagnostics, width: usize) -> Vec<Li
         ],
         Resource::Network => {
             let info = d.interface;
-            let count = |values: [Option<u64>; 2]| pair(values.map(|v| v.map(|n| n as f64)));
+            let count = |values: [Option<u64>; 2]| {
+                let [rx, tx] = values.map(|v| match v {
+                    Some(n @ 0..=999_999) => n.to_string(),
+                    _ => number(v.map(|n| n as f64)),
+                });
+                format!("{rx}/{tx}")
+            };
             let integer = |n: Option<u64>| n.map_or_else(|| "—".into(), |n| n.to_string());
             let state = match info.up {
                 Some(true) => "up",
@@ -371,6 +379,24 @@ fn accent(resource: Resource, incoming: bool) -> palette::Accent {
         (Resource::Network, true) => palette::RX,
         (Resource::Network, false) => palette::TX,
     }
+}
+
+#[test]
+fn diagnostics_distinguish_short_io_from_zero_and_show_whole_counts() {
+    let mut d = Diagnostics {
+        latency_ms: [Some(0.003), Some(0.)],
+        ..Default::default()
+    };
+    d.interface.errors = [Some(1), Some(9)];
+    let lines = |resource| {
+        diagnostic_lines(resource, &d, 24)
+            .into_iter()
+            .map(|line| line.to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert!(lines(Resource::Disk).contains("ms R/W <0.01/0"));
+    assert!(lines(Resource::Network).contains("Errors 1/9"));
 }
 
 fn rate(value: Option<f64>) -> String {

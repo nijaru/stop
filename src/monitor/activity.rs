@@ -164,6 +164,14 @@ impl Counters {
             && (0..2).all(|i| {
                 !decreased(self.stats.operations[i], before.stats.operations[i])
                     && !decreased(self.stats.time_ns[i], before.stats.time_ns[i])
+                    && !decreased(
+                        self.stats.interface.errors[i],
+                        before.stats.interface.errors[i],
+                    )
+                    && !decreased(
+                        self.stats.interface.drops[i],
+                        before.stats.interface.drops[i],
+                    )
             })
     }
 
@@ -429,6 +437,50 @@ mod tests {
         assert_ne!(reset.key, next.key);
         assert_eq!(reset.diagnostics.per_sec, [None, None]);
         assert_eq!(reset.diagnostics.busy_pct, None);
+    }
+
+    #[test]
+    fn new_media_at_the_same_driver_and_name_starts_a_fresh_series() {
+        let mut baseline = Baseline::default();
+        let start = Instant::now();
+        let mut observe = |t, media| {
+            let row = Counters::observed("disk2".into(), Id(7, Some(media)), t * 100, 0);
+            baseline
+                .observe(start + Duration::from_secs(t), sample(vec![row]))
+                .unwrap()
+        };
+        let first = observe(0, 10);
+        let changed = observe(1, 11);
+        assert_ne!(first.devices[0].key, changed.devices[0].key);
+        assert_eq!(changed.total.incoming, None);
+        assert_eq!(observe(2, 11).total.incoming, Some(100.));
+    }
+
+    #[test]
+    fn interface_counter_resets_break_continuity_even_when_bytes_increase() {
+        let mut baseline = Baseline::default();
+        let start = Instant::now();
+        let mut observe = |t, errors, drops| {
+            let mut row = record("en0", 1, t * 100, t * 200);
+            row.stats.interface.errors[0] = Some(errors);
+            row.stats.interface.drops[1] = Some(drops);
+            baseline
+                .observe(start + Duration::from_secs(t), sample(vec![row]))
+                .unwrap()
+                .devices
+                .remove(0)
+        };
+        let first = observe(0, 5, 9);
+        let reset = observe(1, 0, 10);
+        assert_ne!(reset.key, first.key);
+        assert_eq!(reset.rates.incoming, None);
+        assert_eq!(reset.diagnostics.interface.errors[0], Some(0));
+        let dropped = observe(2, 1, 0);
+        assert_ne!(dropped.key, reset.key);
+        assert_eq!(dropped.rates.outgoing, None);
+        let next = observe(3, 1, 0);
+        assert_eq!(next.key, dropped.key);
+        assert_eq!(next.rates.outgoing, Some(200.));
     }
 
     #[test]
