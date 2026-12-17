@@ -186,8 +186,10 @@ birth ID in the host PID namespace. SM readings need two consecutive
 samples of the same process while `v` is open. A dash means unknown,
 not zero.
 
-On Apple silicon, the I/O Registry can report device, renderer,
-and tiler utilization; those GPUs share system RAM. The page charts the
+On Apple silicon, the I/O Registry can report device, renderer and tiler
+utilization and the GPU’s use of shared system RAM. With a single GPU,
+stop also shows average GPU watts between samples when Apple’s private
+IOReport interface exposes GPU energy. The first sample sets a baseline. The page charts the
 counters each driver exposes, not individual GPU cores. Missing device
 readings show as a dash.
 

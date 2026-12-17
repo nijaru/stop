@@ -34,6 +34,7 @@ pub(super) struct Summary<'a> {
     name: &'a str,
     busy: Option<u8>,
     memory: Option<&'a Memory>,
+    power_mw: Option<u32>,
 }
 
 pub(super) fn busiest(app: &App) -> Option<Summary<'_>> {
@@ -53,6 +54,7 @@ pub(super) fn busiest(app: &App) -> Option<Summary<'_>> {
         name: &device.name,
         busy: current.then_some(device.busy).flatten(),
         memory: current.then_some(&device.memory),
+        power_mw: current.then_some(device.sensors.power_mw).flatten(),
     })
 }
 
@@ -73,15 +75,7 @@ pub(super) fn overview(
     let style = GPU.style(color);
     let metric = gpu.id.map(|id| Metric::Gpu(id, Counter::Busy));
     let value = usage(gpu.busy);
-    let plot = labeled_plot(
-        frame,
-        area,
-        &device,
-        &value,
-        style,
-        inline_label_width,
-        app.window_secs(),
-    );
+    let plot = labeled_plot(frame, area, &device, &value, style, inline_label_width);
     percent_plot(frame, plot, app, metric, GPU.gradient(color));
 }
 
@@ -93,7 +87,7 @@ pub(super) fn memory(frame: &mut Frame, area: Rect, gpu: Summary<'_>, color: boo
     };
     let name = safe(gpu.name);
     let mut label = memory_label(memory, width, GPU.style(color));
-    if matches!(memory, Memory::Shared) {
+    if matches!(memory, Memory::Shared { used: None }) {
         let name_width = 2 + name.width();
         if !name.is_empty()
             && label.width() + name_width > width
@@ -102,6 +96,12 @@ pub(super) fn memory(frame: &mut Frame, area: Rect, gpu: Summary<'_>, color: boo
             label = Line::raw("Shared RAM");
         }
         label = label.style(MUTED);
+    }
+    if let Some(mw) = gpu.power_mw {
+        let power = format!("  {}", watts(mw));
+        if label.width() + power.len() <= width {
+            label.push_span(Span::styled(power, BOLD));
+        }
     }
     let room = width.saturating_sub(label.width() + 2);
     if !name.is_empty() && (name.width() <= room || room >= 8) {
@@ -113,10 +113,17 @@ pub(super) fn memory(frame: &mut Frame, area: Rect, gpu: Summary<'_>, color: boo
     frame.render_widget(Paragraph::new(label), area);
 }
 
+fn watts(mw: u32) -> String {
+    match mw {
+        1..=9 => "<0.01W".into(),
+        10..=999 => format!("{:.2}W", f64::from(mw) / 1000.0),
+        _ => format!("{:.1}W", f64::from(mw) / 1000.0),
+    }
+}
+
 fn sensor_lines(s: &super::super::gpu::Sensors, width: usize) -> Vec<String> {
     let mut fields = Vec::new();
     let mut add = |label: &str, value: String| fields.push(format!("{label} {value}"));
-    let watts = |mw: u32| format!("{:.1}W", f64::from(mw) / 1000.0);
     if let Some(v) = s.power_mw {
         add("Power", watts(v));
     }
@@ -169,10 +176,13 @@ pub(super) fn render(
                     Line::styled(fit_name(&name, width).trim_end().to_owned(), BOLD),
                     None,
                 ));
-                let busy = (
-                    Line::raw(format!("GPU usage {}", usage(gpu.busy))),
-                    metric(Counter::Busy),
-                );
+                let mut usage_label = format!("GPU usage {}", usage(gpu.busy));
+                if app.graphs()
+                    && let Some(mw) = gpu.sensors.power_mw
+                {
+                    usage_label.push_str(&format!("  {}", watts(mw)));
+                }
+                let busy = (Line::raw(usage_label), metric(Counter::Busy));
                 let memory = memory_label(&gpu.memory, width, Style::default());
                 if matches!(gpu.memory, Memory::Dedicated { .. }) {
                     lines.push(busy);
@@ -306,7 +316,10 @@ fn memory_label(memory: &Memory, width: usize, vram_style: Style) -> Line<'stati
             }
         }
         Memory::DedicatedUnknown => "—".into(),
-        Memory::Shared => return Line::raw("Shared system memory"),
+        Memory::Shared { used: Some(bytes) } => {
+            return Line::raw(format!("Shared RAM {}", super::compact_bytes(bytes)));
+        }
+        Memory::Shared { used: None } => return Line::raw("Shared system memory"),
     };
     Line::from(vec![Span::styled(LABEL, vram_style), Span::raw(value)])
 }

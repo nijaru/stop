@@ -330,7 +330,6 @@ pub(super) fn labeled_plot(
     value: &str,
     style: Style,
     inline_label_width: u16,
-    window_secs: usize,
 ) -> Rect {
     if area.height == 1 {
         let (label, _, plot) = across(area, inline_label_width, 0);
@@ -347,7 +346,7 @@ pub(super) fn labeled_plot(
             frame,
             heading,
             measurement(&format!("{name}  "), value, style),
-            &format!("{window_secs}s → now"),
+            "",
         );
         plot
     }
@@ -483,15 +482,7 @@ pub(super) fn system(
     } = gauge;
     let now = now.filter(|v| v.is_finite());
     if area.height == 1 {
-        let plot = labeled_plot(
-            frame,
-            area,
-            name,
-            &percent(now),
-            style,
-            inline_label_width,
-            app.window_secs(),
-        );
+        let plot = labeled_plot(frame, area, name, &percent(now), style, inline_label_width);
         percent_plot(frame, plot, app, Some(metric), gauge.accent.gradient(color));
         return;
     }

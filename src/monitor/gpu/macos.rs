@@ -65,7 +65,12 @@ fn sample() -> Option<Reading> {
                 id: gpu.id().map(|id| id.to_string()),
                 name,
                 busy: usage("Device Utilization %"),
-                memory: Memory::Shared,
+                memory: Memory::Shared {
+                    used: stats
+                        .as_ref()
+                        .and_then(|stats| dictionary_number(stats, "In use system memory"))
+                        .and_then(|bytes| u64::try_from(bytes).ok()),
+                },
                 engines,
                 clients: vec![],
                 sensors: Default::default(),

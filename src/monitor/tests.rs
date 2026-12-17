@@ -1338,7 +1338,7 @@ fn desktop_cpu_strip_fits_individual_cores_or_groups_them_without_hiding_peaks()
             id: Some("gpu0".into()),
             name: "Graphics".into(),
             busy: Some(20),
-            memory: Memory::Shared,
+            memory: Memory::Shared { used: None },
             clients: vec![],
             sensors: Default::default(),
             engines: vec![],
@@ -1449,9 +1449,14 @@ fn gpu_sparkline_keeps_its_columns_when_usage_changes() {
             id: Some("apple".into()),
             name: "Apple M3 Max".into(),
             busy,
-            memory: Memory::Shared,
+            memory: Memory::Shared {
+                used: Some(1 << 30),
+            },
             clients: vec![],
-            sensors: Default::default(),
+            sensors: super::gpu::Sensors {
+                power_mw: Some(231),
+                ..Default::default()
+            },
             engines: vec![],
         }]);
         timeline.observe(&mut app, sample);
@@ -1467,7 +1472,7 @@ fn gpu_sparkline_keeps_its_columns_when_usage_changes() {
         let row = &screen[meter_row];
         assert!(screen.last().unwrap().contains("v GPU") && !row.contains("VRAM"));
         let memory = &screen[meter_row + 1];
-        assert!(memory.starts_with("Shared system memory") && memory.contains("Apple M3 Max"));
+        assert!(memory.starts_with("Shared RAM 1.0G  0.23W") && memory.contains("Apple M3 Max"));
         let first = row.chars().position(braille);
         assert!(first.is_some() && row.contains(braille), "{row}");
         assert_eq!(*first_column.get_or_insert(first), first);
@@ -1484,8 +1489,10 @@ fn gpu_sparkline_keeps_its_columns_when_usage_changes() {
     assert!(
         desktop
             .iter()
-            .any(|row| row.contains("Shared") && row.contains("Apple M3 Max"))
+            .any(|row| row.contains("Shared RAM 1.0G  0.23W") && row.contains("Apple M3 Max"))
     );
+    key(&mut app, KeyCode::Char('v'));
+    assert!(draw(&app, 45, 37).join("\n").contains("Power 0.23W"));
 }
 
 #[test]
@@ -1503,7 +1510,7 @@ fn stacked_histories_put_the_same_samples_in_the_same_columns() {
                     id: Some(index.to_string()),
                     name: "Adapter".into(),
                     busy: Some(if index == 10 { 80 } else { 0 }),
-                    memory: Memory::Shared,
+                    memory: Memory::Shared { used: None },
                     clients: vec![],
                     sensors: Default::default(),
                     engines: vec![],
@@ -1879,7 +1886,7 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
             id: Some("apple".into()),
             name: "Apple M3 Max".into(),
             busy: None,
-            memory: Memory::Shared,
+            memory: Memory::Shared { used: None },
             clients: vec![],
             sensors: Default::default(),
             engines: vec![],

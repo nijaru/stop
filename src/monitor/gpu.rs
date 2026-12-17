@@ -105,7 +105,7 @@ pub(super) struct Engine {
 pub(super) enum Memory {
     Dedicated { used: u64, total: u64 },
     DedicatedUnknown,
-    Shared,
+    Shared { used: Option<u64> },
 }
 
 #[derive(Default)]
