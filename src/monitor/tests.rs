@@ -3,11 +3,11 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
 use stop::collector::{Collection, TargetObservation};
-use stop::model::{CollectionMetadata, ProcessInfo, SCHEMA_VERSION, SortKey, SystemMetrics};
+use stop::model::{CollectionMetadata, ProcessInfo, SCHEMA_VERSION, SystemMetrics};
 
 use super::activity::{Activity, Device, DeviceKey, Observation, Rates, Resource};
 use super::state::{
-    ActivitySeries, App, Command, CommandReading, Detail, History, Metric, Reading,
+    ActivitySeries, App, Command, CommandReading, Detail, History, Metric, Reading, SortKey,
 };
 use super::storage::{Filesystem, Filesystems, Space, Swap};
 use super::view;
@@ -151,6 +151,93 @@ fn process_filters_apply_to_flat_and_tree_rows() {
             assert_eq!(app.visible.len(), 3);
         }
     }
+}
+
+#[test]
+fn disk_rates_require_consecutive_scoped_births_and_independent_counters() {
+    let at = Instant::now();
+    let mut p = process(7, "worker", 0.);
+    p.io_read_bytes = Some(100);
+    p.io_written_bytes = Some(0);
+    let mut data = reading(at, None, vec![p]).data;
+    let mut history = History::default();
+    let mut sample = |secs, data: &Collection| {
+        history.push(
+            at + Duration::from_secs(secs),
+            data,
+            &Default::default(),
+            Activity::default(),
+            super::gpu::Reading::Unavailable,
+            vec![],
+        );
+        [SortKey::Read, SortKey::Write].map(|key| history.disk_rate(data, &data.processes[0], key))
+    };
+    assert_eq!(sample(0, &data), [None, None]);
+    assert_eq!(sample(0, &data), [None, None]);
+    data.processes[0].io_read_bytes = Some(1);
+    data.processes[0].io_written_bytes = Some(100);
+    assert_eq!(sample(2, &data), [None, Some(50.)]);
+    data.processes[0].io_written_bytes = None;
+    assert_eq!(sample(3, &data), [Some(0.), None]);
+    data.processes[0].io_written_bytes = Some(200);
+    assert_eq!(sample(4, &data), [Some(0.), None]);
+    data.processes[0].birth_id = Some("new".into());
+    assert_eq!(sample(5, &data), [None, None]);
+    data.metadata.scope_id = Some("other".into());
+    assert_eq!(sample(6, &data), [None, None]);
+    data.metadata.scope_id = None;
+    assert_eq!(sample(7, &data), [None, None]);
+    assert_eq!(sample(8, &data), [None, None]);
+}
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn disk_sort_uses_paused_timeline_and_keeps_unknowns_last() {
+    let mut app = App::default();
+    let mut timeline = Timeline::default();
+    let at = Instant::now();
+    let mut rows: Vec<_> = (1..=3).map(|pid| process(pid, "worker", 0.)).collect();
+    for p in &mut rows {
+        p.io_read_bytes = Some(0);
+        p.io_written_bytes = Some(0);
+    }
+    timeline.observe(&mut app, reading(at, None, rows.clone()));
+    rows[0].io_read_bytes = None;
+    rows[1].io_written_bytes = Some(200);
+    rows[2].io_read_bytes = Some(4096);
+    timeline.observe(
+        &mut app,
+        reading(at + Duration::from_secs(2), None, rows.clone()),
+    );
+    key(&mut app, KeyCode::Char('p'));
+    timeline.observe(&mut app, reading(at + Duration::from_secs(3), None, rows));
+    for _ in 0..3 {
+        key(&mut app, KeyCode::Char('s'));
+    }
+    let order = |app: &App| {
+        app.table()
+            .unwrap()
+            .0
+            .processes
+            .iter()
+            .map(|p| p.pid)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(order(&app), [3, 2, 1]);
+    let screen = draw(&app, 24, 9).join("\n");
+    assert!(
+        screen.contains("READ/s") && screen.contains("2.0K") && screen.contains("0B"),
+        "{screen}"
+    );
+    key(&mut app, KeyCode::Char('r'));
+    assert_eq!(order(&app), [2, 3, 1]);
+    key(&mut app, KeyCode::Char('s'));
+    assert_eq!(order(&app), [2, 1, 3]);
+    let screen = draw(&app, 24, 9).join("\n");
+    assert!(
+        screen.contains("WRITE/s") && screen.contains("100B"),
+        "{screen}"
+    );
 }
 
 #[test]

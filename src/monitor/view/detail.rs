@@ -6,7 +6,7 @@ use stop::model::format_bytes_parts;
 use stop::output::{command_lines, safe};
 use unicode_width::UnicodeWidthStr;
 
-use super::super::state::{App, Command, Detail, History, Identity, Metric};
+use super::super::state::{App, Command, Detail, History, Identity, Metric, SortKey};
 use super::graph::sparkline;
 use super::{BOLD, MUTED, compact_bytes, cpu_value, fit, title, top};
 
@@ -107,6 +107,20 @@ pub(super) fn render(frame: &mut Frame, area: Rect, detail: Detail<'_>, app: &Ap
         lines.push(Line::raw(fit(&format!("{label}: {value}"), width)));
     }
     if matches!(detail, Detail::Live(_)) {
+        if cfg!(any(target_os = "linux", target_os = "macos"))
+            && let Some(reading) = &app.reading
+        {
+            for (label, key) in [("Read", SortKey::Read), ("Write", SortKey::Write)] {
+                let rate = reading
+                    .history
+                    .disk_rate(&reading.data, record, key)
+                    .map_or_else(
+                        || "—".into(),
+                        |v| format!("{}/s", compact_bytes(v.round() as u64)),
+                    );
+                lines.push(Line::raw(format!("{label}: {rate}")));
+            }
+        }
         let runtime = record.start_time.and_then(|start| {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

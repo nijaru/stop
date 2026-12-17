@@ -514,7 +514,7 @@ fn key_guide(frame: &mut Frame, area: Rect, offset: usize) -> usize {
         ("↑↓ / jk", "Select process"),
         ("Home/End", "First/last row"),
         ("Enter", "Inspect process"),
-        ("s", "CPU / RAM / PID"),
+        ("s", "CPU/RAM/PID/Read/Write"),
         ("r", "Reverse sort"),
         ("p", "Pause/resume"),
         ("PgUp/Dn", "Page processes"),

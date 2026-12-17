@@ -85,7 +85,7 @@ pub(super) fn acquire(request: &Request, users: &mut UserNames) -> Result<Acquis
             )
         });
         let cwd = request.details.then(|| current_directory(pid)).flatten();
-        let io = if request.details && before.is_some() {
+        let io = if (request.details || request.disk_counters) && before.is_some() {
             disk_io(pid)
         } else {
             None

@@ -48,7 +48,7 @@ look up keys without leaving the current view.
 | Page Up / Page Down | Move one visible page through the process list |
 | `/` | Filter by name, `pid:42`, or `user:alice`; ↑ / ↓ moves through matches, Enter keeps the filter, Esc cancels |
 | Esc (in the overview) | Clear the applied filter |
-| `s` | Cycle CPU, RAM, and PID sorting |
+| `s` | Cycle CPU, RAM, PID, disk read, and disk write sorting |
 | `r` | Reverse the current sort; unknown values stay last |
 | `p` | Pause or resume the process table and its sparklines |
 | `t` | Toggle the process tree; ← folds a branch or goes to its parent, → opens it or goes to its first child |
@@ -113,6 +113,12 @@ While the table is paused, graphs keep updating. You can still filter,
 sort, and inspect the paused rows. Details follow the live process only
 when stop can verify its identity. Press `p` again to jump to the latest
 reading.
+
+On Linux and macOS, sort by Read or Write to see disk bytes per second
+for each process. Narrow tables replace RAM with the selected rate. Rates
+use changes in OS disk counters between consecutive samples, not all bytes
+passed to read and write calls. A dash means no baseline, a changed process
+identity, a reset, or an unreadable counter. A measured zero shows as 0B.
 
 The process table bolds the active sort column and inverts the selected
 row, even with `NO_COLOR`. Wide tables show a minute of CPU history beside

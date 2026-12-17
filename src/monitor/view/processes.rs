@@ -3,11 +3,11 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::widgets::Paragraph;
-use stop::model::{ProcessInfo, SortKey};
+use stop::model::ProcessInfo;
 use stop::output::safe;
 use unicode_width::UnicodeWidthStr;
 
-use super::super::state::{App, Identity, Metric};
+use super::super::state::{App, Identity, Metric, SortKey};
 use super::super::tree::{Branch, Row};
 use super::graph::sparkline;
 use super::palette::{CPU, RAM};
@@ -44,6 +44,10 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) -> u
         (SortKey::Cpu, true) => "CPU ↑",
         (SortKey::Mem, false) => "RAM ↓",
         (SortKey::Mem, true) => "RAM ↑",
+        (SortKey::Read, false) => "Read ↓",
+        (SortKey::Read, true) => "Read ↑",
+        (SortKey::Write, false) => "Write ↓",
+        (SortKey::Write, true) => "Write ↑",
         (_, false) => "PID ↑",
         (_, true) => "PID ↓",
     };
@@ -98,6 +102,21 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) -> u
             }
         }
         cols.row(buf, origin, process, *row, selected, color);
+        for (column, key, _) in cols.disk() {
+            let value = history
+                .disk_rate(data, process, key)
+                .map(|rate| compact_bytes(rate.round() as u64));
+            column.right(
+                buf,
+                origin,
+                value.as_deref().unwrap_or("—"),
+                if key == app.sort && !selected {
+                    BOLD
+                } else {
+                    Style::new()
+                },
+            );
+        }
     }
     height
 }
@@ -140,6 +159,8 @@ struct Columns {
     trace: Option<Column>,
     pid: Option<Column>,
     rss: Option<Column>,
+    read: Option<Column>,
+    write: Option<Column>,
     user: Option<Column>,
     ppid: Option<Column>,
     state: Option<Column>,
@@ -155,7 +176,10 @@ impl Columns {
         const STATE: u16 = 10;
         // At phone widths, use the PID column only when it is the ranking key.
         let pid = width >= 40 || sort == SortKey::Pid;
-        let rss = width >= 40 || sort != SortKey::Pid;
+        let both = width >= 104 && cfg!(any(target_os = "linux", target_os = "macos"));
+        let read = both || sort == SortKey::Read;
+        let write = both || sort == SortKey::Write;
+        let rss = width >= 48 || (!read && !write && (width >= 40 || sort != SortKey::Pid));
         let trace = width >= 54;
         let user = width >= 64;
         let ppid = width >= 76;
@@ -164,7 +188,7 @@ impl Columns {
             - (1 + 1 + CPU)
             - u16::from(trace) * (1 + TRACE)
             - u16::from(pid) * (1 + PID)
-            - u16::from(rss) * (1 + RSS)
+            - (u16::from(rss) + u16::from(read) + u16::from(write)) * (1 + RSS)
             - u16::from(user) * (1 + USER)
             - u16::from(ppid) * (1 + PID)
             - u16::from(state) * (1 + STATE);
@@ -181,6 +205,8 @@ impl Columns {
         let trace = trace.then(|| next(TRACE));
         let cpu = next(CPU);
         let rss = rss.then(|| next(RSS));
+        let read = read.then(|| next(RSS));
+        let write = write.then(|| next(RSS));
         Self {
             sort,
             width,
@@ -189,10 +215,21 @@ impl Columns {
             name: leading_name.unwrap_or_else(|| next(name)),
             cpu,
             rss,
+            read,
+            write,
             user: user.then(|| next(USER)),
             ppid: ppid.then(|| next(PID)),
             state: state.then(|| next(STATE)),
         }
+    }
+
+    fn disk(&self) -> impl Iterator<Item = (Column, SortKey, &'static str)> {
+        [
+            (self.read, SortKey::Read, "READ/s"),
+            (self.write, SortKey::Write, "WRITE/s"),
+        ]
+        .into_iter()
+        .filter_map(|(column, key, label)| Some((column?, key, label)))
     }
 
     fn header(&self, buf: &mut Buffer, at: Position, color: bool) {
@@ -211,6 +248,9 @@ impl Columns {
             .right(buf, at, "CPU%", heading(SortKey::Cpu, CPU.style(color)));
         if let Some(rss) = self.rss {
             rss.right(buf, at, "RAM", heading(SortKey::Mem, RAM.style(color)));
+        }
+        for (column, key, label) in self.disk() {
+            column.right(buf, at, label, heading(key, Style::new()));
         }
         if let Some(user) = self.user {
             user.left(buf, at, "USER", MUTED);

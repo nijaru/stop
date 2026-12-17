@@ -4,7 +4,16 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use stop::collector::Collection;
-use stop::model::{ProcessIdentity, ProcessInfo, SortKey};
+use stop::model::{ProcessIdentity, ProcessInfo, SortKey as ReportSort};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SortKey {
+    Cpu,
+    Mem,
+    Pid,
+    Read,
+    Write,
+}
 
 use super::activity::{Activity, Device, DeviceKey, Rates, Resource};
 use super::gpu;
@@ -113,19 +122,22 @@ struct ProcPoint {
     birth_id: compact_str::CompactString,
     cpu: Option<f32>,
     rss: Option<u64>,
+    read: Option<u64>,
+    written: Option<u64>,
 }
 
 impl Point {
     fn process(&self, id: &Identity) -> Option<&ProcPoint> {
-        if self.scope.as_deref() != Some(id.scope.as_str()) {
+        self.lookup(&id.scope, id.process.pid, &id.process.birth_id)
+    }
+
+    fn lookup(&self, scope: &str, pid: u32, birth: &str) -> Option<&ProcPoint> {
+        if self.scope.as_deref() != Some(scope) {
             return None;
         }
-        let index = self
-            .procs
-            .binary_search_by_key(&id.process.pid, |p| p.pid)
-            .ok()?;
+        let index = self.procs.binary_search_by_key(&pid, |p| p.pid).ok()?;
         let process = &self.procs[index];
-        (process.birth_id == id.process.birth_id).then_some(process)
+        (process.birth_id == birth).then_some(process)
     }
 }
 
@@ -151,6 +163,42 @@ impl History {
 }
 
 impl History {
+    // Both points come from the collector timeline, even on paused tables
+    // or when the UI skipped a reading. All rows share the same interval.
+    fn disk_delta(
+        &self,
+        scope: Option<&str>,
+        process: &ProcessInfo,
+        key: SortKey,
+    ) -> Option<(u64, f64)> {
+        let mut points = self.0.iter().rev();
+        let now = points.next()?;
+        let before = points.next()?;
+        let elapsed = now.at.checked_duration_since(before.at)?.as_secs_f64();
+        if elapsed == 0.0 {
+            return None;
+        }
+        let counter = |point: &Point| {
+            let p = point.lookup(scope?, process.pid, process.birth_id.as_deref()?)?;
+            match key {
+                SortKey::Read => p.read,
+                SortKey::Write => p.written,
+                _ => None,
+            }
+        };
+        Some((counter(now)?.checked_sub(counter(before)?)?, elapsed))
+    }
+
+    pub(super) fn disk_rate(
+        &self,
+        data: &Collection,
+        process: &ProcessInfo,
+        key: SortKey,
+    ) -> Option<f64> {
+        let (bytes, seconds) = self.disk_delta(data.metadata.scope_id.as_deref(), process, key)?;
+        Some(bytes as f64 / seconds)
+    }
+
     pub(super) fn push(
         &mut self,
         at: Instant,
@@ -171,6 +219,8 @@ impl History {
                     birth_id: p.birth_id.as_deref()?.into(),
                     cpu: p.cpu_percent,
                     rss: p.rss_bytes,
+                    read: p.io_read_bytes,
+                    written: p.io_written_bytes,
                 })
             })
             .collect();
@@ -552,17 +602,32 @@ impl App {
         let data = self
             .paused
             .as_mut()
-            .map(|p| &mut p.0)
-            .or_else(|| self.reading.as_mut().map(|r| &mut r.data));
-        if let Some(data) = data {
+            .map(|(data, history)| (data, &*history))
+            .or_else(|| self.reading.as_mut().map(|r| (&mut r.data, &r.history)));
+        if let Some((data, history)) = data {
+            let scope = data.metadata.scope_id.as_deref();
+            // Equal intervals: rank exact byte deltas, not rounded display rates.
+            let delta = |p: &ProcessInfo| {
+                history
+                    .disk_delta(scope, p, self.sort)
+                    .map(|(bytes, _)| bytes)
+            };
             let rows = &mut data.processes;
-            self.sort.sort_processes(rows);
+            match self.sort {
+                SortKey::Cpu => ReportSort::Cpu.sort_processes(rows),
+                SortKey::Mem => ReportSort::Mem.sort_processes(rows),
+                SortKey::Pid => ReportSort::Pid.sort_processes(rows),
+                SortKey::Read | SortKey::Write => {
+                    rows.sort_by_cached_key(|p| (std::cmp::Reverse(delta(p)), p.pid));
+                }
+            }
             if self.reversed {
                 // Unknown measurements stay last in either direction.
                 let known = rows.partition_point(|p| match self.sort {
                     SortKey::Cpu => p.cpu_percent.is_some(),
                     SortKey::Mem => p.rss_bytes.is_some(),
-                    _ => true,
+                    SortKey::Read | SortKey::Write => delta(p).is_some(),
+                    SortKey::Pid => true,
                 });
                 rows[..known].reverse();
             }
@@ -942,6 +1007,10 @@ impl App {
                 self.sort = match self.sort {
                     SortKey::Cpu => SortKey::Mem,
                     SortKey::Mem => SortKey::Pid,
+                    SortKey::Pid if cfg!(any(target_os = "linux", target_os = "macos")) => {
+                        SortKey::Read
+                    }
+                    SortKey::Read => SortKey::Write,
                     _ => SortKey::Cpu,
                 };
                 self.rank_and_project(selection);

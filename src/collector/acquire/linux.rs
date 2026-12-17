@@ -123,13 +123,15 @@ pub(super) fn acquire(request: &Request, users: &mut UserNames) -> Result<Acquis
                 .ok()
                 .map(|p| p.to_string_lossy().into_owned());
             facts.cmdline = crate::process_args::read(pid);
-            if read_file(format!("/proc/{pid}/io"), &mut bytes).is_ok() {
-                for line in bytes.split(|&b| b == b'\n') {
-                    if let Some(value) = line.strip_prefix(b"read_bytes:") {
-                        facts.io_read_bytes = number(Some(value.trim_ascii()));
-                    } else if let Some(value) = line.strip_prefix(b"write_bytes:") {
-                        facts.io_written_bytes = number(Some(value.trim_ascii()));
-                    }
+        }
+        if (request.details || request.disk_counters)
+            && read_file(format!("/proc/{pid}/io"), &mut bytes).is_ok()
+        {
+            for line in bytes.split(|&b| b == b'\n') {
+                if let Some(value) = line.strip_prefix(b"read_bytes:") {
+                    facts.io_read_bytes = number(Some(value.trim_ascii()));
+                } else if let Some(value) = line.strip_prefix(b"write_bytes:") {
+                    facts.io_written_bytes = number(Some(value.trim_ascii()));
                 }
             }
         }

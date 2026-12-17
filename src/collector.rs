@@ -21,6 +21,8 @@ pub struct Request {
     pub name: Option<String>,
     pub user: Option<String>,
     pub details: bool,
+    /// Request native disk counters without command or path enrichment.
+    pub disk_counters: bool,
     pub cpu: bool,
     /// Populate the `unavailable` explanation map. Report commands need it
     /// for their output contract; the live dashboard never reads it.
@@ -34,6 +36,7 @@ impl Default for Request {
             name: None,
             user: None,
             details: false,
+            disk_counters: false,
             cpu: false,
             report_unavailable: true,
         }
@@ -62,6 +65,7 @@ impl Request {
             user: query.user.clone(),
             cpu,
             details: false,
+            disk_counters: false,
             report_unavailable: true,
         }
     }
@@ -237,9 +241,17 @@ impl Sampler {
             let cwd = p.cwd;
             let cmdline = p.cmdline;
             let threads = p.threads;
-            // Preserve the public treatment of ambiguous zero memory/I/O facts.
-            let io_read_bytes = p.io_read_bytes.and_then(nonzero);
-            let io_written_bytes = p.io_written_bytes.and_then(nonzero);
+            // Native dashboard reads distinguish a measured zero from failure.
+            // Keep the report contract for ambiguous zero counters.
+            let counter = |value| {
+                if self.request.disk_counters {
+                    Some(value)
+                } else {
+                    nonzero(value)
+                }
+            };
+            let io_read_bytes = p.io_read_bytes.and_then(counter);
+            let io_written_bytes = p.io_written_bytes.and_then(counter);
             if annotate {
                 for (field, missing) in [
                     ("exe", exe.is_none()),
@@ -425,6 +437,25 @@ fn state_name(status: ProcessStatus) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn dashboard_counters_do_not_require_inspect_or_leak_into_inventory() {
+        for disk_counters in [false, true] {
+            let mut sampler = Sampler::new(Request {
+                pid: Some(std::process::id()),
+                disk_counters,
+                ..Request::default()
+            });
+            let data = sampler.sample().unwrap();
+            let p = &data.processes[0];
+            assert_eq!(p.io_read_bytes.is_some(), disk_counters);
+            assert_eq!(p.io_written_bytes.is_some(), disk_counters);
+            assert!(
+                p.exe.is_none() && p.cwd.is_none() && p.cmdline.is_empty() && p.threads.is_none()
+            );
+        }
+    }
+
     #[test]
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn unavailable_annotation_follows_the_request() {
