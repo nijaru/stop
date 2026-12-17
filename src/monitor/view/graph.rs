@@ -72,7 +72,7 @@ pub(super) fn memory_traces(
     }
     let bins = (usize::from(area.width.saturating_sub(SCALE_WIDTH)) * 2).min(HISTORY_SECS);
     let traces = [
-        ("Swap", Metric::Swap, palette::WRITE),
+        ("Swap", Metric::Swap, palette::RAM),
         (CACHE_LABEL, Metric::Cache, palette::TX),
     ]
     .map(|(name, metric, accent)| (name, app.peaks(metric, bins), accent));
