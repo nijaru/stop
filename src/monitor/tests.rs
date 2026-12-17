@@ -190,6 +190,7 @@ fn disk_rates_require_consecutive_scoped_births_and_independent_counters() {
     assert_eq!(sample(8, &data), [None, None]);
 }
 
+#[test]
 fn disk_interval_survives_graph_expiry_without_showing_false_zero() {
     let mut app = App::default();
     let mut timeline = Timeline::default();
@@ -213,6 +214,8 @@ fn disk_interval_survives_graph_expiry_without_showing_false_zero() {
     let row = screen.lines().find(|line| line.contains("worker")).unwrap();
     assert!(row.contains("<1B") && row.contains("0B"), "{row}");
 }
+
+#[test]
 fn disk_sort_uses_paused_timeline_and_keeps_unknowns_last() {
     let mut app = App::default();
     let mut timeline = Timeline::default();
