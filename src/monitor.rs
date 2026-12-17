@@ -170,11 +170,14 @@ fn collect(
             let mut graphics = graphics;
             if let Some(power) = energy.as_mut().and_then(energy::Subscription::sample) {
                 cpu_sensors.cpu_mw = power.cpu_mw;
+                cpu_sensors.performance_mhz = power.performance_mhz;
+                cpu_sensors.efficiency_mhz = power.efficiency_mhz;
                 // IOReport's GPU channel describes the whole chip, not an adapter.
                 if let gpu::Reading::Devices(rows) = &mut graphics
                     && let [device] = rows.as_mut_slice()
                 {
                     device.sensors.power_mw = power.gpu_mw;
+                    device.sensors.graphics_mhz = power.graphics_mhz;
                 }
             }
             graphics

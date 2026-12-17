@@ -137,7 +137,9 @@ when the system’s thermal state rises above nominal. On Apple
 silicon laptops that expose `SystemLoad` through the battery controller,
 `System` shows whole-machine watts, not CPU package power or charger input.
 On Apple silicon, `CPU` watts come from the separate IOReport CPU energy
-counter, averaged over the sampling interval.
+counter, averaged over the sampling interval. On supported chips, stop also
+samples performance and efficiency cluster clocks. These are averages over
+active time in each performance state, not instantaneous per-core clocks.
 
 `Bat` shows charge and status for the built-in battery (the first system
 battery on Linux). These readings need no helper commands or elevation.
@@ -208,7 +210,9 @@ not zero.
 On Apple silicon, the I/O Registry can report device, renderer and tiler
 utilization and the GPU’s use of shared system RAM. With a single GPU,
 stop also shows average GPU watts between samples when Apple’s private
-IOReport interface exposes GPU energy. The first sample sets a baseline. The page charts the
+IOReport interface exposes GPU energy. GPU MHz averages active time only.
+Clock readings require matching I/O Registry frequency tables and IOReport
+states. The first sample sets a baseline. The page charts the
 counters each driver exposes, not individual GPU cores. Missing device
 readings show as a dash.
 
