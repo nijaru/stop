@@ -48,35 +48,63 @@ pub(super) struct Power {
 }
 
 pub(super) struct Subscription {
-    energy: Option<Stream>,
-    cpu: Option<Stream>,
-    gpu: Option<Stream>,
+    streams: Streams,
     tables: Tables,
+}
+
+enum Streams {
+    Combined(Stream),
+    Separate {
+        energy: Option<Stream>,
+        cpu: Option<Stream>,
+        gpu: Option<Stream>,
+    },
 }
 
 impl Subscription {
     pub(super) fn new() -> Option<Self> {
         let tables = Tables::read();
-        let energy = Stream::new("Energy Model", None);
+        let energy = request("Energy Model", None);
         let cpu = (tables.performance.is_some() || tables.efficiency.is_some())
-            .then(|| Stream::new("CPU Stats", Some("CPU Complex Performance States")))
+            .then(|| request("CPU Stats", Some("CPU Complex Performance States")))
             .flatten();
         let gpu = tables
             .graphics
             .as_ref()
-            .and_then(|_| Stream::new("GPU Stats", Some("GPU Performance States")));
-        (energy.is_some() || cpu.is_some() || gpu.is_some()).then_some(Self {
-            energy,
-            cpu,
-            gpu,
-            tables,
-        })
+            .and_then(|_| request("GPU Stats", Some("GPU Performance States")));
+        let streams =
+            if let Some(stream) = combined(energy.as_deref(), cpu.as_deref(), gpu.as_deref()) {
+                Streams::Combined(stream)
+            } else {
+                // Older systems may reject a mixed request or subscribe only
+                // a subset. Keep independent groups usable in that case.
+                let energy = energy.as_deref().and_then(Stream::subscribe);
+                let cpu = cpu.as_deref().and_then(Stream::subscribe);
+                let gpu = gpu.as_deref().and_then(Stream::subscribe);
+                if energy.is_none() && cpu.is_none() && gpu.is_none() {
+                    return None;
+                }
+                Streams::Separate { energy, cpu, gpu }
+            };
+        Some(Self { streams, tables })
     }
 
     pub(super) fn sample(&mut self, cpu_clock: bool, gpu_clock: bool) -> Option<Power> {
-        let energy = self.energy.as_mut().and_then(|s| s.delta(true));
-        let cpu = self.cpu.as_mut().and_then(|s| s.delta(cpu_clock));
-        let gpu = self.gpu.as_mut().and_then(|s| s.delta(gpu_clock));
+        let (energy, cpu, gpu) = match &mut self.streams {
+            Streams::Combined(stream) => {
+                let sample = stream.delta(true)?;
+                (
+                    Some(sample.clone()),
+                    cpu_clock.then(|| sample.clone()),
+                    gpu_clock.then_some(sample),
+                )
+            }
+            Streams::Separate { energy, cpu, gpu } => (
+                energy.as_mut().and_then(|s| s.delta(true)),
+                cpu.as_mut().and_then(|s| s.delta(cpu_clock)),
+                gpu.as_mut().and_then(|s| s.delta(gpu_clock)),
+            ),
+        };
         if energy.is_none() && cpu.is_none() && gpu.is_none() {
             return None;
         }
@@ -236,24 +264,69 @@ struct Stream {
     previous: Option<(CFRetained<CFDictionary>, Instant)>,
 }
 
-impl Stream {
-    fn new(group: &'static str, subgroup: Option<&'static str>) -> Option<Self> {
-        let group = CFString::from_static_str(group);
-        let subgroup = subgroup.map(CFString::from_static_str);
-        // SAFETY: group and the writable output slot live through the calls. Null
-        // selects default allocator/no subgroup/no error output. Copy and Create
-        // transfer ownership, including the subscribed channel dictionary.
-        unsafe {
-            let requested = CFRetained::from_raw(NonNull::new(IOReportCopyChannelsInGroup(
+fn request(
+    group: &'static str,
+    subgroup: Option<&'static str>,
+) -> Option<CFRetained<CFDictionary>> {
+    let group = CFString::from_static_str(group);
+    let subgroup = subgroup.map(CFString::from_static_str);
+    // SAFETY: strings live through Copy, which returns an owned dictionary.
+    unsafe {
+        Some(CFRetained::from_raw(NonNull::new(
+            IOReportCopyChannelsInGroup(
                 &group,
                 subgroup.as_deref().map_or(null(), std::ptr::from_ref),
                 0,
                 0,
                 0,
-            ))?);
+            ),
+        )?))
+    }
+}
+
+// One capture avoids asking the same hardware provider for separate snapshots.
+// Keep duplicate names: the decoders must still reject ambiguous readings.
+fn combined(
+    energy: Option<&CFDictionary>,
+    cpu: Option<&CFDictionary>,
+    gpu: Option<&CFDictionary>,
+) -> Option<Stream> {
+    use objc2_core_foundation::CFMutableDictionary;
+    let mut selected = Vec::new();
+    let cpu_energy = CFString::from_static_str("CPU Energy");
+    let gpu_energy = CFString::from_static_str("GPU Energy");
+    for value in channels(energy?)?.iter() {
+        let channel = value.downcast_ref::<CFDictionary>()?;
+        // SAFETY: the channel owns the name during these comparisons.
+        let name = unsafe { IOReportChannelGetChannelName(channel).as_ref()? };
+        if name == &*cpu_energy || name == &*gpu_energy {
+            selected.push(value);
+        }
+    }
+    if selected.is_empty() {
+        return None;
+    }
+    for group in [cpu, gpu].into_iter().flatten() {
+        selected.extend(channels(group)?.iter());
+    }
+    let values = CFArray::from_retained_objects(&selected);
+    // SAFETY: IOReport uses CFString keys and retained CF objects. Copy
+    // before replacing the array to preserve the other group metadata.
+    let copy = unsafe { CFMutableDictionary::new_copy(None, 0, energy)? };
+    unsafe { copy.cast_unchecked::<CFString, CFType>() }
+        .set(&CFString::from_static_str("IOReportChannels"), &values);
+    let stream = Stream::subscribe(&copy)?;
+    (channels(&stream.channels)?.len() == selected.len()).then_some(stream)
+}
+
+impl Stream {
+    fn subscribe(requested: &CFDictionary) -> Option<Self> {
+        // SAFETY: the request and output slot are live through the call.
+        // Create transfers ownership of both the handle and channel list.
+        unsafe {
             let mut subscribed = null_mut();
             let handle =
-                IOReportCreateSubscription(null(), &requested, &mut subscribed, 0, null_mut());
+                IOReportCreateSubscription(null(), requested, &mut subscribed, 0, null_mut());
             let handle = NonNull::new(handle).map(|p| CFRetained::from_raw(p));
             let channels = CFRetained::from_raw(NonNull::new(subscribed)?);
             Some(Self {
@@ -358,6 +431,25 @@ fn milliwatts(energy: i64, unit: &str, elapsed: Duration) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires Apple silicon with CPU and GPU energy channels"]
+    fn live_power() {
+        let mut s = Subscription::new().unwrap();
+        assert!(s.sample(false, false).is_none());
+        std::thread::sleep(Duration::from_secs(1));
+        let p = s.sample(true, true).unwrap();
+        eprintln!(
+            "combined: {}, mW {:?} {:?}, MHz {:?} {:?} {:?}",
+            matches!(s.streams, Streams::Combined(_)),
+            p.cpu_mw,
+            p.gpu_mw,
+            p.performance_mhz,
+            p.efficiency_mhz,
+            p.graphics_mhz
+        );
+        assert!(p.cpu_mw.is_some() && p.gpu_mw.is_some());
+    }
 
     #[test]
     fn active_residency_weights_clusters_and_rejects_bad_states() {
