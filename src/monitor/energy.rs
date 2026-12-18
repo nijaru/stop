@@ -73,10 +73,10 @@ impl Subscription {
         })
     }
 
-    pub(super) fn sample(&mut self) -> Option<Power> {
-        let energy = self.energy.as_mut().and_then(Stream::delta);
-        let cpu = self.cpu.as_mut().and_then(Stream::delta);
-        let gpu = self.gpu.as_mut().and_then(Stream::delta);
+    pub(super) fn sample(&mut self, cpu_clock: bool, gpu_clock: bool) -> Option<Power> {
+        let energy = self.energy.as_mut().and_then(|s| s.delta(true));
+        let cpu = self.cpu.as_mut().and_then(|s| s.delta(cpu_clock));
+        let gpu = self.gpu.as_mut().and_then(|s| s.delta(gpu_clock));
         if energy.is_none() && cpu.is_none() && gpu.is_none() {
             return None;
         }
@@ -264,7 +264,7 @@ impl Stream {
         }
     }
 
-    fn delta(&mut self) -> Option<(CFRetained<CFDictionary>, Duration)> {
+    fn delta(&mut self, requested: bool) -> Option<(CFRetained<CFDictionary>, Duration)> {
         // Never bridge a failed capture. A reset invalidates only its own interval.
         let previous = self.previous.take();
         // SAFETY: the subscription and matching channels are live. Both snapshots
@@ -276,6 +276,12 @@ impl Stream {
                 null_mut(),
             ))?);
             let now = super::clock::now();
+            // Keep the baseline warm so opening a page doesn't cost an
+            // extra interval. Only decode clocks that page can display.
+            if !requested {
+                self.previous = Some((current, now));
+                return None;
+            }
             self.previous = Some((current.clone(), now));
             let (before, start) = previous?;
             let delta = CFRetained::from_raw(NonNull::new(IOReportCreateSamplesDelta(

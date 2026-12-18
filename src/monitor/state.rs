@@ -42,7 +42,7 @@ pub(super) type CpuReadings = Vec<(String, Option<f32>)>;
 
 impl Reading {
     pub fn cpus(&self) -> &[(String, Option<f32>)] {
-        self.history.0.back().map_or(&[], |point| &point.cpus)
+        self.history.points.back().map_or(&[], |point| &point.cpus)
     }
 }
 
@@ -98,7 +98,17 @@ impl ActivitySeries {
 
 // Publishing a snapshot copies only handles, not devices or process lists.
 #[derive(Clone, Default)]
-pub(super) struct History(VecDeque<Arc<Point>>);
+pub(super) struct History {
+    points: VecDeque<Arc<Point>>,
+    // Only the last interval needs raw disk counters. Each slice follows
+    // the corresponding point's PID order, including in paused snapshots.
+    io: [Arc<[DiskCounters]>; 2],
+}
+
+struct DiskCounters {
+    read: Option<u64>,
+    written: Option<u64>,
+}
 
 struct Point {
     at: Instant,
@@ -122,43 +132,46 @@ struct ProcPoint {
     birth_id: compact_str::CompactString,
     cpu: Option<f32>,
     rss: Option<u64>,
-    read: Option<u64>,
-    written: Option<u64>,
 }
 
 impl Point {
     fn process(&self, id: &Identity) -> Option<&ProcPoint> {
-        self.lookup(&id.scope, id.process.pid, &id.process.birth_id)
+        let index = self.lookup(&id.scope, id.process.pid, &id.process.birth_id)?;
+        self.procs.get(index)
     }
 
-    fn lookup(&self, scope: &str, pid: u32, birth: &str) -> Option<&ProcPoint> {
+    fn lookup(&self, scope: &str, pid: u32, birth: &str) -> Option<usize> {
         if self.scope.as_deref() != Some(scope) {
             return None;
         }
         let index = self.procs.binary_search_by_key(&pid, |p| p.pid).ok()?;
         let process = &self.procs[index];
-        (process.birth_id == birth).then_some(process)
+        (process.birth_id == birth).then_some(index)
     }
 }
 
 #[cfg(test)]
 impl History {
     pub(super) fn append_sample(&mut self, reading: &mut Reading) {
-        let point = reading.history.0.pop_back().unwrap();
-        self.append(point);
+        let point = reading.history.points.pop_back().unwrap();
+        self.append(point, reading.history.io[1].clone());
         reading.history = self.clone();
     }
 
     pub(super) fn set_cpus(&mut self, cpus: CpuReadings) {
-        Arc::get_mut(self.0.back_mut().unwrap()).unwrap().cpus = cpus;
+        Arc::get_mut(self.points.back_mut().unwrap()).unwrap().cpus = cpus;
     }
 
     pub(super) fn activity_mut(&mut self) -> &mut Activity {
-        &mut Arc::get_mut(self.0.back_mut().unwrap()).unwrap().activity
+        &mut Arc::get_mut(self.points.back_mut().unwrap())
+            .unwrap()
+            .activity
     }
 
     pub(super) fn graphics_mut(&mut self) -> &mut gpu::Reading {
-        &mut Arc::get_mut(self.0.back_mut().unwrap()).unwrap().graphics
+        &mut Arc::get_mut(self.points.back_mut().unwrap())
+            .unwrap()
+            .graphics
     }
 }
 
@@ -171,22 +184,26 @@ impl History {
         process: &ProcessInfo,
         key: SortKey,
     ) -> Option<(u64, f64)> {
-        let mut points = self.0.iter().rev();
+        let mut points = self.points.iter().rev();
         let now = points.next()?;
         let before = points.next()?;
         let elapsed = now.at.checked_duration_since(before.at)?.as_secs_f64();
         if elapsed == 0.0 {
             return None;
         }
-        let counter = |point: &Point| {
-            let p = point.lookup(scope?, process.pid, process.birth_id.as_deref()?)?;
+        let counter = |point: &Point, io: &[DiskCounters]| {
+            let index = point.lookup(scope?, process.pid, process.birth_id.as_deref()?)?;
+            let p = io.get(index)?;
             match key {
                 SortKey::Read => p.read,
                 SortKey::Write => p.written,
                 _ => None,
             }
         };
-        Some((counter(now)?.checked_sub(counter(before)?)?, elapsed))
+        Some((
+            counter(now, &self.io[1])?.checked_sub(counter(before, &self.io[0])?)?,
+            elapsed,
+        ))
     }
 
     pub(super) fn disk_rate(
@@ -210,47 +227,59 @@ impl History {
     ) {
         let system = &data.system;
         // One index per sample, shared by every visible process trace.
-        let mut procs: Vec<ProcPoint> = data
+        let mut rows: Vec<_> = data
             .processes
             .iter()
-            .filter_map(|p| {
-                Some(ProcPoint {
-                    pid: p.pid,
-                    birth_id: p.birth_id.as_deref()?.into(),
-                    cpu: p.cpu_percent,
-                    rss: p.rss_bytes,
-                    read: p.io_read_bytes,
-                    written: p.io_written_bytes,
-                })
-            })
+            .filter_map(|p| Some((p, p.birth_id.as_deref()?)))
             .collect();
-        procs.sort_unstable_by_key(|p| p.pid);
+        rows.sort_unstable_by_key(|(p, _)| p.pid);
+        let (procs, io): (Vec<_>, Vec<_>) = rows
+            .into_iter()
+            .map(|(p, birth)| {
+                (
+                    ProcPoint {
+                        pid: p.pid,
+                        birth_id: birth.into(),
+                        cpu: p.cpu_percent,
+                        rss: p.rss_bytes,
+                    },
+                    DiskCounters {
+                        read: p.io_read_bytes,
+                        written: p.io_written_bytes,
+                    },
+                )
+            })
+            .unzip();
         // Use each sample's capacity: macOS can grow swap during the window.
         let percent =
             |used: u64, total: u64| (total > 0).then(|| 100. * used as f32 / total as f32);
-        self.append(Arc::new(Point {
-            cache: memory
-                .cached
-                .and_then(|bytes| percent(bytes, system.memory_total_bytes)),
-            swap: memory.swap.as_ref().and_then(|s| percent(s.used, s.total)),
-            at,
-            cpus,
-            cpu: system.cpu_percent,
-            ram: (system.memory_total_bytes > 0).then_some(system.memory_used_percent),
-            graphics,
-            activity,
-            scope: data.metadata.scope_id.clone(),
-            procs,
-        }));
+        self.append(
+            Arc::new(Point {
+                cache: memory
+                    .cached
+                    .and_then(|bytes| percent(bytes, system.memory_total_bytes)),
+                swap: memory.swap.as_ref().and_then(|s| percent(s.used, s.total)),
+                at,
+                cpus,
+                cpu: system.cpu_percent,
+                ram: (system.memory_total_bytes > 0).then_some(system.memory_used_percent),
+                graphics,
+                activity,
+                scope: data.metadata.scope_id.clone(),
+                procs,
+            }),
+            io.into(),
+        );
     }
 
-    fn append(&mut self, next: Arc<Point>) {
+    fn append(&mut self, next: Arc<Point>, io: Arc<[DiskCounters]>) {
+        self.io[0] = std::mem::replace(&mut self.io[1], io);
         // Even after a long stall, the immediately preceding observation is
         // still the disk-counter baseline. Graph windows exclude it by age.
-        while self.0.len() > 1 && next.at.duration_since(self.0[0].at) >= HISTORY {
-            self.0.pop_front();
+        while self.points.len() > 1 && next.at.duration_since(self.points[0].at) >= HISTORY {
+            self.points.pop_front();
         }
-        self.0.push_back(next);
+        self.points.push_back(next);
     }
 
     pub(super) fn peaks(
@@ -262,10 +291,10 @@ impl History {
         let count = count.min(window_secs);
         let window = Duration::from_secs(window_secs as u64);
         let mut bins: Vec<Option<f32>> = vec![None; count];
-        let Some(latest) = self.0.back().filter(|_| count > 0) else {
+        let Some(latest) = self.points.back().filter(|_| count > 0) else {
             return bins;
         };
-        for point in &self.0 {
+        for point in &self.points {
             // Snap to the nearest collection slot so small scheduling jitter
             // doesn't turn consecutive observations into a gap and a peak.
             let age = latest.at.duration_since(point.at).as_nanos();
@@ -462,7 +491,7 @@ impl App {
         };
         if let Some(focus) = activity_focus
             && let Some((key, _)) = &focus.selected
-            && let Some(point) = reading.history.0.back()
+            && let Some(point) = reading.history.points.back()
             && let Some(rank) = point
                 .activity
                 .devices(focus.resource)
@@ -494,7 +523,7 @@ impl App {
 
     // Keep the overview slot during brief gaps, never the old counters.
     pub fn recent_gpus(&self) -> Option<(&[gpu::Gpu], bool)> {
-        let points = &self.reading.as_ref()?.history.0;
+        let points = &self.reading.as_ref()?.history.points;
         let latest = points.back()?;
         points
             .iter()
@@ -512,7 +541,7 @@ impl App {
         self.reading
             .as_ref()?
             .history
-            .0
+            .points
             .back()
             .map(|point| &point.graphics)
     }
@@ -521,7 +550,7 @@ impl App {
         self.reading
             .as_ref()?
             .history
-            .0
+            .points
             .back()
             .map(|point| &point.activity)
     }

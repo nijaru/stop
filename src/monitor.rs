@@ -128,7 +128,8 @@ fn collect(
             .map(|cpu| (cpu.name().to_owned(), load(cpu)))
             .collect();
         let graphs = matches!(view, ViewRequest::Graphs);
-        let cpu_details = graphs || matches!(view, ViewRequest::Cpus);
+        let cpu_page = matches!(view, ViewRequest::Cpus);
+        let cpu_details = graphs || cpu_page;
         let mut cpu_sensors = if cpu_details {
             sensors.sample(&cpus)
         } else {
@@ -175,7 +176,9 @@ fn collect(
         let graphics = {
             use io_kit::temperature::{Domain, hottest};
             let mut graphics = graphics;
-            let power = energy.as_mut().and_then(energy::Subscription::sample);
+            let power = energy
+                .as_mut()
+                .and_then(|s| s.sample(cpu_page, graphs || gpu_details));
             if let Some(power) = &power {
                 cpu_sensors.cpu_mw = power.cpu_mw;
                 cpu_sensors.performance_mhz = power.performance_mhz;

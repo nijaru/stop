@@ -191,6 +191,42 @@ fn disk_rates_require_consecutive_scoped_births_and_independent_counters() {
 }
 
 #[test]
+fn disk_counters_follow_identity_when_rows_move_between_samples() {
+    let at = Instant::now();
+    let mut timeline = Timeline::default();
+    let mut app = App::default();
+    for (second, rows) in [
+        vec![(9, 100), (4, 800)],
+        vec![(2, 300), (9, 110), (4, 850)],
+        vec![(9, 130)],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let processes = rows
+            .into_iter()
+            .map(|(pid, bytes)| {
+                let mut p = process(pid, "worker", 0.);
+                p.io_read_bytes = Some(bytes);
+                p
+            })
+            .collect();
+        timeline.observe(
+            &mut app,
+            reading(at + Duration::from_secs(second as u64), None, processes),
+        );
+        let sample = app.reading.as_ref().unwrap();
+        let worker = sample.data.processes.iter().find(|p| p.pid == 9).unwrap();
+        assert_eq!(
+            sample
+                .history
+                .disk_rate(&sample.data, worker, SortKey::Read),
+            [None, Some(10.), Some(20.)][second]
+        );
+    }
+}
+
+#[test]
 fn disk_interval_survives_graph_expiry_without_showing_false_zero() {
     let mut app = App::default();
     let mut timeline = Timeline::default();
