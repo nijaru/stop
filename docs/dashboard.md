@@ -251,9 +251,14 @@ System CPU is across all cores; process CPU can exceed 100%. A process’s
 RAM is its resident set size (RSS): memory currently in physical RAM,
 including shared pages that may also count toward other processes. The table
 uses binary units (`M` means MiB); details show full units.
-Process details show the selected process’s command line when readable.
-For a verified process with room to spare, they also show recent CPU and
-RAM sparklines from the same identity-correlated history.
-The dashboard decodes and wraps arguments only for the selected process.
-When identity cannot be verified, details show a single reading rather than
-following its PID.
+
+Press Enter to see the selected process’s command line when readable. If
+there’s room, details also show recent CPU and RAM sparklines. The dashboard
+reads arguments only for the selected process.
+
+When the process exits, the view keeps its last readings and history and
+shows **Exited**. If stop temporarily loses track of the process, it shows
+**Unavailable** and resumes updates only if it can verify the same process.
+If stop can’t verify the process when you open details, it shows a single
+reading marked **Identity unverified**. It never follows a new process
+that reuses the PID.
