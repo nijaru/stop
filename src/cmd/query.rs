@@ -29,6 +29,7 @@ pub fn run(
         .unwrap_or(if top { SortKey::Cpu } else { SortKey::Pid });
     let window = collection.window(sort);
     let data = collector::collect(Request::query(args, window.is_some()), window, cancel)?;
+    let data = if top { data.require_system()? } else { data };
     let mut processes = data.processes;
     sort.sort_processes(&mut processes);
     let snapshot = Snapshot::finish(

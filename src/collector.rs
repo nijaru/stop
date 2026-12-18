@@ -88,6 +88,19 @@ pub struct Collection {
     pub processes: Vec<ProcessInfo>,
 }
 
+impl Collection {
+    // Inventory does not need a memory reading, but the system report
+    // contract requires a measured percentage.
+    pub fn require_system(self) -> Result<Self, StopError> {
+        if self.system.memory_total_bytes == 0 {
+            return Err(StopError::Operational(
+                "total system memory unavailable".into(),
+            ));
+        }
+        Ok(self)
+    }
+}
+
 struct Baseline {
     birth_id: String,
     counter: u64,
@@ -443,6 +456,16 @@ mod tests {
     use super::*;
     #[test]
     #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn system_reports_reject_missing_memory() {
+        let mut data = Sampler::new(Request::default()).sample().unwrap();
+        data.system.memory_total_bytes = 0;
+        assert!(matches!(
+            data.require_system(),
+            Err(StopError::Operational(_))
+        ));
+    }
+
+    #[test]
     fn missing_scope_prevents_process_cpu_correlation() {
         let mut sampler = Sampler::new(Request {
             pid: Some(std::process::id()),

@@ -35,6 +35,9 @@ all matching rows. Counts are measured before limiting: `matched` is the
 number of collected matches, `returned` is the number emitted, and `truncated`
 is true only when a limit removed rows.
 
+If the system memory total is unavailable, `top` and `sample` report an
+error rather than showing 0% usage. You can still use `list`.
+
 ## Inspect a process or port
 
 ```bash

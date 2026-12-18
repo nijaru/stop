@@ -117,7 +117,7 @@ pub fn run(
         if !cancel.wait_until(deadline)? {
             break;
         }
-        let mut data = match sampler.sample() {
+        let mut data = match sampler.sample().and_then(|data| data.require_system()) {
             Ok(data) => data,
             Err(err) => {
                 failure = Some(err);
