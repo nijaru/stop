@@ -11,6 +11,8 @@ Run it on the Linux or macOS machine you want to monitor. From a phone or
 tablet, connect to that machine over SSH; stop monitors the host, not the
 device running your terminal app. Stop does not terminate processes.
 
+<img src="https://raw.githubusercontent.com/nijaru/stop/main/docs/compact.png" width="288" alt="24×9 overview with CPU, GPU and RAM histories above two busy processes">
+
 ## Install
 
 With Rust 1.95 or newer:
@@ -54,9 +56,9 @@ look up keys without leaving the current view.
 | `t` | Toggle the process tree; ← folds a branch or goes to its parent, → opens it or goes to its first child |
 | Enter | Inspect the selected process, command, runtime, and thread count; ↑ / ↓ scrolls |
 | `h` | Cycle graph history: 60 seconds (default) → 15 → 30 → 60 |
-| `g` | Expand CPU and RAM history and show host details and swap |
+| `g` | Expand CPU and RAM history; wide terminals also show logical CPUs and the busiest GPU |
 | `c` | Show logical CPU histories, usage, clocks, thermals, power and battery where available; ↑ / ↓ scrolls |
-| `v` | Show history, memory, and available engine counters for each GPU |
+| `v` | Inspect each GPU’s usage, memory, sensors, engine histories and, on NVIDIA, active processes |
 | `d` / `n` | Open disk or network activity; ↑ / ↓ selects a device, `a` shows all |
 | `f` in disk activity | Show filesystem capacity; ↑ / ↓ selects a mount |
 | Esc or `b` | Go back (from capacity, return to disk activity) |
@@ -67,14 +69,15 @@ look up keys without leaving the current view.
 Graphs show newer data to the right. Press `h` to change the time span for
 all graphs and process sparklines. Switching back to 60 seconds shows the
 full retained minute immediately, without restarting collection.
-They use a fixed 0–100% scale and keep peaks when space is tight. Missing
-readings leave a gap. A dot at the baseline marks a measured
-zero or very low usage. On wide screens, framed panels separate the charts,
+CPU, GPU and RAM graphs use a fixed 0–100% scale and keep peaks when space
+is tight. Missing readings leave a gap. A dot at the baseline marks a
+measured zero or very low usage. On wide screens, framed panels separate the charts,
 I/O, and process list. The CPU panel shows the selected window’s peak
 when there’s room. The RAM panel shows current usage and total memory. On Linux,
 `Avail` and `Cache` come from `MemAvailable` and `Cached`. On macOS,
-`Free` counts free pages and `Cache` counts file-backed pages. These
-figures overlap with other memory categories; don’t add them together.
+`Free` excludes speculative pages, matching `vm_stat`, and `Cache` counts
+file-backed pages. These figures overlap with other memory categories;
+don’t add them together.
 
 With room below RAM, stop plots swap usage and cached
 memory. Swap is a percentage of allocated swap at each
@@ -84,6 +87,9 @@ CPU and RAM share the top row, with swap and cache inside the RAM panel.
 Logical CPUs and the busiest GPU share the bottom row. The GPU panel
 shows overall usage and memory. Without a GPU, logical CPUs use the full width.
 If all CPU histories won’t fit, a grid shows current loads instead.
+
+![Graph view at 110×30 showing a CPU-heavy workload, steady RAM usage and an idle GPU](https://raw.githubusercontent.com/nijaru/stop/main/docs/graphs.png)
+
 Use `g`, `c`, `v`, `d`, or `n` to switch directly between monitoring views.
 Repeat the current shortcut or press Esc to go back. If you opened a
 resource from graphs, switching resources keeps graphs as the return view.
