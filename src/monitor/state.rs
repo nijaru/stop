@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use stop::collector::Collection;
 use stop::model::{ProcessIdentity, ProcessInfo, SortKey as ReportSort};
+use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SortKey {
@@ -983,10 +984,12 @@ impl App {
                 KeyCode::Up => self.move_to(self.cursor().saturating_sub(1)),
                 KeyCode::Down => self.move_to(self.cursor().saturating_add(1)),
                 KeyCode::Backspace => {
-                    self.filter.pop();
-                    self.filter_changed();
+                    if let Some((start, _)) = self.filter.grapheme_indices(true).next_back() {
+                        self.filter.truncate(start);
+                        self.filter_changed();
+                    }
                 }
-                KeyCode::Char(c) if !c.is_control() && self.filter.len() < 256 => {
+                KeyCode::Char(c) if !c.is_control() && self.filter.len() + c.len_utf8() <= 256 => {
                     self.filter.push(c);
                     self.filter_changed();
                 }

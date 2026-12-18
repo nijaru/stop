@@ -417,6 +417,32 @@ fn nested_folds_sum_each_process_once_and_preserve_unknown_metrics() {
 }
 
 #[test]
+fn folded_counts_never_lose_digits_in_the_trace_column() {
+    let mut app = App::default();
+    app.observe(reading(
+        Instant::now(),
+        None,
+        vec![process(1, "root", 20.0), process(2, "worker", 10.0)],
+    ));
+    key(&mut app, KeyCode::Char('t'));
+    key(&mut app, KeyCode::Left);
+    for (count, expected) in [
+        (999, "Σ 999"),
+        (1234, "Σ1234"),
+        (12345, "12345"),
+        (123456, ">99k"),
+    ] {
+        let super::tree::Branch::Closed(totals) = &mut app.visible[0].branch else {
+            panic!("root should be folded");
+        };
+        totals.count = count;
+        let rows = draw(&app, 80, 24);
+        let row = rows.iter().find(|row| row.contains("Σ root")).unwrap();
+        assert!(row.contains(expected), "{row}");
+    }
+}
+
+#[test]
 fn tree_filter_finds_a_folded_child_and_folds_do_not_survive_pid_reuse() {
     use super::tree::Branch;
 
@@ -572,6 +598,43 @@ fn ranking_follows_cpu_until_the_user_moves_then_keeps_identity_through_reorder(
     assert_eq!(app.sort, SortKey::Mem);
     assert_eq!(app.cursor(), 1);
     assert_eq!(focused_pid(&app), 1);
+}
+
+#[test]
+fn filter_backspace_removes_one_visible_character_and_preserves_empty_selection() {
+    let mut app = App::default();
+    app.observe(reading(
+        Instant::now(),
+        None,
+        vec![process(1, "first", 20.0), process(2, "second", 10.0)],
+    ));
+    key(&mut app, KeyCode::Char('/'));
+    for cluster in ["e\u{301}", "👩‍💻", "🇨🇦"] {
+        for c in cluster.chars() {
+            key(&mut app, KeyCode::Char(c));
+        }
+        assert!(draw(&app, 24, 6).last().unwrap().contains('▏'));
+        key(&mut app, KeyCode::Backspace);
+        assert!(app.filter.is_empty());
+    }
+    key(&mut app, KeyCode::Down);
+    assert_eq!(focused_pid(&app), 2);
+    key(&mut app, KeyCode::Backspace);
+    assert_eq!(focused_pid(&app), 2);
+}
+
+#[test]
+fn filter_byte_limit_accounts_for_the_entire_character() {
+    let mut app = App::default();
+    key(&mut app, KeyCode::Char('/'));
+    for _ in 0..254 {
+        key(&mut app, KeyCode::Char('a'));
+    }
+    assert!(!app.key(KeyEvent::new(KeyCode::Char('界'), KeyModifiers::NONE)));
+    key(&mut app, KeyCode::Char('é'));
+    assert_eq!(app.filter.len(), 256);
+    let screen = draw(&app, 24, 6).join("\n");
+    assert!(screen.contains("/…") && screen.contains("é▏"), "{screen}");
 }
 
 #[test]

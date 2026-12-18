@@ -85,7 +85,15 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) -> u
         if let Some(trace) = cols.trace {
             if let Some(totals) = row.branch.totals() {
                 // History belongs to one identity, not a changing set of descendants.
-                trace.right(buf, origin, &format!("Σ {}", totals.count), MUTED);
+                // The name also carries Σ. Keep the count exact whenever
+                // it fits the five-cell trace; never truncate its low digits.
+                let count = match totals.count {
+                    n @ ..=999 => format!("Σ {n}"),
+                    n @ ..=9999 => format!("Σ{n}"),
+                    n @ ..=99999 => n.to_string(),
+                    _ => ">99k".into(),
+                };
+                trace.right(buf, origin, &count, MUTED);
             } else if let Some(id) = Identity::new(data, process) {
                 let line = sparkline(
                     history,
