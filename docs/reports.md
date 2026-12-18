@@ -135,6 +135,10 @@ CPU columns and show `n/a` for unavailable values (`not supported` for fields
 the platform does not provide). Memory columns use RSS and explicit binary
 units such as MiB; JSON uses raw bytes.
 
+On macOS, `state` is the BSD process status. A process can show `run` even
+when all its threads are asleep and `ps` shows `S`. Use `--cpu` to measure
+CPU use over an interval.
+
 Unavailable scalar facts are `null`. The sparse `unavailable` map explains
 missing fields with `not_requested`, `missing_baseline`, `unknown`, or
 `unsupported`. Inventory does not request command lines, executable paths,
