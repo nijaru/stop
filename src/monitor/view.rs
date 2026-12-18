@@ -760,25 +760,26 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool, scrollable: 
         title(frame, area, &label, hint, BOLD);
         return;
     } else if app.tree.enabled {
-        vec![Line::styled("←→ fold  t list / s ? q", MUTED)]
+        vec![Line::styled("←→ fold t list / f s ? q", MUTED)]
     } else if width < 38 {
-        let shortcuts = if gpu::busiest(app).is_some() {
-            "↑↓ /↵ d/n g c v GPU ? q"
-        } else {
-            "↑↓ / ↵ d/n g c ? help q"
+        let shortcuts = match (gpu::busiest(app).is_some(), width) {
+            (true, 26..) => "↑↓ / f ↵ d/n g c v GPU ? q",
+            (true, _) => "↑↓ / f ↵ dn gc v GPU ? q",
+            (false, 25..) => "↑↓ / f ↵ d/n g c ? help q",
+            (false, _) => "↑↓ / f ↵ d/n g c ? q",
         };
         vec![Line::styled(shortcuts, MUTED)]
-    } else if width < 89 {
+    } else if width < 91 {
         let shortcuts = if gpu::busiest(app).is_some() {
-            "↑↓ /find ↵info t d/n g c v GPU ? q"
+            "↑↓ / f find ↵info t d/n g c v GPU ? q"
         } else {
-            "↑↓ /find ↵info t tree d/n g c s ? q"
+            "↑↓ / f find ↵info t tree d/n g c s ? q"
         };
         vec![Line::styled(shortcuts, MUTED)]
     } else {
         let keys = [
             ("↑↓/jk", " move"),
-            ("/", " filter"),
+            ("/ f", " filter"),
             ("↵", " info"),
             ("s", " sort"),
             ("t", " tree"),
@@ -790,7 +791,7 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool, scrollable: 
             ("?", " help"),
             ("q", " quit"),
         ];
-        let gap = if width >= 100 { "  " } else { " " };
+        let gap = if width >= 102 { "  " } else { " " };
         let mut spans = Vec::with_capacity(keys.len() * 3);
         for (key, label) in keys {
             if !spans.is_empty() {

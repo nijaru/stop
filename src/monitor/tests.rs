@@ -1231,9 +1231,10 @@ fn process_detail_shows_cpu_and_ram_history_when_there_is_room() {
 #[test]
 fn overview_footer_keeps_quit_whole_across_spacing_changes() {
     let app = App::default();
-    for width in [87, 88, 89, 99, 100] {
+    for width in [24, 37, 38, 45, 90, 91, 101, 102] {
         let rows = draw(&app, width, 9);
         let footer = rows.last().unwrap().trim_end();
+        assert!(footer.contains("/ f"), "{footer}");
         assert!(
             footer.ends_with(" q") || footer.ends_with(" q quit"),
             "{footer}"
@@ -1360,7 +1361,7 @@ fn both_graphs_and_process_rows_fit_on_a_phone_sized_terminal() {
     assert!(screen[15].contains("? help q"));
     assert_eq!(rows(&draw(&app, 30, 13)), 3);
     let compact = draw(&app, 24, 9);
-    assert!(compact[8].contains("? help q"));
+    assert!(compact[8].contains("? q"));
     assert!(
         compact[1].contains("CPU") && compact[2].contains("RAM"),
         "{compact:?}"
