@@ -616,6 +616,13 @@ fn process_details_never_rebind_to_a_reused_pid() {
         vec![replacement],
     ));
     assert!(matches!(app.detail(), Some(Detail::Gone(1))));
+    for (width, height) in [(24, 4), (24, 9), (120, 36)] {
+        let screen = draw(&app, width, height).join("\n");
+        assert!(
+            screen.contains("No longer observed.") && screen.contains("PID may be reused."),
+            "{screen}"
+        );
+    }
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Enter);
     assert!(matches!(app.detail(), Some(Detail::Live(p)) if p.name == "replacement"));
@@ -649,6 +656,20 @@ fn rewritten_process_title_is_clean_at_every_detail_size() {
             .nth(1)
             .unwrap();
         assert_eq!(command.trim_matches([' ', '│']), "pi", "{screen}");
+    }
+    for executable in ["node", "/usr/bin/node"] {
+        let mut updated = reading(now + Duration::from_secs(2), None, procs());
+        updated.command = Some(CommandReading {
+            threads: Some(13),
+            target: app.command_target().unwrap().clone(),
+            args: Some(vec![executable.into(), "".into(), "".into()]),
+        });
+        app.observe(updated);
+        let screen = draw(&app, 24, 6).join("\n");
+        assert!(
+            screen.contains(&format!("{executable} \"\" \"\"")),
+            "{screen}"
+        );
     }
 }
 

@@ -17,8 +17,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, detail: Detail<'_>, app: &Ap
         Detail::Gone(pid) => {
             title(frame, heading, &format!("Process {pid}"), "", BOLD);
             frame.render_widget(
-                Paragraph::new("Process no longer observed.\nThe PID may have been reused.")
-                    .wrap(Wrap { trim: true }),
+                Paragraph::new("No longer observed.\nPID may be reused.").wrap(Wrap { trim: true }),
                 body,
             );
             return 0;
@@ -100,7 +99,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, detail: Detail<'_>, app: &Ap
     if body.height > 1 {
         lines.push(Line::styled("Command", BOLD));
     }
-    append_command(&mut lines, app, width);
+    append_command(&mut lines, app, &record.name, width);
     lines.push(Line::default());
     lines.extend(io);
     for (label, value) in [
@@ -170,12 +169,27 @@ fn pack(lines: &mut Vec<Line<'static>>, row: &mut String, width: usize, value: S
     row.push_str(&super::clip(&value, width).0);
 }
 
-fn append_command(lines: &mut Vec<Line<'static>>, app: &App, width: usize) {
+fn display_args<'a>(args: &'a [String], name: &str) -> &'a [String] {
+    // Rewriting the process title can leave argc unchanged. Empty slots
+    // alone aren't evidence of a rewrite when argv[0] names the executable.
+    match args {
+        [title, rest @ ..]
+            if !title.is_empty()
+                && title.rsplit('/').next() != Some(name)
+                && rest.iter().all(String::is_empty) =>
+        {
+            &args[..1]
+        }
+        _ => args,
+    }
+}
+
+fn append_command(lines: &mut Vec<Line<'static>>, app: &App, name: &str, width: usize) {
     match app.command() {
         Command::Loading => lines.push(Line::styled("Reading arguments…", MUTED)),
         Command::Unavailable => lines.push(Line::styled("Arguments unavailable", MUTED)),
         Command::Ready(args) => lines.extend(
-            command_lines(args, width)
+            command_lines(display_args(args, name), width)
                 .lines()
                 .map(|line| Line::raw(line.to_owned())),
         ),
@@ -251,7 +265,7 @@ pub(super) fn panel(frame: &mut Frame, cap: Rect, detail: Detail<'_>, app: &App)
         lines.push(Line::raw(row));
     }
     lines.push(Line::styled("Command", BOLD));
-    append_command(&mut lines, app, width);
+    append_command(&mut lines, app, &record.name, width);
     let user = safe(
         record
             .user

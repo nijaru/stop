@@ -6,6 +6,10 @@ use unicode_width::UnicodeWidthStr;
 use super::safe;
 
 fn append_value(out: &mut String, prefix: &str, value: &str, width: usize) {
+    append_wrapped(out, prefix, value, width, false);
+}
+
+fn append_wrapped(out: &mut String, prefix: &str, value: &str, width: usize, command: bool) {
     let prefix_width = prefix.width();
     let indent = " ".repeat(prefix_width);
     let available = width.saturating_sub(prefix_width).max(1);
@@ -39,7 +43,16 @@ fn append_value(out: &mut String, prefix: &str, value: &str, width: usize) {
             }
         }
         if end < remaining.len() && boundary > 0 {
-            end = boundary;
+            // Don't break a dashboard argument just after its opening
+            // quote, root slash or leading whitespace.
+            if !command
+                || !remaining[..boundary]
+                    .trim_start_matches('"')
+                    .trim_matches([' ', '/'])
+                    .is_empty()
+            {
+                end = boundary;
+            }
         }
         out.push_str(&remaining[..end]);
         remaining = &remaining[end..];
@@ -57,28 +70,38 @@ pub(super) fn field(out: &mut String, label: &str, value: &str, width: usize) {
 
 pub(super) fn command_lines(argv: &[String], width: usize) -> String {
     let mut out = String::new();
-    // Setting a process title can zero the original argument slots without
-    // changing argc. Only collapse the title-only shape, never report data.
-    let argv = match argv {
-        [title, rest @ ..] if !title.is_empty() && rest.iter().all(String::is_empty) => &argv[..1],
-        _ => argv,
-    };
-    let command = argv
-        .iter()
-        .map(|arg| {
-            if !arg.is_empty()
-                && arg
-                    .chars()
-                    .all(|c| c.is_alphanumeric() || "-_./:=+@%,".contains(c))
-            {
-                arg.clone()
-            } else {
-                safe(&format!("{arg:?}"))
+    let mut used = 0;
+    for arg in argv {
+        let escaped;
+        let value = if !arg.is_empty()
+            && arg
+                .chars()
+                .all(|c| c.is_alphanumeric() || "-_./:=+@%,".contains(c))
+        {
+            arg.as_str()
+        } else {
+            escaped = safe(&format!("{arg:?}"));
+            &escaped
+        };
+        let columns = value.width();
+        if used > 0 && used + 1 + columns > width {
+            out.push('\n');
+            used = 0;
+        }
+        if columns > width {
+            append_wrapped(&mut out, "", value, width, true);
+        } else {
+            if used > 0 {
+                out.push(' ');
+                used += 1;
             }
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
-    append_value(&mut out, "", &command, width);
+            out.push_str(value);
+            used += columns;
+        }
+    }
+    if used > 0 {
+        out.push('\n');
+    }
     out
 }
 
@@ -107,6 +130,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dashboard_wraps_long_paths_without_stranding_the_root() {
+        for (args, expected) in [
+            (vec!["/abcdefghij"], "/abcdefg\nhij\n"),
+            (vec!["go", "/abcdefghij"], "go\n/abcdefg\nhij\n"),
+            (vec!["/漢字漢字"], "/漢字漢\n字\n"),
+            (vec!["abcdefgh", "ijklmnop"], "abcdefgh\nijklmnop\n"),
+        ] {
+            let args = args.into_iter().map(String::from).collect::<Vec<_>>();
+            assert_eq!(command_lines(&args, 8), expected);
+        }
+    }
+
+    #[test]
     fn dashboard_keeps_argument_boundaries_and_reports_keep_empty_slots() {
         let argv = ["node", "two words", "", "--flag", ""].map(String::from);
         assert_eq!(
@@ -114,6 +150,7 @@ mod tests {
             "node \"two words\" \"\" --flag \"\"\n"
         );
         let title = ["pi", "", ""].map(String::from);
+        assert_eq!(command_lines(&title, 80), "pi \"\" \"\"\n");
         let mut report = String::new();
         arguments(&mut report, &title, 80);
         assert_eq!(report, "Arguments    \"pi\" \"\" \"\"\n");

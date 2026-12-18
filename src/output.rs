@@ -69,7 +69,7 @@ pub fn safe(value: &str) -> String {
     }
     result
 }
-/// Wrap a dashboard command, suppressing empty slots after a lone title.
+/// Escape and wrap dashboard arguments, preserving empty values.
 pub fn command_lines(argv: &[String], width: usize) -> String {
     text::command_lines(argv, width)
 }
