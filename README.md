@@ -1,8 +1,8 @@
 # stop
 
-`stop` is a terminal system monitor for Linux and macOS. Run `stop` for
-an interactive dashboard or `stop top` for a snapshot of system activity
-and the processes using the most CPU.
+`stop` (structured top) is a terminal system monitor for Linux and macOS.
+Run `stop` to open the interactive dashboard. For a one-time report, run
+`stop top` in the terminal or `stop top --json` in a script.
 
 ![System graphs and a process list with CPU history for each process](https://raw.githubusercontent.com/nijaru/stop/main/docs/desktop.png)
 
@@ -31,7 +31,8 @@ Press `?` for keyboard shortcuts or `q` to quit from the dashboard.
 
 ## Shell commands
 
-These commands print a report and exit. Add `--json` for structured output.
+The subcommands run without an interactive terminal. They print text by
+default and accept `--json` for use in scripts.
 
 ```sh
 stop top                         # System summary and top 10 processes by CPU
