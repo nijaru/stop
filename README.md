@@ -1,11 +1,9 @@
 # stop
 
-`stop` is a terminal system monitor for Linux and macOS. It’s designed for
-small terminals, including SSH sessions on a phone.
+`stop` is a terminal system monitor for Linux and macOS. It shows CPU,
+memory, GPU, disk and network activity alongside a sortable process list.
 
-Here’s the dashboard at 24 columns by 9 rows:
-
-![At 24×9, stop shows CPU, GPU and memory usage above two processes sorted by CPU](https://raw.githubusercontent.com/nijaru/stop/main/docs/compact.png)
+![Desktop terminal with system graphs on the left and per-process CPU graphs on the right](https://raw.githubusercontent.com/nijaru/stop/main/docs/desktop.png)
 
 ## Install
 
@@ -20,20 +18,18 @@ Run `stop` to open the dashboard or `stop top` to print a snapshot and exit.
 
 ## Dashboard
 
-In a narrow terminal, the graphs stack above the process list. If you
-resize the terminal, `stop` preserves the graph history, your filter and
-the selected process.
+Each process has its own CPU graph. Compare it with the system graph to
+see which processes were active during a spike. Press `p` to pause the
+process list without pausing the system graphs. Press `p` again to resume.
+
+In a narrow terminal, the graphs stack above the process list. If you’re
+connected over SSH from a phone, you can open the keyboard without losing
+your graph history, filter or selection.
 
 <img src="https://raw.githubusercontent.com/nijaru/stop/main/docs/portrait.png" width="429" alt="Portrait terminal with CPU, GPU and memory graphs above disk and network rates and the process list">
 
-In a wide terminal, the graphs move to the left. Each process has its own
-CPU graph. You can compare it with the system graph to see which processes
-were active during a spike.
-
-![Desktop terminal with system graphs on the left and per-process CPU graphs on the right](https://raw.githubusercontent.com/nijaru/stop/main/docs/desktop.png)
-
-Press `p` to pause the process list while you inspect a process. The
-system graphs continue to update. Press `p` again to resume.
+At 24 columns by 9 rows, the dashboard still shows CPU and memory history
+above the first few processes.
 
 | Key | Action |
 | --- | --- |
