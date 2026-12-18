@@ -57,7 +57,28 @@ pub(super) fn field(out: &mut String, label: &str, value: &str, width: usize) {
 
 pub(super) fn command_lines(argv: &[String], width: usize) -> String {
     let mut out = String::new();
-    append_value(&mut out, "", &quoted_arguments(argv).join(" "), width);
+    // Setting a process title can zero the original argument slots without
+    // changing argc. Only collapse the title-only shape, never report data.
+    let argv = match argv {
+        [title, rest @ ..] if !title.is_empty() && rest.iter().all(String::is_empty) => &argv[..1],
+        _ => argv,
+    };
+    let command = argv
+        .iter()
+        .map(|arg| {
+            if !arg.is_empty()
+                && arg
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || "-_./:=+@%,".contains(c))
+            {
+                arg.clone()
+            } else {
+                safe(&format!("{arg:?}"))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    append_value(&mut out, "", &command, width);
     out
 }
 
@@ -84,6 +105,19 @@ pub(super) fn arguments(out: &mut String, argv: &[String], width: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dashboard_keeps_argument_boundaries_and_reports_keep_empty_slots() {
+        let argv = ["node", "two words", "", "--flag", ""].map(String::from);
+        assert_eq!(
+            command_lines(&argv, 80),
+            "node \"two words\" \"\" --flag \"\"\n"
+        );
+        let title = ["pi", "", ""].map(String::from);
+        let mut report = String::new();
+        arguments(&mut report, &title, 80);
+        assert_eq!(report, "Arguments    \"pi\" \"\" \"\"\n");
+    }
 
     // Original contextual-width algorithm, kept as a differential oracle.
     fn reference_append(out: &mut String, prefix: &str, value: &str, width: usize) {

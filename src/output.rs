@@ -69,7 +69,7 @@ pub fn safe(value: &str) -> String {
     }
     result
 }
-/// Escape argv for terminal display and wrap without discarding arguments.
+/// Wrap a dashboard command, suppressing empty slots after a lone title.
 pub fn command_lines(argv: &[String], width: usize) -> String {
     text::command_lines(argv, width)
 }

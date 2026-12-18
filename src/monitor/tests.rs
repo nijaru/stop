@@ -622,6 +622,37 @@ fn process_details_never_rebind_to_a_reused_pid() {
 }
 
 #[test]
+fn rewritten_process_title_is_clean_at_every_detail_size() {
+    let mut app = App::default();
+    let now = Instant::now();
+    let procs = || vec![process(20555, "node", 41.2)];
+    app.observe(reading(now, None, procs()));
+    key(&mut app, KeyCode::Enter);
+    let mut updated = reading(now + Duration::from_secs(1), None, procs());
+    updated.command = Some(CommandReading {
+        threads: Some(13),
+        target: app.command_target().unwrap().clone(),
+        args: Some(vec!["pi".into(), "".into(), "".into()]),
+    });
+    app.observe(updated);
+    for (width, height) in [(24, 6), (24, 9), (45, 37), (120, 36)] {
+        let screen = draw(&app, width, height).join("\n");
+        assert!(
+            screen.contains("node") && screen.contains("CPU 41.2%") && screen.contains("RAM 20.1"),
+            "{screen}"
+        );
+        let command = screen
+            .split_once("Command")
+            .unwrap()
+            .1
+            .lines()
+            .nth(1)
+            .unwrap();
+        assert_eq!(command.trim_matches([' ', '│']), "pi", "{screen}");
+    }
+}
+
+#[test]
 fn process_command_wraps_and_scrolls_and_old_results_do_not_cross_selections() {
     let mut app = App::default();
     let now = Instant::now();

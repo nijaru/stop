@@ -24,7 +24,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, detail: Detail<'_>, app: &Ap
             return 0;
         }
     };
-    let (summary, body) = top(body, if body.height >= 5 { 2 } else { 1 });
+    let (summary, body) = top(body, if body.height >= 4 { 2 } else { 1 });
     let width = usize::from(body.width);
     let bytes = |value: Option<u64>| {
         value.map_or("—".into(), |n| {
