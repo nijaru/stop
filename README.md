@@ -22,15 +22,6 @@ Each process has its own CPU graph. Compare it with the system graph to
 see which processes were active during a spike. Press `p` to pause the
 process list without pausing the system graphs. Press `p` again to resume.
 
-In a narrow terminal, the graphs stack above the process list. If you’re
-connected over SSH from a phone, you can open the keyboard without losing
-your graph history, filter or selection.
-
-<img src="https://raw.githubusercontent.com/nijaru/stop/main/docs/portrait.png" width="429" alt="Portrait terminal with CPU, GPU and memory graphs above disk and network rates and the process list">
-
-At 24 columns by 9 rows, the dashboard still shows CPU and memory history
-above the first few processes.
-
 | Key | Action |
 | --- | --- |
 | ↑ / ↓ or `k` / `j` | Select a process |
@@ -81,6 +72,17 @@ stop sample --pid 1431 --count 30 --interval 1s --jsonl > samples.jsonl
 
 If the process exits, `--pid` won’t track another process that reuses
 its PID. Use `--name` instead to include new matches as they start.
+
+## Narrow terminals
+
+In a narrow terminal, the graphs stack above the process list. If you’re
+connected over SSH from a phone, you can open the keyboard without losing
+your graph history, filter or selection.
+
+At 24 columns by 9 rows, the dashboard still shows CPU and memory history
+above the first few processes.
+
+<img src="https://raw.githubusercontent.com/nijaru/stop/main/docs/portrait.png" width="429" alt="Portrait terminal with CPU, GPU and memory graphs above disk and network rates and the process list">
 
 ## Documentation
 
