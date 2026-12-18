@@ -367,7 +367,7 @@ fn paused_table_survives_resize_but_details_never_follow_a_reused_pid() {
     };
     assert_eq!(table(&before), table(&after));
     key(&mut app, KeyCode::Enter);
-    assert!(matches!(app.detail(), Some(Detail::Gone(12))));
+    assert!(matches!(app.detail(), Some(Detail::Gone(p)) if p.pid == 12));
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Down);
     key(&mut app, KeyCode::Char('r'));
@@ -671,6 +671,18 @@ fn process_details_never_rebind_to_a_reused_pid() {
     app.observe(reading(now, None, vec![process(1, "first", 10.0)]));
     key(&mut app, KeyCode::Enter);
     assert!(matches!(app.detail(), Some(Detail::Live(p)) if p.name == "first"));
+    let mut updated = reading(
+        now + Duration::from_millis(500),
+        None,
+        vec![process(1, "updated", 30.0)],
+    );
+    updated.command = Some(CommandReading {
+        target: app.command_target().unwrap().clone(),
+        args: Some(vec!["/bin/updated".into()]),
+        threads: Some(3),
+    });
+    app.observe(updated);
+    app.observe(reading(now + Duration::from_millis(750), None, vec![]));
     let mut replacement = process(1, "replacement", 80.0);
     replacement.birth_id = Some("1:2".into());
     app.observe(reading(
@@ -678,11 +690,12 @@ fn process_details_never_rebind_to_a_reused_pid() {
         None,
         vec![replacement],
     ));
-    assert!(matches!(app.detail(), Some(Detail::Gone(1))));
+    assert!(matches!(app.detail(), Some(Detail::Gone(p)) if p.name == "updated"));
+    assert!(draw(&app, 45, 37).join("\n").contains("/bin/updated"));
     for (width, height) in [(24, 4), (24, 9), (120, 36)] {
         let screen = draw(&app, width, height).join("\n");
         assert!(
-            screen.contains("No longer observed.") && screen.contains("PID may be reused."),
+            screen.contains("Gone ·") && screen.contains("updated"),
             "{screen}"
         );
     }

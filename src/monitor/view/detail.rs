@@ -1,7 +1,7 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::Line;
-use ratatui::widgets::{Paragraph, Wrap};
+use ratatui::widgets::Paragraph;
 use stop::model::format_bytes_parts;
 use stop::output::{command_lines, safe};
 use unicode_width::UnicodeWidthStr;
@@ -10,19 +10,16 @@ use super::super::state::{App, Command, Detail, History, Identity, Metric, SortK
 use super::graph::sparkline;
 use super::{BOLD, MUTED, compact_bytes, cpu_value, fit, title, top};
 
+fn summary(detail: Detail<'_>) -> (&stop::model::ProcessInfo, &'static str) {
+    match detail {
+        Detail::Live(p) | Detail::Frozen(p) => (p, ""),
+        Detail::Gone(p) => (p, "Gone · "),
+    }
+}
+
 pub(super) fn render(frame: &mut Frame, area: Rect, detail: Detail<'_>, app: &App) -> usize {
     let (heading, body) = top(area, 1);
-    let record = match detail {
-        Detail::Live(p) | Detail::Frozen(p) => p,
-        Detail::Gone(pid) => {
-            title(frame, heading, &format!("Process {pid}"), "", BOLD);
-            frame.render_widget(
-                Paragraph::new("No longer observed.\nPID may be reused.").wrap(Wrap { trim: true }),
-                body,
-            );
-            return 0;
-        }
-    };
+    let (record, status) = summary(detail);
     let (summary, body) = top(body, if body.height >= 4 { 2 } else { 1 });
     let width = usize::from(body.width);
     let bytes = |value: Option<u64>| {
@@ -144,6 +141,9 @@ pub(super) fn render(frame: &mut Frame, area: Rect, detail: Detail<'_>, app: &Ap
     } else {
         suffix
     };
+    if !status.is_empty() {
+        label = format!("{status}PID {}", record.pid);
+    }
     title(frame, heading, &label, &suffix, BOLD);
     frame.render_widget(
         Paragraph::new(
@@ -218,13 +218,7 @@ fn live_facts(app: &App, start: Option<u64>) -> [String; 2] {
 }
 
 pub(super) fn panel(frame: &mut Frame, cap: Rect, detail: Detail<'_>, app: &App) -> (usize, u16) {
-    let record = match detail {
-        Detail::Live(p) | Detail::Frozen(p) => p,
-        Detail::Gone(_) => {
-            let area = super::desktop_panel(frame, top(cap, 4).0);
-            return (render(frame, area, detail, app), 4);
-        }
-    };
+    let (record, status) = summary(detail);
     let width = usize::from(cap.width - 4);
     let mut lines = Vec::new();
     let mut row = String::new();
@@ -300,7 +294,7 @@ pub(super) fn panel(frame: &mut Frame, cap: Rect, detail: Detail<'_>, app: &App)
     } else {
         String::new()
     };
-    let label = format!("Process {} · {}", record.pid, safe(&record.name));
+    let label = format!("{status}Process {} · {}", record.pid, safe(&record.name));
     title(
         frame,
         heading,

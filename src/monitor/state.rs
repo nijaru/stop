@@ -354,6 +354,10 @@ impl Identity {
         })
     }
 
+    fn find<'a>(&self, data: &'a Collection) -> Option<&'a ProcessInfo> {
+        data.processes.iter().find(|p| self.matches(data, p))
+    }
+
     pub(super) fn matches(&self, data: &Collection, process: &ProcessInfo) -> bool {
         data.metadata.scope_id.as_deref() == Some(self.scope.as_str())
             && process.pid == self.process.pid
@@ -365,13 +369,18 @@ impl Identity {
 pub(super) enum Detail<'a> {
     Live(&'a ProcessInfo),
     Frozen(&'a ProcessInfo),
-    Gone(u32),
+    Gone(&'a ProcessInfo),
 }
 
 enum Target {
-    Live(Identity),
+    Tracked(Identity, Option<Box<LastSeen>>),
     // When continuity cannot be verified, show only the explicitly selected reading.
     Frozen(Box<ProcessInfo>),
+}
+
+struct LastSeen {
+    process: ProcessInfo,
+    args: Option<Vec<String>>,
 }
 
 #[derive(Default)]
@@ -488,6 +497,24 @@ impl App {
     }
 
     pub fn observe(&mut self, mut reading: Reading) {
+        // Save only the selected record, and only when it disappears.
+        if let Focus::Process(Target::Tracked(id, last)) = &mut self.focus {
+            if id.find(&reading.data).is_some() {
+                *last = None;
+            } else if last.is_none()
+                && let Some(previous) = &mut self.reading
+                && let Some(process) = id.find(&previous.data)
+            {
+                *last = Some(Box::new(LastSeen {
+                    process: process.clone(),
+                    args: previous
+                        .command
+                        .take()
+                        .filter(|c| c.target == *id)
+                        .and_then(|c| c.args),
+                }));
+            }
+        }
         let activity_focus = match &mut self.focus {
             Focus::Activity(focus) | Focus::Filesystems { disk: focus, .. } => Some(focus),
             _ => None,
@@ -821,7 +848,7 @@ impl App {
 
     pub fn command_target(&self) -> Option<&Identity> {
         match &self.focus {
-            Focus::Process(Target::Live(id)) => Some(id),
+            Focus::Process(Target::Tracked(id, _)) => Some(id),
             _ => None,
         }
     }
@@ -834,6 +861,12 @@ impl App {
     }
 
     pub fn command(&self) -> Command<'_> {
+        if let Focus::Process(Target::Tracked(_, Some(last))) = &self.focus {
+            return last
+                .args
+                .as_deref()
+                .map_or(Command::Unavailable, Command::Ready);
+        }
         let Some(target) = self.command_target() else {
             return Command::Unavailable;
         };
@@ -895,14 +928,10 @@ impl App {
     pub fn detail(&self) -> Option<Detail<'_>> {
         match &self.focus {
             Focus::Process(Target::Frozen(process)) => Some(Detail::Frozen(process)),
-            Focus::Process(Target::Live(id)) => {
+            Focus::Process(Target::Tracked(_, Some(last))) => Some(Detail::Gone(&last.process)),
+            Focus::Process(Target::Tracked(id, None)) => {
                 let data = &self.reading.as_ref()?.data;
-                Some(
-                    data.processes
-                        .iter()
-                        .find(|p| id.matches(data, p))
-                        .map_or(Detail::Gone(id.process.pid), Detail::Live),
-                )
+                id.find(data).map(Detail::Live)
             }
             _ => None,
         }
@@ -1111,7 +1140,19 @@ impl App {
                 };
                 let process = &data.processes[row.index];
                 let target = match Identity::new(data, process) {
-                    Some(id) => Target::Live(id),
+                    Some(id) => {
+                        // A paused row may already be absent from the current reading.
+                        let last = self.paused.as_ref().and_then(|_| {
+                            let current = &self.reading.as_ref()?.data;
+                            id.find(current).is_none().then(|| {
+                                Box::new(LastSeen {
+                                    process: process.clone(),
+                                    args: None,
+                                })
+                            })
+                        });
+                        Target::Tracked(id, last)
+                    }
                     None => Target::Frozen(Box::new(process.clone())),
                 };
                 self.move_to(self.cursor());
