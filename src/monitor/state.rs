@@ -453,6 +453,7 @@ pub(super) struct App {
     pub detail_offset: usize,
     pub help_offset: Option<usize>,
     focus: Focus,
+    hold_until: Option<Instant>,
     // Until the user moves, the first row always follows the ranking.
     cursor: Option<usize>,
     before_search: Option<Search>,
@@ -474,6 +475,7 @@ impl Default for App {
             window_secs: HISTORY_SECS,
             focus: Focus::default(),
             cursor: None,
+            hold_until: None,
             before_search: None,
         }
     }
@@ -484,7 +486,7 @@ impl App {
         self.window_secs
     }
 
-    pub fn observe(&mut self, reading: Reading) {
+    pub fn observe(&mut self, mut reading: Reading) {
         let activity_focus = match &mut self.focus {
             Focus::Activity(focus) | Focus::Filesystems { disk: focus, .. } => Some(focus),
             _ => None,
@@ -517,6 +519,29 @@ impl App {
             return;
         }
         let selection = self.selection();
+        if self.hold_until.is_some_and(|until| reading.at < until)
+            && let Some(old) = self.inventory()
+            && old.metadata.scope_id.is_some()
+            && old.metadata.scope_id == reading.data.metadata.scope_id
+        {
+            // Keep surviving generations in place, not their stale measurements.
+            let ranks: std::collections::HashMap<_, _> = old
+                .processes
+                .iter()
+                .enumerate()
+                .filter_map(|(i, p)| Some(((p.pid, p.birth_id.as_deref()?), i)))
+                .collect();
+            reading.data.processes.sort_by_cached_key(|p| {
+                p.birth_id
+                    .as_deref()
+                    .and_then(|birth| ranks.get(&(p.pid, birth)))
+                    .copied()
+                    .unwrap_or(usize::MAX)
+            });
+            self.reading = Some(reading);
+            self.project(selection);
+            return;
+        }
         self.reading = Some(reading);
         self.rank_and_project(selection);
     }
@@ -676,6 +701,7 @@ impl App {
     }
 
     fn rank_and_project(&mut self, selection: Option<Identity>) {
+        self.hold_until = None;
         let data = self
             .paused
             .as_mut()
@@ -886,10 +912,12 @@ impl App {
     }
 
     fn move_to(&mut self, row: usize) {
+        self.hold_until = Some(Instant::now() + Duration::from_millis(1500));
         self.cursor = self.visible.len().checked_sub(1).map(|last| last.min(row));
     }
 
     fn filter_changed(&mut self) {
+        self.hold_until = None;
         self.cursor = None;
         self.project(None);
     }
@@ -1085,6 +1113,7 @@ impl App {
                 };
                 self.move_to(self.cursor());
                 self.detail_offset = 0;
+                self.hold_until = None;
                 self.focus = Focus::Process(target);
             }
             _ => return false,

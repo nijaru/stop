@@ -212,12 +212,16 @@ fn desktop(
     let (rail, _, inventory) = across(body, rail_width, 1);
     monitoring(frame, rail, app, color);
     if let Some(detail) = detail {
-        let detail_width = (inventory.width / 5 * 2).clamp(26, 44);
-        let (table, _, detail_area) = across(inventory, inventory.width - detail_width - 1, 1);
+        if inventory.height < 11 {
+            let area = desktop_panel(frame, inventory);
+            return detail::render(frame, area, detail, app);
+        }
+        let (cap, _) = top(inventory, (inventory.height / 2).clamp(7, 14));
+        let (end, used) = detail::panel(frame, cap, detail, app);
+        let (_, table) = top(inventory, used);
         let table = desktop_panel(frame, table);
-        let detail_area = desktop_panel(frame, detail_area);
         processes::render(frame, table, app, color);
-        detail::render(frame, detail_area, detail, app)
+        end
     } else {
         let inventory = desktop_panel(frame, inventory);
         processes::render(frame, inventory, app, color)

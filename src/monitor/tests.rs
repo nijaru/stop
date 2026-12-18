@@ -552,10 +552,21 @@ fn ranking_follows_cpu_until_the_user_moves_then_keeps_identity_through_reorder(
     key(&mut app, KeyCode::Down);
     assert_eq!(focused_pid(&app), 1);
     app.observe(reading(
-        now + Duration::from_secs(2),
+        now + Duration::from_millis(1100),
         None,
         vec![process(1, "a", 6.0), process(2, "b", 4.0)],
     ));
+    assert_eq!(app.cursor(), 1);
+    assert_eq!(
+        app.reading.as_ref().unwrap().data.processes[1].cpu_percent,
+        Some(6.0)
+    );
+    app.observe(reading(
+        now + Duration::from_secs(3),
+        None,
+        vec![process(1, "a", 6.0), process(2, "b", 4.0)],
+    ));
+    assert_eq!(app.cursor(), 0);
     assert_eq!(focused_pid(&app), 1);
     key(&mut app, KeyCode::Char('s'));
     assert_eq!(app.sort, SortKey::Mem);
@@ -579,7 +590,7 @@ fn filter_can_move_among_results_and_cancel_restores_selection_after_reordering(
     key(&mut app, KeyCode::Down);
     assert_eq!(focused_pid(&app), 18);
     app.observe(reading(
-        now + Duration::from_secs(1),
+        now + Duration::from_secs(3),
         None,
         vec![process(17, "worker-a", 20.0), process(18, "worker-b", 30.0)],
     ));
@@ -2542,10 +2553,16 @@ fn widening_keeps_the_filter_and_process_details() {
             .any(|row| row.contains("RAM  75.0%") && row.contains("12.0 / 16.0 GiB"))
     );
     assert!(wide.iter().any(|row| row.contains("Peak 25.0%")));
-    assert!(
-        wide.iter()
-            .any(|line| line.contains("Processes 1/2") && line.contains("Process 14"))
-    );
+    let detail = wide
+        .iter()
+        .position(|line| line.contains("Process 14"))
+        .unwrap();
+    let table = wide
+        .iter()
+        .position(|line| line.contains("Processes 1/2"))
+        .unwrap();
+    assert!(detail < table && table < wide.len() / 2);
+    assert!(wide.iter().any(|line| line.contains("USER")));
     key(&mut app, KeyCode::Esc);
     let overview = draw(&app, 110, 30).join("\n");
     assert!(overview.contains("/POST") && overview.contains("USER"));

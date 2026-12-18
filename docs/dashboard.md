@@ -128,6 +128,14 @@ Name filters match substrings without regard to case. `pid:` matches an
 exact PID. `user:` matches an exact username or numeric UID. These filters
 also work in tree view.
 
+The highlight starts on the top-ranked process. As you move through the
+list, stop holds the order for 1.5 seconds after each move but keeps the
+numbers live. When sorting resumes, the highlight follows the selected
+process if stop can verify its identity.
+
+On wide screens, Enter opens details above the table. Use ↑ / ↓ to scroll
+through long commands and Esc to return to the list.
+
 While the table is paused, graphs keep updating. You can still filter,
 sort, and inspect the paused rows. Details follow the live process only
 when stop can verify its identity. Press `p` again to jump to the latest
