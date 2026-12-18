@@ -1,8 +1,8 @@
 # stop
 
-`stop` is a terminal system monitor for Linux and macOS. The dashboard
-shows CPU, memory, GPU, disk and network activity. Each process has its
-own CPU history graph.
+`stop` is a terminal system monitor for Linux and macOS. Run `stop` for
+an interactive dashboard or `stop top` for a snapshot of system activity
+and the processes using the most CPU.
 
 ![System graphs and a process list with CPU history for each process](https://raw.githubusercontent.com/nijaru/stop/main/docs/desktop.png)
 
@@ -16,24 +16,22 @@ cargo install stop-cli --locked
 
 ## Dashboard
 
-Run `stop` to open the dashboard. The graphs show the last minute by
-default. Press `h` to switch between 15, 30 and 60 seconds. The system
-and process graphs use the same time scale, so you can compare a CPU
-spike with the activity of individual processes.
+The dashboard shows CPU, memory, GPU, disk and network activity. Each
+process has its own CPU graph on the same time scale as the system graph.
+By default, both show the last minute.
 
-Press `/` to filter by process name, or enter `user:alice` or `pid:1431`
-to narrow the list by owner or PID. Press Enter to apply the filter.
-Use the arrow keys to select a process, then press Enter to inspect it.
+You can filter processes by name, owner or PID, browse the process tree,
+and inspect a process’s full command and resource usage. Separate views
+show activity by CPU core, GPU, disk and network interface.
 
-If the list keeps changing order, press `p` to pause it. The system
-graphs continue to update. Press `?` for all shortcuts or `q` to go back
-or quit.
+In narrow terminals, the graphs move above the process list. Resizing
+preserves the graph history, filter and selection.
+
+Press `?` for keyboard shortcuts or `q` to quit from the dashboard.
 
 ## Shell commands
 
-`stop list --name` matches part of a process name. `stop inspect` takes
-an exact name or PID. If several processes share a name, use `list` to
-find the PID first.
+These commands print a report and exit. Add `--json` for structured output.
 
 ```sh
 stop top                         # System summary and top 10 processes by CPU
@@ -43,8 +41,8 @@ stop inspect --port 3000         # Find the process listening on port 3000
 stop tree 1431                   # PID 1431 and its descendants
 ```
 
-Add `--json` to any of these commands for JSON output. To sample PID 1431
-once a second for 30 readings and write one JSON object per line:
+`stop sample` records a series of readings. This example samples PID 1431
+once a second for 30 readings and writes one JSON object per line:
 
 ```sh
 stop sample --pid 1431 --count 30 --interval 1s --jsonl > samples.jsonl
