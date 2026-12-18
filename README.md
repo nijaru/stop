@@ -1,88 +1,40 @@
 # stop
 
-`stop` is a terminal system monitor for Linux and macOS. It shows CPU,
-memory, GPU, disk and network activity alongside a sortable process list.
+`stop` is a terminal system monitor for Linux and macOS. The dashboard
+shows CPU, memory, GPU, disk and network activity. Each process has its
+own CPU history graph.
 
-![Desktop terminal with system graphs on the left and per-process CPU graphs on the right](https://raw.githubusercontent.com/nijaru/stop/main/docs/desktop.png)
+![System graphs and a process list with CPU history for each process](https://raw.githubusercontent.com/nijaru/stop/main/docs/desktop.png)
 
-## Install
+## Installation
 
-On the machine you want to monitor, install `stop` with [Rust](https://rustup.rs/)
-1.95 or later:
+Requires [Rust](https://rustup.rs/) 1.95 or later.
 
 ```sh
 cargo install stop-cli --locked
 ```
 
-Run `stop` to open the dashboard or `stop top` to print a snapshot and exit.
+## Usage
 
-## Dashboard
+Run `stop` to open the dashboard. Press `/` to filter the process list,
+Enter to inspect a process, `?` for shortcuts or `q` to quit.
 
-Each process has its own CPU graph. Compare it with the system graph to
-see which processes were active during a spike. Press `p` to pause the
-process list without pausing the system graphs. Press `p` again to resume.
-
-| Key | Action |
-| --- | --- |
-| ↑ / ↓ or `k` / `j` | Select a process |
-| Enter | Inspect the selected process |
-| `/` | Filter by name, `pid:42` or `user:alice` |
-| `s` / `r` | Change the sort column or reverse the order |
-| `p` | Pause or resume the process list |
-| `t` | Toggle the process tree |
-| `h` | Switch between 15, 30 and 60 seconds of history |
-| `g` | Expand the graphs |
-| `c` / `v` | Inspect CPU or GPU activity |
-| `d` / `n` | Inspect disk or network activity |
-| `?` | Show all shortcuts |
-| `q` | Go back or quit from the dashboard |
-
-## Shell commands
-
-`stop top` prints a system summary and the ten processes using the most
-CPU. To rank processes by resident memory instead, use `--sort mem`.
+To print a report instead:
 
 ```sh
-stop top
-stop top --sort mem --limit 5
+stop top                         # System summary and top 10 processes by CPU
+stop top --sort mem --limit 5    # Top 5 by resident memory
+stop list --name postgres        # Processes with "postgres" in the name
+stop inspect --port 3000         # Find the process listening on port 3000
+stop tree 1431                   # PID 1431 and its descendants
 ```
 
-Use `list` to search by part of a process name. With a PID, you can
-inspect a process or list its descendants.
-
-```sh
-stop list --name postgres
-stop inspect 1431
-stop tree 1431
-```
-
-You can also look up a process by port. Add `--json` to any of these
-commands to get the report as JSON.
-
-```sh
-stop inspect --port 3000 --json
-```
-
-To record 30 samples of a process at one-second intervals, use `sample`
-with `--jsonl`. Each line of the file contains one sample.
+Add `--json` to any of these commands for JSON output. To record a series
+of samples, use `stop sample` with `--jsonl`:
 
 ```sh
 stop sample --pid 1431 --count 30 --interval 1s --jsonl > samples.jsonl
 ```
-
-If the process exits, `--pid` won’t track another process that reuses
-its PID. Use `--name` instead to include new matches as they start.
-
-## Narrow terminals
-
-In a narrow terminal, the graphs stack above the process list. If you’re
-connected over SSH from a phone, you can open the keyboard without losing
-your graph history, filter or selection.
-
-At 24 columns by 9 rows, the dashboard still shows CPU and memory history
-above the first few processes.
-
-<img src="https://raw.githubusercontent.com/nijaru/stop/main/docs/portrait.png" width="429" alt="Portrait terminal with CPU, GPU and memory graphs above disk and network rates and the process list">
 
 ## Documentation
 
