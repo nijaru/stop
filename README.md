@@ -14,12 +14,26 @@ Requires [Rust](https://rustup.rs/) 1.95 or later.
 cargo install stop-cli --locked
 ```
 
-## Usage
+## Dashboard
 
-Run `stop` to open the dashboard. Press `/` to filter the process list,
-Enter to inspect a process, `?` for shortcuts or `q` to quit.
+Run `stop` to open the dashboard. The graphs show the last minute by
+default. Press `h` to switch between 15, 30 and 60 seconds. The system
+and process graphs use the same time scale, so you can compare a CPU
+spike with the activity of individual processes.
 
-To print a report instead:
+Press `/` to filter by process name, or enter `user:alice` or `pid:1431`
+to narrow the list by owner or PID. Press Enter to apply the filter.
+Use the arrow keys to select a process, then press Enter to inspect it.
+
+If the list keeps changing order, press `p` to pause it. The system
+graphs continue to update. Press `?` for all shortcuts or `q` to go back
+or quit.
+
+## Shell commands
+
+`stop list --name` matches part of a process name. `stop inspect` takes
+an exact name or PID. If several processes share a name, use `list` to
+find the PID first.
 
 ```sh
 stop top                         # System summary and top 10 processes by CPU
@@ -29,8 +43,8 @@ stop inspect --port 3000         # Find the process listening on port 3000
 stop tree 1431                   # PID 1431 and its descendants
 ```
 
-Add `--json` to any of these commands for JSON output. To record a series
-of samples, use `stop sample` with `--jsonl`:
+Add `--json` to any of these commands for JSON output. To sample PID 1431
+once a second for 30 readings and write one JSON object per line:
 
 ```sh
 stop sample --pid 1431 --count 30 --interval 1s --jsonl > samples.jsonl
