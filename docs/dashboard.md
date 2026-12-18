@@ -17,7 +17,7 @@ look up keys without leaving the current view.
 |---|---|
 | ↑ / ↓ or `k` / `j` | Move through the process list |
 | Page Up / Page Down | Move one visible page through the process list |
-| `/` | Filter by name, `pid:42`, or `user:alice`; ↑ / ↓ moves through matches, Enter keeps the filter, Esc cancels |
+| `/` or `f` | Filter by name, `pid:42`, or `user:alice`; ↑ / ↓ moves through matches, Enter keeps the filter, Esc cancels |
 | Esc (in the overview) | Clear the applied filter |
 | `s` | Cycle CPU, RAM, PID, disk read, and disk write sorting |
 | `r` | Reverse the current sort; unknown values stay last |

@@ -596,7 +596,7 @@ fn key_guide(frame: &mut Frame, area: Rect, offset: usize) -> usize {
         ("PgUp/Dn", "Page processes"),
         ("t", "Toggle tree"),
         ("←/→", "Fold Σ / open"),
-        ("/", "Filter by name"),
+        ("/ or f", "Filter by name"),
         ("/pid:", "Exact PID"),
         ("/user:", "User or UID"),
         ("Esc", "Clear filter"),

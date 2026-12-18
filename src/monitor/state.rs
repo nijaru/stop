@@ -1153,7 +1153,7 @@ impl App {
             return false;
         }
         match key.code {
-            KeyCode::Char('/') => {
+            KeyCode::Char('/' | 'f') => {
                 self.before_search = Some(Search {
                     filter: self.filter.clone(),
                     selection: self.selection(),

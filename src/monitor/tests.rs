@@ -515,7 +515,8 @@ fn a_committed_filter_projects_new_rankings_and_keeps_selection() {
             process(20, "other", 12.0),
         ],
     ));
-    key(&mut app, KeyCode::Char('/'));
+    key(&mut app, KeyCode::Char('f'));
+    assert!(app.searching());
     for c in "job".chars() {
         key(&mut app, KeyCode::Char(c));
     }
