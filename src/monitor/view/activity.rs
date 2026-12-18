@@ -6,6 +6,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use stop::model::format_bytes_parts;
 use stop::output::safe;
+use unicode_width::UnicodeWidthStr;
 
 use super::super::activity::{Diagnostics, Resource};
 use super::super::state::{ActivitySeries, App, Metric};
@@ -55,7 +56,7 @@ fn summary(frame: &mut Frame, pane: Rect, app: &App, resource: Resource, color: 
         rate(now.incoming),
         rate(now.outgoing)
     );
-    let label = if summary.len() < usize::from(pane.width) {
+    let label = if summary.width() + hotkey(resource).width() < usize::from(pane.width) {
         summary
     } else {
         format!(
@@ -258,7 +259,7 @@ pub(super) fn history(
         };
         let direction = accent(resource, inbound).direction(color);
         let full = rate(now);
-        let (tag, value) = if label.len() + 1 + full.len() <= usize::from(heading.width) {
+        let (tag, value) = if label.width() + 1 + full.width() <= usize::from(heading.width) {
             (label, full)
         } else {
             let short = match (resource, inbound) {
@@ -416,10 +417,27 @@ fn diagnostics_distinguish_short_io_from_zero_and_show_whole_counts() {
     assert!(diagnostic_lines(Resource::Disk, &Diagnostics::default(), 24).is_empty());
 }
 
+#[test]
+fn low_traffic_stays_distinct_from_idle_and_unknown() {
+    for (value, full, short) in [
+        (None, "—", "—"),
+        (Some(0.), "0 B/s", "0B/s"),
+        (Some(0.25), "<1 B/s", "<1B/s"),
+        (Some(0.99), "<1 B/s", "<1B/s"),
+        (Some(1.), "1 B/s", "1B/s"),
+    ] {
+        assert_eq!(rate(value), full);
+        assert_eq!(compact(value), short);
+    }
+}
+
 fn rate(value: Option<f64>) -> String {
     value.map_or_else(
         || "—".into(),
         |value| {
+            if value > 0. && value < 1. {
+                return "<1 B/s".into();
+            }
             let (amount, unit) = format_bytes_parts(value.round() as u64);
             format!("{amount} {unit}/s")
         },
@@ -429,6 +447,6 @@ fn rate(value: Option<f64>) -> String {
 fn compact(value: Option<f64>) -> String {
     value.map_or_else(
         || "—".into(),
-        |rate| format!("{}/s", super::compact_bytes(rate.round() as u64)),
+        |rate| format!("{}/s", super::compact_rate(rate)),
     )
 }

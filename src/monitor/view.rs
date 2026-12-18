@@ -508,7 +508,7 @@ fn compact_parts(bytes: u64) -> (String, char) {
     (amount, b"BKMGTPE"[unit] as char)
 }
 
-fn process_rate(bytes_per_sec: f64) -> String {
+fn compact_rate(bytes_per_sec: f64) -> String {
     if bytes_per_sec > 0.0 && bytes_per_sec < 1.0 {
         "<1B".into()
     } else {

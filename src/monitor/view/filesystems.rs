@@ -5,6 +5,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use stop::model::format_bytes_parts;
 use stop::output::safe;
+use unicode_width::UnicodeWidthStr;
 
 use super::super::state::App;
 use super::super::storage::{Filesystems, Space};
@@ -33,10 +34,10 @@ pub(super) fn summary(frame: &mut Frame, area: Rect, (mount, space): Primary<'_>
     let width = usize::from(area.width);
     let free = compact_bytes(space.available);
     let mut stats = format!("{} used  {free} free  {percent}", compact_bytes(space.used));
-    if stats.len() + mount.len() + 1 > width {
+    if stats.width() + mount.width() + 1 > width {
         stats = format!("{percent} used  {free} free");
     }
-    let path = fit(mount, width.saturating_sub(stats.len() + 1));
+    let path = fit(mount, width.saturating_sub(stats.width() + 1));
     let line = Line::from(vec![Span::styled(path, MUTED), format!(" {stats}").into()]);
     frame.render_widget(Paragraph::new(line), area);
 }
@@ -66,7 +67,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, cursor: usize) ->
     let range = format!("{}/{}", cursor + 1, rows.len());
     let selected = safe(&rows[cursor].mount);
     let heading_width = usize::from(heading.width);
-    let selected = fit_name(&selected, heading_width);
+    let selected = fit_name(&selected, heading_width.saturating_sub(range.width() + 1));
     title(frame, heading, selected.trim_end(), &range, BOLD);
 
     const USED: usize = 5;

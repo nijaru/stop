@@ -57,7 +57,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, detail: Detail<'_>, app: &Ap
             reading
                 .history
                 .disk_rate(&reading.data, record, key)
-                .map_or_else(|| "—".into(), |v| format!("{}/s", super::process_rate(v)))
+                .map_or_else(|| "—".into(), |v| format!("{}/s", super::compact_rate(v)))
         });
         let full = format!("Read {read} · Write {write}");
         io = Some(Line::raw(if full.width() <= width {
@@ -246,7 +246,7 @@ pub(super) fn panel(frame: &mut Frame, cap: Rect, detail: Detail<'_>, app: &App)
             let rate = reading
                 .history
                 .disk_rate(&reading.data, record, key)
-                .map_or("—".into(), |v| format!("{}/s", super::process_rate(v)));
+                .map_or("—".into(), |v| format!("{}/s", super::compact_rate(v)));
             field(format!("{label} {rate}"));
         }
         lines.push(Line::raw(row));

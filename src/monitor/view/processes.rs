@@ -11,7 +11,7 @@ use super::super::state::{App, Identity, Metric, SortKey};
 use super::super::tree::{Branch, Row};
 use super::graph::sparkline;
 use super::palette::{CPU, RAM};
-use super::{BOLD, MUTED, clip, compact_bytes, cpu_value, fit_name, process_rate, title, top};
+use super::{BOLD, MUTED, clip, compact_bytes, compact_rate, cpu_value, fit_name, title, top};
 
 // Only desktop callers enable row colors, to avoid the extra terminal
 // escape sequences while scrolling the narrow overview over SSH.
@@ -118,7 +118,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) -> u
         }
         cols.row(buf, origin, process, *row, selected, color);
         for (column, key, _) in cols.disk() {
-            let value = history.disk_rate(data, process, key).map(process_rate);
+            let value = history.disk_rate(data, process, key).map(compact_rate);
             column.right(
                 buf,
                 origin,

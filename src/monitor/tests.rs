@@ -2760,6 +2760,10 @@ fn activity_uses_same_history_in_overview_and_phone_focus() {
         assert!(!desktop[line(incoming)].contains("Peak"));
         assert!(!desktop[line(outgoing)].contains("Peak"));
     }
+    for width in 28..=36 {
+        let screen = draw(&app, width, 16).join("\n");
+        assert!(screen.contains("[d]") && screen.contains("[n]"), "{screen}");
+    }
     let mobile = draw(&app, 32, 16);
     assert!(
         mobile
@@ -2868,6 +2872,15 @@ fn filesystem_capacity_restores_disk_selection_and_keeps_the_mount_on_resize() {
         sample(2, filesystems(["/System/Volumes/Data", "/"])),
     );
     assert!(draw(&app, 24, 9)[1].starts_with("/System/Volumes/Data"));
+    timeline.observe(
+        &mut app,
+        sample(3, filesystems(["/Volumes/long-backup-volume-2026", "/"])),
+    );
+    let heading = &draw(&app, 24, 4)[0];
+    assert!(
+        heading.starts_with("/Volumes/") && heading.ends_with("2026 1/2"),
+        "{heading}"
+    );
     key(&mut app, KeyCode::Esc);
     assert!(draw(&app, 24, 9).join("\n").contains("›disk0"));
     key(&mut app, KeyCode::Esc);
