@@ -21,7 +21,10 @@ impl Schedule {
         if self.next >= now {
             return 0;
         }
-        let missed = now.duration_since(self.next).as_nanos() / self.period.as_nanos() + 1;
+        let missed = now
+            .duration_since(self.next)
+            .as_nanos()
+            .div_ceil(self.period.as_nanos());
         // A run is bounded to 1000 points and a period of at least 200ms.
         let missed =
             u32::try_from(missed).expect("overrun fits in 27 years of minimum-period slots");
@@ -51,12 +54,12 @@ impl PinnedTarget {
     ) -> Result<String, StopError> {
         let observed = match target {
             TargetObservation::Observed(identity) => self.observe(identity.clone()),
-            TargetObservation::Unavailable if self.identity.is_none() => {
+            TargetObservation::Unavailable => {
                 return Err(StopError::Operational(
-                    "cannot sample this PID: process birth ID unavailable".into(),
+                    "cannot sample this PID: process scope or birth ID unavailable".into(),
                 ));
             }
-            _ => false,
+            TargetObservation::NotObserved => false,
         };
         if let Some(identity) = &self.identity {
             rows.retain(|p| {
@@ -222,6 +225,10 @@ mod tests {
             &mut rows,
         )
         .unwrap();
+        assert!(
+            pin.restrict(&TargetObservation::Unavailable, &mut rows)
+                .is_err()
+        );
         assert_eq!(pin.identity, Some(original));
     }
 
@@ -236,5 +243,7 @@ mod tests {
         assert_eq!(schedule.next, origin + Duration::from_secs(3));
         assert_eq!(schedule.advance(origin + Duration::from_millis(3100)), 0);
         assert_eq!(schedule.next, origin + Duration::from_secs(4));
+        assert_eq!(schedule.advance(origin + Duration::from_secs(6)), 1);
+        assert_eq!(schedule.next, origin + Duration::from_secs(6));
     }
 }

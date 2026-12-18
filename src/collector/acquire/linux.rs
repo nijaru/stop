@@ -103,6 +103,10 @@ pub(super) fn acquire(request: &Request, users: &mut UserNames) -> Result<Acquis
                 None
             };
             if !request.matches(&facts.name, uid.as_deref(), user) {
+                // Filtered records never reach the shared completeness check.
+                if facts.uid.is_none() {
+                    inaccessible_processes += 1;
+                }
                 continue;
             }
         }

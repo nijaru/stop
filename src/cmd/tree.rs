@@ -92,21 +92,17 @@ fn prepare(
     let index: HashMap<u32, usize> = procs.iter().enumerate().map(|(i, p)| (p.pid, i)).collect();
 
     let mut adj: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut roots = Vec::new();
     for (i, p) in procs.iter().enumerate() {
         if let Some(pp) = p.ppid.and_then(|pp| index.get(&pp).copied())
             && pp != i
             && !matches!((procs[pp].start_time, p.start_time), (Some(parent), Some(child)) if parent > child)
         {
             adj.entry(pp).or_default().push(i);
+        } else {
+            roots.push(i);
         }
     }
-
-    let roots: Vec<usize> = procs
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| p.ppid.is_none_or(|pp| !index.contains_key(&pp)))
-        .map(|(i, _)| i)
-        .collect();
 
     (procs, adj, roots)
 }
@@ -215,6 +211,17 @@ mod tests {
         assert_eq!(root.process.pid, 1);
         assert_eq!(pids(&root.children), vec![2, 4], "children in PID order");
         assert_eq!(pids(&root.children[0].children), vec![3]);
+    }
+
+    #[test]
+    fn rejected_parent_keeps_lower_pid_descendant_attached() {
+        let mut parent = proc(30, None, "new");
+        parent.start_time = Some(20);
+        let mut root = proc(20, Some(30), "old");
+        root.start_time = Some(10);
+        let roots = build_forest(vec![proc(10, Some(20), "child"), root, parent]);
+        assert_eq!(pids(&roots), [20, 30]);
+        assert_eq!(pids(&roots[0].children), [10]);
     }
 
     #[test]

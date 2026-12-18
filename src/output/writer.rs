@@ -19,18 +19,6 @@ pub(super) fn write(
     // Give an active reader a short chance to finish the current record, including
     // a final incomplete-run JSON document after Ctrl-C. A stalled reader cannot
     // hold cancellation hostage; bytes already written cannot be retracted.
-    let mut deadline = None;
-    let mut check_interrupt = || {
-        if cancel.interrupted() {
-            let deadline =
-                deadline.get_or_insert_with(|| Instant::now() + Duration::from_millis(250));
-            if Instant::now() >= *deadline {
-                return Err(StopError::Interrupted);
-            }
-        }
-        Ok(())
-    };
-
     #[cfg(unix)]
     {
         let fd = match destination {
@@ -38,14 +26,22 @@ pub(super) fn write(
             Destination::Stderr => libc::STDERR_FILENO,
         };
         let _mode = Nonblocking::new(fd)?;
+        // Limit stalls, not the time needed to drain a large document.
+        let mut stalled_since = None;
         let mut remaining = bytes;
         while !remaining.is_empty() {
-            check_interrupt()?;
+            if cancel.interrupted()
+                && stalled_since.get_or_insert_with(Instant::now).elapsed()
+                    >= Duration::from_millis(250)
+            {
+                return Err(StopError::Interrupted);
+            }
             // SAFETY: remaining is readable for the bounded count; fd is an
             // inherited standard stream. Nonblocking mode prevents pipe stalls.
             let written =
                 unsafe { libc::write(fd, remaining.as_ptr().cast(), remaining.len().min(65536)) };
             if written > 0 {
+                stalled_since = None;
                 remaining = &remaining[written as usize..];
             } else if written == 0 {
                 return Err(io::Error::from(io::ErrorKind::WriteZero).into());
@@ -62,7 +58,7 @@ pub(super) fn write(
     #[cfg(not(unix))]
     {
         use std::io::Write;
-        check_interrupt()?;
+
         match destination {
             Destination::Stdout => io::stdout().lock().write_all(bytes)?,
             Destination::Stderr => io::stderr().lock().write_all(bytes)?,

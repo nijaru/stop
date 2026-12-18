@@ -164,18 +164,19 @@ impl Sampler {
                 continue;
             }
             if self.request.pid == Some(id) {
-                target = match &birth_id {
-                    Some(birth_id) => TargetObservation::Observed(ProcessIdentity {
+                target = match (&self.scope_id, &birth_id) {
+                    (Some(_), Some(birth_id)) => TargetObservation::Observed(ProcessIdentity {
                         pid: id,
                         birth_id: birth_id.clone(),
                     }),
-                    None => TargetObservation::Unavailable,
+                    _ => TargetObservation::Unavailable,
                 };
             }
             let start_time = p.start_time.and_then(nonzero);
             let rss_bytes = p.rss_bytes.and_then(nonzero);
             let virtual_bytes = p.virtual_bytes.and_then(nonzero);
             if birth_id.is_none()
+                || p.uid.is_none()
                 || start_time.is_none()
                 || rss_bytes.is_none()
                 || virtual_bytes.is_none()
@@ -451,6 +452,7 @@ mod tests {
         sampler.scope_id = None;
         let data = sampler.sample().unwrap();
         assert!(data.processes[0].birth_id.is_some());
+        assert!(matches!(data.target, TargetObservation::Unavailable));
         assert!(sampler.baselines.is_empty());
         assert!(sampler.system_baseline.is_some());
     }

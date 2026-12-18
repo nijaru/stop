@@ -122,7 +122,14 @@ fn read_socket_table(
     tcp_only: bool,
     port: u16,
 ) -> Result<Vec<(u64, PortSocket)>, StopError> {
-    let contents = fs::read_to_string(path)?;
+    let contents = match fs::read_to_string(path) {
+        Ok(contents) => contents,
+        // IPv4-only kernels omit the IPv6 tables entirely.
+        Err(err) if path.ends_with('6') && err.kind() == io::ErrorKind::NotFound => {
+            return Ok(Vec::new());
+        }
+        Err(err) => return Err(err.into()),
+    };
     Ok(contents
         .lines()
         .skip(1)
@@ -161,7 +168,7 @@ fn decode_address(address: &str) -> Option<String> {
     match address.len() {
         8 => {
             let value = u32::from_str_radix(address, 16).ok()?;
-            Some(IpAddr::V4(Ipv4Addr::from(value.to_le_bytes())).to_string())
+            Some(IpAddr::V4(Ipv4Addr::from(value.to_ne_bytes())).to_string())
         }
         32 => {
             let mut bytes = [0u8; 16];
@@ -172,7 +179,7 @@ fn decode_address(address: &str) -> Option<String> {
             }
             for (chunk, output) in chunks.iter().zip(outputs.iter_mut()) {
                 let value = u32::from_str_radix(std::str::from_utf8(chunk).ok()?, 16).ok()?;
-                output.copy_from_slice(&value.to_le_bytes());
+                output.copy_from_slice(&value.to_ne_bytes());
             }
             Some(IpAddr::V6(Ipv6Addr::from(bytes)).to_string())
         }
@@ -191,9 +198,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn missing_ipv6_tables_are_optional_but_ipv4_is_required() {
+        for protocol in ["tcp", "udp"] {
+            let path = format!("/proc/self/nonexistent/{protocol}");
+            assert!(read_socket_table(&path, protocol, protocol == "tcp", 3000).is_err());
+            assert!(
+                read_socket_table(&format!("{path}6"), protocol, protocol == "tcp", 3000)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
+
+    #[test]
     fn parses_listening_tcp_line() {
         let line = "  0: 0100007F:0BB8 00000000:0000 0A 00000000:00000000 00:00000000 00000000   1000        0 12345 1 0000000000000000 100 0 0 10 0";
-        let (inode, socket) = parse_socket_line(line, "tcp", true, 3000).expect("line matches");
+        let line = line.replace(
+            "0100007F",
+            &format!("{:08X}", u32::from_ne_bytes([127, 0, 0, 1])),
+        );
+        let (inode, socket) = parse_socket_line(&line, "tcp", true, 3000).expect("line matches");
         assert_eq!(inode, 12345);
         assert!(parse_socket_line(&line.replace("12345", "invalid"), "tcp", true, 3000).is_none());
         assert_eq!(socket.protocol, "tcp");
@@ -220,7 +244,7 @@ mod tests {
     #[test]
     fn decodes_proc_ipv6_words() {
         assert_eq!(
-            decode_address("00000000000000000000000001000000"),
+            decode_address(&format!("{:032X}", 1u32.to_be())),
             Some("::1".to_string())
         );
     }

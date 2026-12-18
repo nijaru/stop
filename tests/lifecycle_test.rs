@@ -78,6 +78,50 @@ fn jsonl_streams_and_closed_consumer_stops_long_interval_sampling() {
 
 #[cfg(unix)]
 #[test]
+fn sigint_finishes_json_while_a_slow_reader_keeps_draining() {
+    let mut child = OwnedChild(
+        Command::new(env!("CARGO_BIN_EXE_stop"))
+            .args([
+                "sample",
+                "--limit",
+                "500",
+                "--count",
+                "50",
+                "--interval",
+                "250ms",
+                "--json",
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    std::thread::sleep(Duration::from_millis(1300));
+    // SAFETY: this is our live child.
+    assert_eq!(
+        unsafe { libc::kill(child.0.id().try_into().unwrap(), libc::SIGINT) },
+        0
+    );
+    let mut stdout = child.0.stdout.take().unwrap();
+    let mut bytes = Vec::new();
+    let mut buf = [0; 4096];
+    loop {
+        let n = stdout.read(&mut buf).unwrap();
+        if n == 0 {
+            break;
+        }
+        bytes.extend_from_slice(&buf[..n]);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(finish(&mut child).code(), Some(130));
+    let report: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(report["interrupted"], true);
+    assert_eq!(report["completed"], false);
+    assert!(!report["samples"].as_array().unwrap().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
 fn sigint_preserves_streamed_points_and_exits_130() {
     let mut child = sampler("--jsonl");
     let (point, mut reader) = first_point(&mut child);

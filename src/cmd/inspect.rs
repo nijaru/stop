@@ -49,7 +49,13 @@ pub fn run(
         )?;
         let scan_start = Instant::now();
         let scan_started_at = now_utc();
-        let report = ports::inspect(port, &data.processes)?;
+        // Still report sockets when scope is unknown, but never infer owners.
+        let candidates = if data.metadata.scope_id.is_some() {
+            data.processes.as_slice()
+        } else {
+            &[]
+        };
+        let report = ports::inspect(port, candidates)?;
         let envelope = PortInspectReport {
             schema_version: crate::model::SCHEMA_VERSION,
             scope_id: &data.metadata.scope_id,

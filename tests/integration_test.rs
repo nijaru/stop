@@ -392,6 +392,29 @@ fn inspect_human_detail_includes_identity_fields() {
 }
 
 #[test]
+fn top_ranks_filtered_matches_with_a_limit() {
+    for (sort, metric) in [("cpu", "cpu_percent"), ("mem", "rss_bytes")] {
+        let output = stop()
+            .args([
+                "top", "--name", "S", "--sort", sort, "--limit", "5", "--json",
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let rows = report["processes"].as_array().unwrap();
+        let matched = report["matched"].as_u64().unwrap();
+        assert_eq!(rows.len() as u64, matched.min(5));
+        assert_eq!(report["truncated"], matched > 5);
+        assert!(
+            rows.iter()
+                .all(|row| row["name"].as_str().unwrap().to_lowercase().contains('s'))
+        );
+        assert!(rows.is_sorted_by(|a, b| a[metric].as_f64() >= b[metric].as_f64()));
+    }
+}
+
+#[test]
 fn top_json_has_system_metrics() {
     let output = stop().args(["top", "--json"]).output().unwrap();
     assert_eq!(output.status.code(), Some(0));

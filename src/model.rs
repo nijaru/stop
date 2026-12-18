@@ -254,15 +254,16 @@ mod tests {
     #[test]
     fn sorting_is_deterministic_and_missing_cpu_is_last() {
         let mut rows = vec![
+            process(40, "d", Some(90.0), 250),
             process(30, "b", None, 100),
             process(20, "c", Some(0.0), 200),
             process(10, "a", Some(0.0), 300),
         ];
         for (sort, expected) in [
-            (SortKey::Cpu, vec![10, 20, 30]),
-            (SortKey::Mem, vec![10, 20, 30]),
-            (SortKey::Name, vec![10, 30, 20]),
-            (SortKey::Pid, vec![10, 20, 30]),
+            (SortKey::Cpu, vec![40, 10, 20, 30]),
+            (SortKey::Mem, vec![10, 40, 20, 30]),
+            (SortKey::Name, vec![10, 30, 20, 40]),
+            (SortKey::Pid, vec![10, 20, 30, 40]),
         ] {
             sort.sort_processes(&mut rows);
             assert_eq!(rows.iter().map(|p| p.pid).collect::<Vec<_>>(), expected);
