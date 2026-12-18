@@ -13,7 +13,7 @@ use super::{BOLD, MUTED, compact_bytes, cpu_value, fit, title, top};
 fn summary(detail: Detail<'_>) -> (&stop::model::ProcessInfo, &'static str) {
     match detail {
         Detail::Live(p) | Detail::Frozen(p) => (p, ""),
-        Detail::Gone(p) => (p, "Gone · "),
+        Detail::Gone(p) => (p, "Exited · "),
     }
 }
 
@@ -46,14 +46,13 @@ pub(super) fn render(frame: &mut Frame, area: Rect, detail: Detail<'_>, app: &Ap
     );
     let mut lines = Vec::new();
     let mut io = None;
-    if matches!(detail, Detail::Live(_))
+    if let Some(target) = app.command_target()
         && cfg!(any(target_os = "linux", target_os = "macos"))
-        && let Some(reading) = &app.reading
+        && let Some(history) = app.process_history()
     {
         let [read, write] = [SortKey::Read, SortKey::Write].map(|key| {
-            reading
-                .history
-                .disk_rate(&reading.data, record, key)
+            history
+                .scoped_disk_rate(Some(&target.scope), record, key)
                 .map_or_else(|| "—".into(), |v| format!("{}/s", super::compact_rate(v)))
         });
         let full = format!("Read {read} · Write {write}");
@@ -75,17 +74,17 @@ pub(super) fn render(frame: &mut Frame, area: Rect, detail: Detail<'_>, app: &Ap
     // At keyboard height the command stays visible instead.
     if body.height >= 10
         && let Some(target) = app.command_target()
-        && let Some(reading) = &app.reading
+        && let Some(history) = app.process_history()
     {
         lines.push(Line::raw(process_sparkline(
-            &reading.history,
+            history,
             app.window_secs(),
             target,
             width,
             true,
         )));
         lines.push(Line::raw(process_sparkline(
-            &reading.history,
+            history,
             app.window_secs(),
             target,
             width,
@@ -110,7 +109,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, detail: Detail<'_>, app: &Ap
                     .unwrap_or("—"),
             ),
         ),
-        ("State", safe(&record.state)),
+        ("State", process_state(detail, &record.state)),
         (
             "Parent PID",
             record.ppid.map_or("—".into(), |p| p.to_string()),
@@ -119,8 +118,8 @@ pub(super) fn render(frame: &mut Frame, area: Rect, detail: Detail<'_>, app: &Ap
     ] {
         lines.push(Line::raw(fit(&format!("{label}: {value}"), width)));
     }
-    if matches!(detail, Detail::Live(_)) {
-        lines.extend(live_facts(app, record.start_time).map(Line::raw));
+    if !matches!(detail, Detail::Frozen(_)) {
+        lines.extend(process_facts(app, record.start_time).map(Line::raw));
     }
     lines.push(Line::styled("CPU: one core = 100%", MUTED));
 
@@ -196,19 +195,18 @@ fn append_command(lines: &mut Vec<Line<'static>>, app: &App, name: &str, width: 
     }
 }
 
-fn live_facts(app: &App, start: Option<u64>) -> [String; 2] {
-    let runtime = start.and_then(|start| {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()?;
-        let secs = now.as_secs().checked_sub(start)?;
-        Some(format!(
-            "{}h {:02}m {:02}s",
-            secs / 3600,
-            secs / 60 % 60,
-            secs % 60
-        ))
-    });
+fn process_state(detail: Detail<'_>, state: &str) -> String {
+    if matches!(detail, Detail::Gone(_)) {
+        "Exited".into()
+    } else {
+        safe(state)
+    }
+}
+
+fn process_facts(app: &App, start: Option<u64>) -> [String; 2] {
+    let runtime = app
+        .runtime(start)
+        .map(|secs| format!("{}h {:02}m {:02}s", secs / 3600, secs / 60 % 60, secs % 60));
 
     let threads = app.threads().map_or_else(|| "—".into(), |n| n.to_string());
     [
@@ -234,25 +232,17 @@ pub(super) fn panel(frame: &mut Frame, cap: Rect, detail: Detail<'_>, app: &App)
     ));
     field(format!("RAM {}", bytes(record.rss_bytes)));
     if let Some(target) = app.command_target()
-        && let Some(reading) = &app.reading
+        && let Some(history) = app.process_history()
     {
         for (label, key) in [("Read", SortKey::Read), ("Write", SortKey::Write)] {
-            let rate = reading
-                .history
-                .disk_rate(&reading.data, record, key)
+            let rate = history
+                .scoped_disk_rate(Some(&target.scope), record, key)
                 .map_or("—".into(), |v| format!("{}/s", super::compact_rate(v)));
             field(format!("{label} {rate}"));
         }
         lines.push(Line::raw(row));
-        let graph = |cpu| {
-            process_sparkline(
-                &reading.history,
-                app.window_secs(),
-                target,
-                (width - 2) / 2,
-                cpu,
-            )
-        };
+        let graph =
+            |cpu| process_sparkline(history, app.window_secs(), target, (width - 2) / 2, cpu);
         lines.push(Line::raw(format!("{}  {}", graph(true), graph(false))));
     } else {
         field("Identity unverified".into());
@@ -270,12 +260,12 @@ pub(super) fn panel(frame: &mut Frame, cap: Rect, detail: Detail<'_>, app: &App)
     let parent = record.ppid.map_or("—".into(), |p| p.to_string());
     let mut facts = vec![
         format!("User: {user}"),
-        format!("State: {}", safe(&record.state)),
+        format!("State: {}", process_state(detail, &record.state)),
         format!("Parent PID: {parent}"),
         format!("Virtual: {}", bytes(record.virtual_bytes)),
     ];
-    if matches!(detail, Detail::Live(_)) {
-        facts.extend(live_facts(app, record.start_time));
+    if !matches!(detail, Detail::Frozen(_)) {
+        facts.extend(process_facts(app, record.start_time));
     }
     let mut row = String::new();
     for value in facts {

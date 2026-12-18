@@ -676,12 +676,15 @@ fn process_details_never_rebind_to_a_reused_pid() {
         None,
         vec![process(1, "updated", 30.0)],
     );
+    updated.data.metadata.collected_at = "2026-01-01T00:01:05Z".into();
+    updated.data.processes[0].start_time = Some(1767225600);
     updated.command = Some(CommandReading {
         target: app.command_target().unwrap().clone(),
         args: Some(vec!["/bin/updated".into()]),
         threads: Some(3),
     });
     app.observe(updated);
+    let before = draw(&app, 45, 37);
     app.observe(reading(now + Duration::from_millis(750), None, vec![]));
     let mut replacement = process(1, "replacement", 80.0);
     replacement.birth_id = Some("1:2".into());
@@ -691,11 +694,27 @@ fn process_details_never_rebind_to_a_reused_pid() {
         vec![replacement],
     ));
     assert!(matches!(app.detail(), Some(Detail::Gone(p)) if p.name == "updated"));
-    assert!(draw(&app, 45, 37).join("\n").contains("/bin/updated"));
+    let after = draw(&app, 45, 37);
+    let snapshot = after.join("\n");
+    for fact in [
+        "/bin/updated",
+        "Threads: 3",
+        "Runtime: 0h 01m 05s",
+        "State: Exited",
+    ] {
+        assert!(snapshot.contains(fact), "{snapshot}");
+    }
+    assert!(!snapshot.contains("State: running"));
+    for line in before
+        .iter()
+        .filter(|line| line.starts_with("CPU ") || line.starts_with("RAM "))
+    {
+        assert!(after.contains(line), "{line}\n{snapshot}");
+    }
     for (width, height) in [(24, 4), (24, 9), (120, 36)] {
         let screen = draw(&app, width, height).join("\n");
         assert!(
-            screen.contains("Gone ·") && screen.contains("updated"),
+            screen.contains("Exited ·") && screen.contains("updated"),
             "{screen}"
         );
     }

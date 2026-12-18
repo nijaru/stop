@@ -213,7 +213,16 @@ impl History {
         process: &ProcessInfo,
         key: SortKey,
     ) -> Option<f64> {
-        let (bytes, seconds) = self.disk_delta(data.metadata.scope_id.as_deref(), process, key)?;
+        self.scoped_disk_rate(data.metadata.scope_id.as_deref(), process, key)
+    }
+
+    pub(super) fn scoped_disk_rate(
+        &self,
+        scope: Option<&str>,
+        process: &ProcessInfo,
+        key: SortKey,
+    ) -> Option<f64> {
+        let (bytes, seconds) = self.disk_delta(scope, process, key)?;
         Some(bytes as f64 / seconds)
     }
 
@@ -380,7 +389,9 @@ enum Target {
 
 struct LastSeen {
     process: ProcessInfo,
-    args: Option<Vec<String>>,
+    command: Option<CommandReading>,
+    history: History,
+    collected_at: String,
 }
 
 #[derive(Default)]
@@ -507,11 +518,9 @@ impl App {
             {
                 *last = Some(Box::new(LastSeen {
                     process: process.clone(),
-                    args: previous
-                        .command
-                        .take()
-                        .filter(|c| c.target == *id)
-                        .and_then(|c| c.args),
+                    command: previous.command.take().filter(|c| c.target == *id),
+                    history: previous.history.clone(),
+                    collected_at: previous.data.metadata.collected_at.clone(),
                 }));
             }
         }
@@ -853,35 +862,56 @@ impl App {
         }
     }
 
+    fn last_seen(&self) -> Option<&LastSeen> {
+        match &self.focus {
+            Focus::Process(Target::Tracked(_, last)) => last.as_deref(),
+            _ => None,
+        }
+    }
+
+    pub fn process_history(&self) -> Option<&History> {
+        match self.last_seen() {
+            Some(last) => Some(&last.history),
+            None => Some(&self.reading.as_ref()?.history),
+        }
+    }
+
+    pub fn runtime(&self, start: Option<u64>) -> Option<u64> {
+        let start = start?;
+        let sampled = match self.last_seen() {
+            Some(last) => &last.collected_at,
+            None => &self.reading.as_ref()?.data.metadata.collected_at,
+        };
+        let timestamp = sampled.parse::<jiff::Timestamp>().ok()?;
+        u64::try_from(timestamp.as_second())
+            .ok()?
+            .checked_sub(start)
+    }
+
+    fn command_reading(&self) -> Option<&CommandReading> {
+        let target = self.command_target()?;
+        let command = match self.last_seen() {
+            Some(last) => last.command.as_ref()?,
+            None => self.reading.as_ref()?.command.as_ref()?,
+        };
+        (&command.target == target).then_some(command)
+    }
+
     pub fn threads(&self) -> Option<u32> {
-        let command = self.reading.as_ref()?.command.as_ref()?;
-        (&command.target == self.command_target()?)
-            .then_some(command.threads)
-            .flatten()
+        self.command_reading()?.threads
     }
 
     pub fn command(&self) -> Command<'_> {
-        if let Focus::Process(Target::Tracked(_, Some(last))) = &self.focus {
-            return last
+        match self.command_reading() {
+            Some(command) => command
                 .args
                 .as_deref()
-                .map_or(Command::Unavailable, Command::Ready);
+                .map_or(Command::Unavailable, Command::Ready),
+            None if matches!(self.focus, Focus::Process(Target::Tracked(_, None))) => {
+                Command::Loading
+            }
+            None => Command::Unavailable,
         }
-        let Some(target) = self.command_target() else {
-            return Command::Unavailable;
-        };
-        if let Some(command) = self
-            .reading
-            .as_ref()
-            .and_then(|reading| reading.command.as_ref())
-            && command.target == *target
-        {
-            return command
-                .args
-                .as_deref()
-                .map_or(Command::Unavailable, Command::Ready);
-        }
-        Command::Loading
     }
 
     pub fn scroll(&mut self, key: KeyEvent, max: usize) -> bool {
@@ -1142,12 +1172,14 @@ impl App {
                 let target = match Identity::new(data, process) {
                     Some(id) => {
                         // A paused row may already be absent from the current reading.
-                        let last = self.paused.as_ref().and_then(|_| {
+                        let last = self.paused.as_ref().and_then(|(_, history)| {
                             let current = &self.reading.as_ref()?.data;
                             id.find(current).is_none().then(|| {
                                 Box::new(LastSeen {
                                     process: process.clone(),
-                                    args: None,
+                                    command: None,
+                                    history: history.clone(),
+                                    collected_at: data.metadata.collected_at.clone(),
                                 })
                             })
                         });
