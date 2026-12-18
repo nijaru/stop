@@ -72,6 +72,7 @@ fn reading(at: Instant, cpu: Option<f32>, processes: Vec<ProcessInfo>) -> Readin
         host: Default::default(),
         cpu_sensors: Default::default(),
         command: None,
+        exited: None,
         filesystems: Filesystems::Unavailable,
         memory: Default::default(),
         history,
@@ -367,7 +368,7 @@ fn paused_table_survives_resize_but_details_never_follow_a_reused_pid() {
     };
     assert_eq!(table(&before), table(&after));
     key(&mut app, KeyCode::Enter);
-    assert!(matches!(app.detail(), Some(Detail::Gone(p)) if p.pid == 12));
+    assert!(matches!(app.detail(), Some(Detail::Exited(p)) if p.pid == 12));
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Down);
     key(&mut app, KeyCode::Char('r'));
@@ -665,6 +666,48 @@ fn filter_can_move_among_results_and_cancel_restores_selection_after_reordering(
 }
 
 #[test]
+fn process_detail_recovers_from_missing_identity_and_stops_on_confirmed_exit() {
+    let mut app = App::default();
+    let now = Instant::now();
+    let mut history = History::default();
+    let mut sample = |seconds, mut p: ProcessInfo| {
+        p.io_read_bytes = Some(100 * seconds);
+        let mut sample = reading(now + Duration::from_secs(seconds), None, vec![p]);
+        history.append_sample(&mut sample);
+        sample
+    };
+    app.observe(sample(0, process(17, "worker", 10.0)));
+    key(&mut app, KeyCode::Enter);
+    let target = app.command_target().unwrap().clone();
+    let mut unknown = process(17, "unverified", 90.0);
+    unknown.birth_id = None;
+    app.observe(sample(1, unknown));
+    assert!(matches!(app.detail(), Some(Detail::Unavailable(p)) if p.name == "worker"));
+    for size in [(24, 9), (120, 36)] {
+        let screen = draw(&app, size.0, size.1).join("\n");
+        assert!(
+            screen.contains("Unavailable") && !screen.contains("Exited"),
+            "{screen}"
+        );
+    }
+    app.observe(sample(2, process(17, "worker", 30.0)));
+    app.observe(sample(3, process(17, "worker", 50.0)));
+    assert!(matches!(app.detail(), Some(Detail::Live(_))));
+    let peaks = app.process_peaks(true, 60);
+    assert_eq!(&peaks[56..], &[Some(10.), None, Some(30.), Some(50.)]);
+    let mut ended = reading(now + Duration::from_secs(4), None, vec![]);
+    ended.exited = Some(target);
+    app.observe(ended);
+    app.observe(reading(now + Duration::from_secs(75), None, vec![]));
+    assert!(app.command_target().is_none());
+    let Some(Detail::Exited(record)) = app.detail() else {
+        panic!("expected confirmed exit")
+    };
+    assert_eq!(app.process_rates(record)[0], Some(100.));
+    assert_eq!(app.process_peaks(true, 60), peaks);
+}
+
+#[test]
 fn process_details_never_rebind_to_a_reused_pid() {
     let mut app = App::default();
     let now = Instant::now();
@@ -686,6 +729,8 @@ fn process_details_never_rebind_to_a_reused_pid() {
     app.observe(updated);
     let before = draw(&app, 45, 37);
     app.observe(reading(now + Duration::from_millis(750), None, vec![]));
+    assert!(matches!(app.detail(), Some(Detail::Unavailable(_))));
+    assert!(app.command_target().is_some());
     let mut replacement = process(1, "replacement", 80.0);
     replacement.birth_id = Some("1:2".into());
     app.observe(reading(
@@ -693,7 +738,7 @@ fn process_details_never_rebind_to_a_reused_pid() {
         None,
         vec![replacement],
     ));
-    assert!(matches!(app.detail(), Some(Detail::Gone(p)) if p.name == "updated"));
+    assert!(matches!(app.detail(), Some(Detail::Exited(p)) if p.name == "updated"));
     let after = draw(&app, 45, 37);
     let snapshot = after.join("\n");
     for fact in [

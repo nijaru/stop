@@ -632,7 +632,18 @@ pub(super) fn sparkline(
     width: usize,
     minimum_scale: f32,
 ) -> String {
-    let mut values = history.peaks(metric, width * 2, window_secs);
+    sparkline_values(
+        history.peaks(metric, width * 2, window_secs),
+        width,
+        minimum_scale,
+    )
+}
+
+pub(super) fn sparkline_values(
+    mut values: Vec<Option<f32>>,
+    width: usize,
+    minimum_scale: f32,
+) -> String {
     let scale = values
         .iter()
         .flatten()

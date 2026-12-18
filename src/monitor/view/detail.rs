@@ -6,20 +6,72 @@ use stop::model::format_bytes_parts;
 use stop::output::{command_lines, safe};
 use unicode_width::UnicodeWidthStr;
 
-use super::super::state::{App, Command, Detail, History, Identity, Metric, SortKey};
-use super::graph::sparkline;
+use super::super::state::{App, Command, Detail};
+use super::graph::sparkline_values;
 use super::{BOLD, MUTED, compact_bytes, cpu_value, fit, title, top};
+use stop::model::ProcessInfo;
 
-fn summary(detail: Detail<'_>) -> (&stop::model::ProcessInfo, &'static str) {
-    match detail {
-        Detail::Live(p) | Detail::Frozen(p) => (p, ""),
-        Detail::Gone(p) => (p, "Exited · "),
+struct Summary<'a> {
+    record: &'a ProcessInfo,
+    status: Option<&'static str>,
+    verified: bool,
+}
+
+impl<'a> From<Detail<'a>> for Summary<'a> {
+    fn from(detail: Detail<'a>) -> Self {
+        let (record, status) = match detail {
+            Detail::Live(p) | Detail::Frozen(p) => (p, None),
+            Detail::Exited(p) => (p, Some("Exited")),
+            Detail::Unavailable(p) => (p, Some("Unavailable")),
+        };
+        Self {
+            record,
+            status,
+            verified: !matches!(detail, Detail::Frozen(_)),
+        }
+    }
+}
+
+impl Summary<'_> {
+    fn heading(&self, width: usize, with_name: bool) -> String {
+        let pid = self.record.pid;
+        let prefix = self.status.map_or(String::new(), |s| format!("{s} · "));
+        if with_name {
+            format!("{prefix}Process {pid} · {}", safe(&self.record.name))
+        } else if self.status.is_some() || format!("Process {pid}").len() >= width {
+            format!("{prefix}PID {pid}")
+        } else {
+            format!("Process {pid}")
+        }
+    }
+
+    fn io(&self, app: &App) -> [String; 2] {
+        app.process_rates(self.record)
+            .map(|v| v.map_or("—".into(), |n| format!("{}/s", super::compact_rate(n))))
+    }
+
+    fn facts(&self, app: &App, bytes: impl Fn(Option<u64>) -> String) -> Vec<String> {
+        let p = self.record;
+        let user = safe(p.user.as_deref().or(p.uid.as_deref()).unwrap_or("—"));
+        let state = self.status.map_or_else(|| safe(&p.state), String::from);
+        let parent = p.ppid.map_or("—".into(), |p| p.to_string());
+        let mut facts = vec![
+            format!("User: {user}"),
+            format!("State: {state}"),
+            format!("Parent PID: {parent}"),
+            format!("Virtual: {}", bytes(p.virtual_bytes)),
+        ];
+        if self.verified {
+            facts.extend(process_facts(app, p.start_time));
+        }
+        facts
     }
 }
 
 pub(super) fn render(frame: &mut Frame, area: Rect, detail: Detail<'_>, app: &App) -> usize {
     let (heading, body) = top(area, 1);
-    let (record, status) = summary(detail);
+    let info = Summary::from(detail);
+    let record = info.record;
     let (summary, body) = top(body, if body.height >= 4 { 2 } else { 1 });
     let width = usize::from(body.width);
     let bytes = |value: Option<u64>| {
@@ -46,15 +98,8 @@ pub(super) fn render(frame: &mut Frame, area: Rect, detail: Detail<'_>, app: &Ap
     );
     let mut lines = Vec::new();
     let mut io = None;
-    if let Some(target) = app.command_target()
-        && cfg!(any(target_os = "linux", target_os = "macos"))
-        && let Some(history) = app.process_history()
-    {
-        let [read, write] = [SortKey::Read, SortKey::Write].map(|key| {
-            history
-                .scoped_disk_rate(Some(&target.scope), record, key)
-                .map_or_else(|| "—".into(), |v| format!("{}/s", super::compact_rate(v)))
-        });
+    if info.verified && cfg!(any(target_os = "linux", target_os = "macos")) {
+        let [read, write] = info.io(app);
         let full = format!("Read {read} · Write {write}");
         io = Some(Line::raw(if full.width() <= width {
             full
@@ -66,30 +111,16 @@ pub(super) fn render(frame: &mut Frame, area: Rect, detail: Detail<'_>, app: &Ap
     if body.height >= 3 {
         lines.extend(io.take());
     }
-    if matches!(detail, Detail::Frozen(_)) {
+    if !info.verified {
         lines.push(Line::styled("Identity unverified", MUTED));
     }
     // Verified processes carry recent CPU/RAM history; unverified ones have
     // no identity to correlate readings with, so they get no sparklines.
     // At keyboard height the command stays visible instead.
-    if body.height >= 10
-        && let Some(target) = app.command_target()
-        && let Some(history) = app.process_history()
-    {
-        lines.push(Line::raw(process_sparkline(
-            history,
-            app.window_secs(),
-            target,
-            width,
-            true,
-        )));
-        lines.push(Line::raw(process_sparkline(
-            history,
-            app.window_secs(),
-            target,
-            width,
-            false,
-        )));
+    if body.height >= 10 && info.verified {
+        for cpu in [true, false] {
+            lines.push(Line::raw(process_sparkline(app, width, cpu)));
+        }
         lines.push(Line::default());
     }
     if body.height > 1 {
@@ -98,28 +129,8 @@ pub(super) fn render(frame: &mut Frame, area: Rect, detail: Detail<'_>, app: &Ap
     append_command(&mut lines, app, &record.name, width);
     lines.push(Line::default());
     lines.extend(io);
-    for (label, value) in [
-        (
-            "User",
-            safe(
-                record
-                    .user
-                    .as_deref()
-                    .or(record.uid.as_deref())
-                    .unwrap_or("—"),
-            ),
-        ),
-        ("State", process_state(detail, &record.state)),
-        (
-            "Parent PID",
-            record.ppid.map_or("—".into(), |p| p.to_string()),
-        ),
-        ("Virtual", bytes(record.virtual_bytes)),
-    ] {
-        lines.push(Line::raw(fit(&format!("{label}: {value}"), width)));
-    }
-    if !matches!(detail, Detail::Frozen(_)) {
-        lines.extend(process_facts(app, record.start_time).map(Line::raw));
+    for fact in info.facts(app, bytes) {
+        lines.push(Line::raw(fit(&fact, width)));
     }
     lines.push(Line::styled("CPU: one core = 100%", MUTED));
 
@@ -131,18 +142,12 @@ pub(super) fn render(frame: &mut Frame, area: Rect, detail: Detail<'_>, app: &Ap
     } else {
         String::new()
     };
-    let mut label = format!("Process {}", record.pid);
-    if label.len() + suffix.width() >= width {
-        label = format!("PID {}", record.pid);
-    }
+    let label = info.heading(width.saturating_sub(suffix.width()), false);
     let suffix = if label.len() + suffix.width() >= width {
         format!("{}/{}", offset + height, lines.len())
     } else {
         suffix
     };
-    if !status.is_empty() {
-        label = format!("{status}PID {}", record.pid);
-    }
     title(frame, heading, &label, &suffix, BOLD);
     frame.render_widget(
         Paragraph::new(
@@ -195,14 +200,6 @@ fn append_command(lines: &mut Vec<Line<'static>>, app: &App, name: &str, width: 
     }
 }
 
-fn process_state(detail: Detail<'_>, state: &str) -> String {
-    if matches!(detail, Detail::Gone(_)) {
-        "Exited".into()
-    } else {
-        safe(state)
-    }
-}
-
 fn process_facts(app: &App, start: Option<u64>) -> [String; 2] {
     let runtime = app
         .runtime(start)
@@ -216,7 +213,8 @@ fn process_facts(app: &App, start: Option<u64>) -> [String; 2] {
 }
 
 pub(super) fn panel(frame: &mut Frame, cap: Rect, detail: Detail<'_>, app: &App) -> (usize, u16) {
-    let (record, status) = summary(detail);
+    let info = Summary::from(detail);
+    let record = info.record;
     let width = usize::from(cap.width - 4);
     let mut lines = Vec::new();
     let mut row = String::new();
@@ -231,18 +229,14 @@ pub(super) fn panel(frame: &mut Frame, cap: Rect, detail: Detail<'_>, app: &App)
             .map_or("—".into(), |v| format!("{v:.1}%"))
     ));
     field(format!("RAM {}", bytes(record.rss_bytes)));
-    if let Some(target) = app.command_target()
-        && let Some(history) = app.process_history()
-    {
-        for (label, key) in [("Read", SortKey::Read), ("Write", SortKey::Write)] {
-            let rate = history
-                .scoped_disk_rate(Some(&target.scope), record, key)
-                .map_or("—".into(), |v| format!("{}/s", super::compact_rate(v)));
-            field(format!("{label} {rate}"));
+    if info.verified {
+        if cfg!(any(target_os = "linux", target_os = "macos")) {
+            let [read, write] = info.io(app);
+            field(format!("Read {read}"));
+            field(format!("Write {write}"));
         }
         lines.push(Line::raw(row));
-        let graph =
-            |cpu| process_sparkline(history, app.window_secs(), target, (width - 2) / 2, cpu);
+        let graph = |cpu| process_sparkline(app, (width - 2) / 2, cpu);
         lines.push(Line::raw(format!("{}  {}", graph(true), graph(false))));
     } else {
         field("Identity unverified".into());
@@ -250,23 +244,7 @@ pub(super) fn panel(frame: &mut Frame, cap: Rect, detail: Detail<'_>, app: &App)
     }
     lines.push(Line::styled("Command", BOLD));
     append_command(&mut lines, app, &record.name, width);
-    let user = safe(
-        record
-            .user
-            .as_deref()
-            .or(record.uid.as_deref())
-            .unwrap_or("—"),
-    );
-    let parent = record.ppid.map_or("—".into(), |p| p.to_string());
-    let mut facts = vec![
-        format!("User: {user}"),
-        format!("State: {}", process_state(detail, &record.state)),
-        format!("Parent PID: {parent}"),
-        format!("Virtual: {}", bytes(record.virtual_bytes)),
-    ];
-    if !matches!(detail, Detail::Frozen(_)) {
-        facts.extend(process_facts(app, record.start_time));
-    }
+    let facts = info.facts(app, bytes);
     let mut row = String::new();
     for value in facts {
         pack(&mut lines, &mut row, width, value);
@@ -284,7 +262,7 @@ pub(super) fn panel(frame: &mut Frame, cap: Rect, detail: Detail<'_>, app: &App)
     } else {
         String::new()
     };
-    let label = format!("{status}Process {} · {}", record.pid, safe(&record.name));
+    let label = info.heading(width, true);
     title(
         frame,
         heading,
@@ -305,24 +283,13 @@ pub(super) fn panel(frame: &mut Frame, cap: Rect, detail: Detail<'_>, app: &App)
     (end, used)
 }
 
-fn process_sparkline(
-    history: &History,
-    window_secs: usize,
-    target: &Identity,
-    width: usize,
-    cpu: bool,
-) -> String {
+fn process_sparkline(app: &App, width: usize, cpu: bool) -> String {
     let label = if cpu { "CPU " } else { "RAM " };
     let cells = width.saturating_sub(label.len());
-    let metric = if cpu {
-        Metric::ProcessCpu(target)
-    } else {
-        Metric::ProcessRam(target)
-    };
     // Keep a one-core scale until a multithreaded process exceeds it.
     let minimum = if cpu { 100.0 } else { 1.0 };
     format!(
         "{label}{}",
-        sparkline(history, window_secs, metric, cells, minimum)
+        sparkline_values(app.process_peaks(cpu, cells * 2), cells, minimum)
     )
 }

@@ -82,6 +82,19 @@ pub fn run(cancel: &Cancellation) -> Result<(), StopError> {
     })
 }
 
+// Signal zero checks existence without sending a signal. Permission errors
+// and other lookup failures are not evidence of exit.
+fn pid_absent(pid: u32) -> bool {
+    #[cfg(unix)]
+    if let Ok(pid @ 1..) = libc::pid_t::try_from(pid) {
+        // SAFETY: positive PID, no pointers, and signal zero has no delivery.
+        return unsafe { libc::kill(pid, 0) } == -1
+            && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+    }
+    let _ = pid;
+    false
+}
+
 fn collect(
     latest: &Mutex<Option<Reading>>,
     request: &Mutex<ViewRequest>,
@@ -157,12 +170,20 @@ fn collect(
             );
         }
         let gpu_details = matches!(view, ViewRequest::Gpu);
+        let mut exited = None;
         let command = match view {
-            ViewRequest::Command(target) => Some(CommandReading {
+            ViewRequest::Command(target) if target.find(&data).is_some() => Some(CommandReading {
                 threads: stop::collector::thread_count(&target.scope, &target.process),
                 args: stop::collector::command_line(&target.scope, &target.process),
                 target,
             }),
+            ViewRequest::Command(target)
+                if data.metadata.scope_id.as_ref() == Some(&target.scope)
+                    && pid_absent(target.process.pid) =>
+            {
+                exited = Some(target);
+                None
+            }
             _ => None,
         };
         if at >= refresh_capacity {
@@ -214,6 +235,7 @@ fn collect(
             host,
             cpu_sensors,
             command,
+            exited,
             memory,
             filesystems: capacity.clone(),
             history: timeline.clone(),
@@ -271,6 +293,26 @@ fn interact(
         changed |= stale != app.stale;
         app.stale = stale;
         if changed {
+            let mut view = request
+                .lock()
+                .map_err(|_| io::Error::other("dashboard request lock poisoned"))?;
+            if let Some(target) = app.command_target() {
+                if !matches!(&*view, ViewRequest::Command(current) if current == target) {
+                    *view = ViewRequest::Command(target.clone());
+                }
+            } else {
+                *view = if app.cpu_offset().is_some() {
+                    ViewRequest::Cpus
+                } else if app.gpu_offset().is_some() {
+                    ViewRequest::Gpu
+                } else if app.graphs() {
+                    ViewRequest::Graphs
+                } else {
+                    ViewRequest::None
+                };
+            }
+
+            drop(view);
             terminal.draw(|frame| scroll_end = view::render(frame, &app, color))?;
         }
         changed = false;
@@ -291,27 +333,6 @@ fn interact(
                         return Ok(());
                     }
                     changed = app.scroll(key, scroll_end) || app.key(key);
-                    if changed {
-                        let mut view = request
-                            .lock()
-                            .map_err(|_| io::Error::other("dashboard request lock poisoned"))?;
-                        if let Some(target) = app.command_target() {
-                            if !matches!(&*view, ViewRequest::Command(current) if current == target)
-                            {
-                                *view = ViewRequest::Command(target.clone());
-                            }
-                        } else {
-                            *view = if app.cpu_offset().is_some() {
-                                ViewRequest::Cpus
-                            } else if app.gpu_offset().is_some() {
-                                ViewRequest::Gpu
-                            } else if app.graphs() {
-                                ViewRequest::Graphs
-                            } else {
-                                ViewRequest::None
-                            };
-                        }
-                    }
                 }
                 _ => {}
             }

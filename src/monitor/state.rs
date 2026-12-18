@@ -32,6 +32,7 @@ pub(super) struct Reading {
     pub host: Host,
     pub cpu_sensors: super::cpu_sensors::Sensors,
     pub command: Option<CommandReading>,
+    pub exited: Option<Identity>,
     pub memory: Memory,
     pub filesystems: Filesystems,
     /// Collector-owned timeline snapshot. It travels with the reading so a
@@ -213,16 +214,7 @@ impl History {
         process: &ProcessInfo,
         key: SortKey,
     ) -> Option<f64> {
-        self.scoped_disk_rate(data.metadata.scope_id.as_deref(), process, key)
-    }
-
-    pub(super) fn scoped_disk_rate(
-        &self,
-        scope: Option<&str>,
-        process: &ProcessInfo,
-        key: SortKey,
-    ) -> Option<f64> {
-        let (bytes, seconds) = self.disk_delta(scope, process, key)?;
+        let (bytes, seconds) = self.disk_delta(data.metadata.scope_id.as_deref(), process, key)?;
         Some(bytes as f64 / seconds)
     }
 
@@ -298,23 +290,11 @@ impl History {
         count: usize,
         window_secs: usize,
     ) -> Vec<Option<f32>> {
-        let count = count.min(window_secs);
-        let window = Duration::from_secs(window_secs as u64);
-        let mut bins: Vec<Option<f32>> = vec![None; count];
-        let Some(latest) = self.points.back().filter(|_| count > 0) else {
-            return bins;
-        };
-        for point in &self.points {
-            // Snap to the nearest collection slot so small scheduling jitter
-            // doesn't turn consecutive observations into a gap and a peak.
-            let age = latest.at.duration_since(point.at).as_nanos();
-            let step = PERIOD.as_nanos();
-            let slot_age = ((age + step / 2) / step) * step;
-            if slot_age >= window.as_nanos() {
-                continue;
-            }
-            let from_right = (slot_age * count as u128 / window.as_nanos()) as usize;
-            let value = match metric {
+        Self::bin(
+            self.points.iter().map(|point| (point.at, point)),
+            count,
+            window_secs,
+            |point| match metric {
                 Metric::Cpu => point.cpu,
                 Metric::LogicalCpu(index, name) => point
                     .cpus
@@ -336,8 +316,34 @@ impl History {
                     .map(|rate| rate as f32),
                 Metric::ProcessCpu(id) => point.process(id).and_then(|p| p.cpu),
                 Metric::ProcessRam(id) => point.process(id).and_then(|p| p.rss.map(|v| v as f32)),
-            };
-            if let Some(value) = value.filter(|n| n.is_finite()) {
+            },
+        )
+    }
+
+    fn bin<T>(
+        points: impl DoubleEndedIterator<Item = (Instant, T)>,
+        count: usize,
+        window_secs: usize,
+        value: impl Fn(T) -> Option<f32>,
+    ) -> Vec<Option<f32>> {
+        let count = count.min(window_secs);
+        let window = Duration::from_secs(window_secs as u64);
+        let mut bins: Vec<Option<f32>> = vec![None; count];
+        let mut points = points.rev().peekable();
+        let Some(latest) = points.peek().map(|(at, _)| *at).filter(|_| count > 0) else {
+            return bins;
+        };
+        for (at, point) in points {
+            // Snap to the nearest collection slot so small scheduling jitter
+            // doesn't turn consecutive observations into a gap and a peak.
+            let age = latest.duration_since(at).as_nanos();
+            let step = PERIOD.as_nanos();
+            let slot_age = ((age + step / 2) / step) * step;
+            if slot_age >= window.as_nanos() {
+                break;
+            }
+            let from_right = (slot_age * count as u128 / window.as_nanos()) as usize;
+            if let Some(value) = value(point).filter(|n| n.is_finite()) {
                 let bin = &mut bins[count - 1 - from_right];
                 *bin = Some(bin.map_or(value, |prev| prev.max(value)));
             }
@@ -363,7 +369,7 @@ impl Identity {
         })
     }
 
-    fn find<'a>(&self, data: &'a Collection) -> Option<&'a ProcessInfo> {
+    pub(super) fn find<'a>(&self, data: &'a Collection) -> Option<&'a ProcessInfo> {
         data.processes.iter().find(|p| self.matches(data, p))
     }
 
@@ -378,7 +384,8 @@ impl Identity {
 pub(super) enum Detail<'a> {
     Live(&'a ProcessInfo),
     Frozen(&'a ProcessInfo),
-    Gone(&'a ProcessInfo),
+    Exited(&'a ProcessInfo),
+    Unavailable(&'a ProcessInfo),
 }
 
 enum Target {
@@ -390,8 +397,52 @@ enum Target {
 struct LastSeen {
     process: ProcessInfo,
     command: Option<CommandReading>,
-    history: History,
+    trace: Vec<(Instant, [Option<f32>; 2])>,
+    rates: [Option<f64>; 2],
     collected_at: String,
+    exited: bool,
+}
+
+impl LastSeen {
+    fn capture(
+        id: &Identity,
+        process: &ProcessInfo,
+        data: &Collection,
+        history: &History,
+        command: Option<CommandReading>,
+    ) -> Box<Self> {
+        let trace = history
+            .points
+            .iter()
+            .map(|point| {
+                let values = point
+                    .process(id)
+                    .map_or([None; 2], |p| [p.cpu, p.rss.map(|n| n as f32)]);
+                (point.at, values)
+            })
+            .collect();
+        Box::new(Self {
+            process: process.clone(),
+            command: command.filter(|c| c.target == *id),
+            trace,
+            rates: [SortKey::Read, SortKey::Write].map(|key| history.disk_rate(data, process, key)),
+            collected_at: data.metadata.collected_at.clone(),
+            exited: false,
+        })
+    }
+}
+
+impl Reading {
+    fn confirms_exit(&self, id: &Identity) -> bool {
+        self.exited.as_ref() == Some(id)
+            || (self.data.metadata.scope_id.as_ref() == Some(&id.scope)
+                && self.data.processes.iter().any(|p| {
+                    p.pid == id.process.pid
+                        && p.birth_id
+                            .as_ref()
+                            .is_some_and(|birth| birth != &id.process.birth_id)
+                }))
+    }
 }
 
 #[derive(Default)]
@@ -509,19 +560,27 @@ impl App {
 
     pub fn observe(&mut self, mut reading: Reading) {
         // Save only the selected record, and only when it disappears.
-        if let Focus::Process(Target::Tracked(id, last)) = &mut self.focus {
+        if let Focus::Process(Target::Tracked(id, last)) = &mut self.focus
+            && !last.as_ref().is_some_and(|snapshot| snapshot.exited)
+        {
             if id.find(&reading.data).is_some() {
                 *last = None;
-            } else if last.is_none()
-                && let Some(previous) = &mut self.reading
-                && let Some(process) = id.find(&previous.data)
-            {
-                *last = Some(Box::new(LastSeen {
-                    process: process.clone(),
-                    command: previous.command.take().filter(|c| c.target == *id),
-                    history: previous.history.clone(),
-                    collected_at: previous.data.metadata.collected_at.clone(),
-                }));
+            } else {
+                if last.is_none()
+                    && let Some(previous) = &mut self.reading
+                    && let Some(process) = id.find(&previous.data)
+                {
+                    *last = Some(LastSeen::capture(
+                        id,
+                        process,
+                        &previous.data,
+                        &previous.history,
+                        previous.command.take(),
+                    ));
+                }
+                if let Some(snapshot) = last {
+                    snapshot.exited = reading.confirms_exit(id);
+                }
             }
         }
         let activity_focus = match &mut self.focus {
@@ -857,7 +916,11 @@ impl App {
 
     pub fn command_target(&self) -> Option<&Identity> {
         match &self.focus {
-            Focus::Process(Target::Tracked(id, _)) => Some(id),
+            Focus::Process(Target::Tracked(id, last))
+                if !last.as_ref().is_some_and(|s| s.exited) =>
+            {
+                Some(id)
+            }
             _ => None,
         }
     }
@@ -869,11 +932,36 @@ impl App {
         }
     }
 
-    pub fn process_history(&self) -> Option<&History> {
-        match self.last_seen() {
-            Some(last) => Some(&last.history),
-            None => Some(&self.reading.as_ref()?.history),
+    pub fn process_peaks(&self, cpu: bool, count: usize) -> Vec<Option<f32>> {
+        if let Some(last) = self.last_seen() {
+            return History::bin(
+                last.trace.iter().copied(),
+                count,
+                self.window_secs,
+                |values| values[usize::from(!cpu)],
+            );
         }
+        let Some(id) = self.command_target() else {
+            return vec![];
+        };
+        self.peaks(
+            if cpu {
+                Metric::ProcessCpu(id)
+            } else {
+                Metric::ProcessRam(id)
+            },
+            count,
+        )
+    }
+
+    pub fn process_rates(&self, process: &ProcessInfo) -> [Option<f64>; 2] {
+        if let Some(last) = self.last_seen() {
+            return last.rates;
+        }
+        [SortKey::Read, SortKey::Write].map(|key| {
+            let reading = self.reading.as_ref()?;
+            reading.history.disk_rate(&reading.data, process, key)
+        })
     }
 
     pub fn runtime(&self, start: Option<u64>) -> Option<u64> {
@@ -889,12 +977,15 @@ impl App {
     }
 
     fn command_reading(&self) -> Option<&CommandReading> {
+        if let Some(last) = self.last_seen() {
+            return last.command.as_ref();
+        }
         let target = self.command_target()?;
-        let command = match self.last_seen() {
-            Some(last) => last.command.as_ref()?,
-            None => self.reading.as_ref()?.command.as_ref()?,
-        };
-        (&command.target == target).then_some(command)
+        self.reading
+            .as_ref()?
+            .command
+            .as_ref()
+            .filter(|c| &c.target == target)
     }
 
     pub fn threads(&self) -> Option<u32> {
@@ -958,7 +1049,11 @@ impl App {
     pub fn detail(&self) -> Option<Detail<'_>> {
         match &self.focus {
             Focus::Process(Target::Frozen(process)) => Some(Detail::Frozen(process)),
-            Focus::Process(Target::Tracked(_, Some(last))) => Some(Detail::Gone(&last.process)),
+            Focus::Process(Target::Tracked(_, Some(last))) => Some(if last.exited {
+                Detail::Exited(&last.process)
+            } else {
+                Detail::Unavailable(&last.process)
+            }),
             Focus::Process(Target::Tracked(id, None)) => {
                 let data = &self.reading.as_ref()?.data;
                 id.find(data).map(Detail::Live)
@@ -1173,14 +1268,12 @@ impl App {
                     Some(id) => {
                         // A paused row may already be absent from the current reading.
                         let last = self.paused.as_ref().and_then(|(_, history)| {
-                            let current = &self.reading.as_ref()?.data;
-                            id.find(current).is_none().then(|| {
-                                Box::new(LastSeen {
-                                    process: process.clone(),
-                                    command: None,
-                                    history: history.clone(),
-                                    collected_at: data.metadata.collected_at.clone(),
-                                })
+                            let current = self.reading.as_ref()?;
+                            id.find(&current.data).is_none().then(|| {
+                                let mut snapshot =
+                                    LastSeen::capture(&id, process, data, history, None);
+                                snapshot.exited = current.confirms_exit(&id);
+                                snapshot
                             })
                         });
                         Target::Tracked(id, last)
