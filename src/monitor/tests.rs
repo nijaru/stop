@@ -2888,6 +2888,29 @@ fn filesystem_capacity_restores_disk_selection_and_keeps_the_mount_on_resize() {
 }
 
 #[test]
+fn long_hostnames_never_hide_freshness_or_the_portrait_history_span() {
+    let mut app = App::default();
+    let mut sample = reading(Instant::now(), None, vec![]);
+    sample.host.name = Some("long-hostname-".repeat(10));
+    app.observe(sample);
+    app.stale = true;
+    for width in [40, 45, 95, 96, 120] {
+        let header = &draw(&app, width, 37)[0];
+        assert!(header.ends_with("data delayed"), "{header}");
+        if width < 96 {
+            assert!(header.contains("60s"), "{header}");
+        }
+    }
+    app.reading.as_mut().unwrap().host.name = None;
+    key(&mut app, KeyCode::Char('g'));
+    let header = &draw(&app, 24, 9)[0];
+    assert!(
+        header.contains("graphs") && header.ends_with("data delayed"),
+        "{header}"
+    );
+}
+
+#[test]
 fn narrow_activity_view_keeps_port_suffixes_and_the_selected_name() {
     let mut app = App::default();
     let mut timeline = Timeline::default();
@@ -2912,7 +2935,14 @@ fn narrow_activity_view_keeps_port_suffixes_and_the_selected_name() {
     key(&mut app, KeyCode::Char('n'));
     key(&mut app, KeyCode::Down);
     let first = draw(&app, 24, 9);
-    assert!(first[0].contains("enp3s0f0"));
+    assert!(first[0].contains("enp3s0f0") && first[0].contains("live · 1s"));
+    app.stale = true;
+    let header = &draw(&app, 24, 9)[0];
+    assert!(
+        header.contains("enp3s0f0") && header.ends_with("data delayed"),
+        "{header}"
+    );
+    app.stale = false;
     assert!(first.iter().any(|row| row.starts_with("›enp…0f0")));
     assert!(first.iter().any(|row| row.starts_with(" enp…0f1")));
     key(&mut app, KeyCode::Down);

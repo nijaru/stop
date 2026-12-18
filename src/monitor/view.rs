@@ -113,29 +113,27 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
         Span::styled("live · 1s", MUTED)
     };
     let host = app.reading.as_ref().map(|reading| &reading.host);
-    let caption = if (mode == "overview" && wide || app.graphs())
+    let caption_width = usize::from(header.width).saturating_sub(status.width() + 1);
+    let caption = if mode == "overview"
+        && wide
         && let Some(host) = host
     {
-        let width = usize::from(header.width).saturating_sub(status.width() + 1);
-        if app.graphs() {
-            host.name.as_deref().map_or_else(
-                || "stop / graphs".into(),
-                |name| fit(&safe(name), width).trim_end().into(),
-            )
-        } else {
-            host::overview(host, width)
-        }
+        host::overview(host, caption_width)
+    } else if app.graphs()
+        && let Some(name) = host.and_then(|host| host.name.as_deref())
+    {
+        fit(&safe(name), caption_width).trim_end().into()
     } else if mode == "overview"
         && area.width >= 40
         && let Some(name) = host.and_then(|host| host.name.as_deref())
     {
-        let width = usize::from(header.width) - status.width() - 1;
-        let label = format!("{} · {}s", safe(name), app.window_secs());
-        fit(&label, width).trim_end().into()
+        let span = format!(" · {}s", app.window_secs());
+        let host = fit_name(&safe(name), caption_width.saturating_sub(span.width()));
+        format!("{}{span}", host.trim_end())
     } else if let Some(name) = app.activity_name() {
         let name = safe(name);
         let heading = format!("{mode} / {name}");
-        let width = usize::from(area.width);
+        let width = caption_width;
         if heading.width() <= width {
             heading
         } else {
@@ -147,7 +145,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
             .as_ref()
             .and_then(|r| r.cpu_sensors.info.as_ref())
     {
-        let room = usize::from(header.width).saturating_sub(status.width() + 1);
+        let room = caption_width;
         let model = if info.model.is_empty() {
             "CPU".to_owned()
         } else {
@@ -169,7 +167,8 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
         format!("{mode} · {}s", app.window_secs())
     } else if mode == "overview" && !wide {
         format!("stop · {}s", app.window_secs())
-    } else if area.width >= 30 {
+    } else if (area.width >= 30 || app.graphs()) && mode.width() + "stop / ".len() <= caption_width
+    {
         format!("stop / {mode}")
     } else {
         mode.into()

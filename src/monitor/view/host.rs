@@ -14,7 +14,7 @@ pub(super) fn overview(host: &Host, width: usize) -> String {
         .map(safe)
         .unwrap_or_else(|| "stop".into());
     let info = format!("{}  ·  {}", uptime(Some(host)), load(Some(host)));
-    let room = width.saturating_sub(info.width() + 4);
+    let room = width.saturating_sub(info.width() + "  ·  ".width());
     if room == 0 {
         return fit(&name, width).trim_end().into();
     }
