@@ -171,21 +171,30 @@ fn collect(
         }
         let gpu_details = matches!(view, ViewRequest::Gpu);
         let mut exited = None;
-        let command = match view {
-            ViewRequest::Command(target) if target.find(&data).is_some() => Some(CommandReading {
-                threads: stop::collector::thread_count(&target.scope, &target.process),
-                args: stop::collector::command_line(&target.scope, &target.process),
-                target,
-            }),
-            ViewRequest::Command(target)
-                if data.metadata.scope_id.as_ref() == Some(&target.scope)
-                    && pid_absent(target.process.pid) =>
-            {
+        let mut command = None;
+        if let ViewRequest::Command(target) = view
+            && data.metadata.scope_id.as_ref() == Some(&target.scope)
+        {
+            if let Some(index) = data.processes.iter().position(|p| target.matches(&data, p)) {
+                let threads = stop::collector::thread_count(&target.scope, &target.process);
+                let args = stop::collector::command_line(&target.scope, &target.process);
+                if (threads.is_none() || args.is_none())
+                    && (pid_absent(target.process.pid)
+                        || stop::identity::birth_id(target.process.pid)
+                            .is_some_and(|birth| birth != target.process.birth_id))
+                {
+                    exited = Some(target.clone());
+                }
+                command = Some(CommandReading {
+                    index,
+                    target,
+                    threads,
+                    args,
+                });
+            } else if pid_absent(target.process.pid) {
                 exited = Some(target);
-                None
             }
-            _ => None,
-        };
+        }
         if at >= refresh_capacity {
             capacity = Filesystems::sample();
             refresh_capacity = at + CAPACITY_PERIOD;

@@ -49,6 +49,8 @@ impl Reading {
 }
 
 pub(super) struct CommandReading {
+    // Index in the incoming inventory, before the UI sorts it.
+    pub index: usize,
     pub target: Identity,
     pub args: Option<Vec<String>>,
     pub threads: Option<u32>,
@@ -369,10 +371,6 @@ impl Identity {
         })
     }
 
-    pub(super) fn find<'a>(&self, data: &'a Collection) -> Option<&'a ProcessInfo> {
-        data.processes.iter().find(|p| self.matches(data, p))
-    }
-
     pub(super) fn matches(&self, data: &Collection, process: &ProcessInfo) -> bool {
         data.metadata.scope_id.as_deref() == Some(self.scope.as_str())
             && process.pid == self.process.pid
@@ -380,68 +378,134 @@ impl Identity {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum Detail<'a> {
-    Live(&'a ProcessInfo),
-    Frozen(&'a ProcessInfo),
-    Exited(&'a ProcessInfo),
-    Unavailable(&'a ProcessInfo),
+pub(super) enum Status {
+    Live(Identity),
+    Unavailable(Identity),
+    Exited,
+    Frozen,
 }
 
-enum Target {
-    Tracked(Identity, Option<Box<LastSeen>>),
-    // When continuity cannot be verified, show only the explicitly selected reading.
-    Frozen(Box<ProcessInfo>),
-}
-
-struct LastSeen {
-    process: ProcessInfo,
+pub(super) struct Detail {
+    pub record: ProcessInfo,
+    pub status: Status,
+    pub rates: [Option<f64>; 2],
+    pub runtime: Option<u64>,
     command: Option<CommandReading>,
+    // Retain only this process's trace when the live timeline moves on.
     trace: Vec<(Instant, [Option<f32>; 2])>,
-    rates: [Option<f64>; 2],
-    collected_at: String,
-    exited: bool,
 }
 
-impl LastSeen {
-    fn capture(
-        id: &Identity,
-        process: &ProcessInfo,
-        data: &Collection,
-        history: &History,
-        command: Option<CommandReading>,
-    ) -> Box<Self> {
-        let trace = history
-            .points
-            .iter()
-            .map(|point| {
-                let values = point
-                    .process(id)
-                    .map_or([None; 2], |p| [p.cpu, p.rss.map(|n| n as f32)]);
-                (point.at, values)
-            })
-            .collect();
-        Box::new(Self {
-            process: process.clone(),
-            command: command.filter(|c| c.target == *id),
-            trace,
+impl Detail {
+    fn new(process: &ProcessInfo, data: &Collection, history: &History) -> Self {
+        let status = Identity::new(data, process).map_or(Status::Frozen, Status::Live);
+        Self {
+            record: process.clone(),
+            status,
             rates: [SortKey::Read, SortKey::Write].map(|key| history.disk_rate(data, process, key)),
-            collected_at: data.metadata.collected_at.clone(),
-            exited: false,
-        })
+            runtime: process.start_time.and_then(|start| {
+                let sampled = data.metadata.collected_at.parse::<jiff::Timestamp>().ok()?;
+                u64::try_from(sampled.as_second()).ok()?.checked_sub(start)
+            }),
+            command: None,
+            trace: Vec::new(),
+        }
     }
-}
 
-impl Reading {
-    fn confirms_exit(&self, id: &Identity) -> bool {
-        self.exited.as_ref() == Some(id)
-            || (self.data.metadata.scope_id.as_ref() == Some(&id.scope)
-                && self.data.processes.iter().any(|p| {
-                    p.pid == id.process.pid
-                        && p.birth_id
-                            .as_ref()
-                            .is_some_and(|birth| birth != &id.process.birth_id)
-                }))
+    fn target(&self) -> Option<&Identity> {
+        match &self.status {
+            Status::Live(id) | Status::Unavailable(id) => Some(id),
+            Status::Exited | Status::Frozen => None,
+        }
+    }
+
+    fn freeze(&mut self, history: &History, exited: bool) {
+        if let Status::Live(id) = &self.status {
+            self.trace = history
+                .points
+                .iter()
+                .map(|point| {
+                    let values = point
+                        .process(id)
+                        .map_or([None; 2], |p| [p.cpu, p.rss.map(|n| n as f32)]);
+                    (point.at, values)
+                })
+                .collect();
+            if !exited {
+                self.status = Status::Unavailable(id.clone());
+            }
+        }
+        if exited {
+            self.status = Status::Exited;
+        }
+    }
+
+    fn observe(&mut self, reading: &mut Reading, previous: &History) {
+        let Some(id) = self.target() else { return };
+        let data = &reading.data;
+        let confirmed = reading.exited.as_ref() == Some(id);
+        let rows = &data.processes;
+        let incoming = reading.command.take().filter(|c| &c.target == id);
+        let row = incoming
+            .as_ref()
+            .and_then(|c| rows.get(c.index))
+            .filter(|p| id.matches(data, p))
+            .or_else(|| rows.iter().find(|p| p.pid == id.process.pid));
+        let Some(process) = row.filter(|p| id.matches(data, p)) else {
+            let reused = data.metadata.scope_id.as_ref() == Some(&id.scope)
+                && row.is_some_and(|p| p.birth_id.is_some());
+            self.freeze(previous, confirmed || reused);
+            return;
+        };
+        let mut next = Self::new(process, data, &reading.history);
+        next.command = incoming;
+        if confirmed {
+            // Exit between inventory and detail reads: keep any previously
+            // observed fields that could no longer be read.
+            if let Some(old) = self.command.take() {
+                if let Some(new) = &mut next.command {
+                    new.args = new.args.take().or(old.args);
+                    new.threads = new.threads.or(old.threads);
+                } else {
+                    next.command = Some(old);
+                }
+            }
+            next.freeze(&reading.history, true);
+        }
+        *self = next;
+    }
+
+    pub fn threads(&self) -> Option<u32> {
+        self.command.as_ref()?.threads
+    }
+
+    pub fn command(&self) -> Command<'_> {
+        match &self.command {
+            Some(command) => command
+                .args
+                .as_deref()
+                .map_or(Command::Unavailable, Command::Ready),
+            None if matches!(self.status, Status::Live(_)) => Command::Loading,
+            None => Command::Unavailable,
+        }
+    }
+
+    pub fn peaks(&self, app: &App, cpu: bool, count: usize) -> Vec<Option<f32>> {
+        if let Status::Live(id) = &self.status {
+            return app.peaks(
+                if cpu {
+                    Metric::ProcessCpu(id)
+                } else {
+                    Metric::ProcessRam(id)
+                },
+                count,
+            );
+        }
+        History::bin(
+            self.trace.iter().copied(),
+            count,
+            app.window_secs,
+            |values| values[usize::from(!cpu)],
+        )
     }
 }
 
@@ -463,7 +527,7 @@ enum Focus {
         disk: ActivityFocus,
         cursor: usize,
     },
-    Process(Target),
+    Process(Box<Detail>),
 }
 
 struct ActivityFocus {
@@ -559,29 +623,10 @@ impl App {
     }
 
     pub fn observe(&mut self, mut reading: Reading) {
-        // Save only the selected record, and only when it disappears.
-        if let Focus::Process(Target::Tracked(id, last)) = &mut self.focus
-            && !last.as_ref().is_some_and(|snapshot| snapshot.exited)
+        if let Focus::Process(detail) = &mut self.focus
+            && let Some(previous) = &self.reading
         {
-            if id.find(&reading.data).is_some() {
-                *last = None;
-            } else {
-                if last.is_none()
-                    && let Some(previous) = &mut self.reading
-                    && let Some(process) = id.find(&previous.data)
-                {
-                    *last = Some(LastSeen::capture(
-                        id,
-                        process,
-                        &previous.data,
-                        &previous.history,
-                        previous.command.take(),
-                    ));
-                }
-                if let Some(snapshot) = last {
-                    snapshot.exited = reading.confirms_exit(id);
-                }
-            }
+            detail.observe(&mut reading, &previous.history);
         }
         let activity_focus = match &mut self.focus {
             Focus::Activity(focus) | Focus::Filesystems { disk: focus, .. } => Some(focus),
@@ -915,94 +960,7 @@ impl App {
     }
 
     pub fn command_target(&self) -> Option<&Identity> {
-        match &self.focus {
-            Focus::Process(Target::Tracked(id, last))
-                if !last.as_ref().is_some_and(|s| s.exited) =>
-            {
-                Some(id)
-            }
-            _ => None,
-        }
-    }
-
-    fn last_seen(&self) -> Option<&LastSeen> {
-        match &self.focus {
-            Focus::Process(Target::Tracked(_, last)) => last.as_deref(),
-            _ => None,
-        }
-    }
-
-    pub fn process_peaks(&self, cpu: bool, count: usize) -> Vec<Option<f32>> {
-        if let Some(last) = self.last_seen() {
-            return History::bin(
-                last.trace.iter().copied(),
-                count,
-                self.window_secs,
-                |values| values[usize::from(!cpu)],
-            );
-        }
-        let Some(id) = self.command_target() else {
-            return vec![];
-        };
-        self.peaks(
-            if cpu {
-                Metric::ProcessCpu(id)
-            } else {
-                Metric::ProcessRam(id)
-            },
-            count,
-        )
-    }
-
-    pub fn process_rates(&self, process: &ProcessInfo) -> [Option<f64>; 2] {
-        if let Some(last) = self.last_seen() {
-            return last.rates;
-        }
-        [SortKey::Read, SortKey::Write].map(|key| {
-            let reading = self.reading.as_ref()?;
-            reading.history.disk_rate(&reading.data, process, key)
-        })
-    }
-
-    pub fn runtime(&self, start: Option<u64>) -> Option<u64> {
-        let start = start?;
-        let sampled = match self.last_seen() {
-            Some(last) => &last.collected_at,
-            None => &self.reading.as_ref()?.data.metadata.collected_at,
-        };
-        let timestamp = sampled.parse::<jiff::Timestamp>().ok()?;
-        u64::try_from(timestamp.as_second())
-            .ok()?
-            .checked_sub(start)
-    }
-
-    fn command_reading(&self) -> Option<&CommandReading> {
-        if let Some(last) = self.last_seen() {
-            return last.command.as_ref();
-        }
-        let target = self.command_target()?;
-        self.reading
-            .as_ref()?
-            .command
-            .as_ref()
-            .filter(|c| &c.target == target)
-    }
-
-    pub fn threads(&self) -> Option<u32> {
-        self.command_reading()?.threads
-    }
-
-    pub fn command(&self) -> Command<'_> {
-        match self.command_reading() {
-            Some(command) => command
-                .args
-                .as_deref()
-                .map_or(Command::Unavailable, Command::Ready),
-            None if matches!(self.focus, Focus::Process(Target::Tracked(_, None))) => {
-                Command::Loading
-            }
-            None => Command::Unavailable,
-        }
+        self.detail()?.target()
     }
 
     pub fn scroll(&mut self, key: KeyEvent, max: usize) -> bool {
@@ -1046,18 +1004,9 @@ impl App {
         true
     }
 
-    pub fn detail(&self) -> Option<Detail<'_>> {
+    pub fn detail(&self) -> Option<&Detail> {
         match &self.focus {
-            Focus::Process(Target::Frozen(process)) => Some(Detail::Frozen(process)),
-            Focus::Process(Target::Tracked(_, Some(last))) => Some(if last.exited {
-                Detail::Exited(&last.process)
-            } else {
-                Detail::Unavailable(&last.process)
-            }),
-            Focus::Process(Target::Tracked(id, None)) => {
-                let data = &self.reading.as_ref()?.data;
-                id.find(data).map(Detail::Live)
-            }
+            Focus::Process(detail) => Some(detail),
             _ => None,
         }
     }
@@ -1257,33 +1206,20 @@ impl App {
             KeyCode::Home => self.move_to(0),
             KeyCode::End => self.move_to(usize::MAX),
             KeyCode::Enter => {
-                let Some(data) = self.inventory() else {
+                let Some((data, history)) = self.table() else {
                     return false;
                 };
                 let Some(row) = self.visible.get(self.cursor()) else {
                     return false;
                 };
-                let process = &data.processes[row.index];
-                let target = match Identity::new(data, process) {
-                    Some(id) => {
-                        // A paused row may already be absent from the current reading.
-                        let last = self.paused.as_ref().and_then(|(_, history)| {
-                            let current = self.reading.as_ref()?;
-                            id.find(&current.data).is_none().then(|| {
-                                let mut snapshot =
-                                    LastSeen::capture(&id, process, data, history, None);
-                                snapshot.exited = current.confirms_exit(&id);
-                                snapshot
-                            })
-                        });
-                        Target::Tracked(id, last)
-                    }
-                    None => Target::Frozen(Box::new(process.clone())),
-                };
+                let mut detail = Detail::new(&data.processes[row.index], data, history);
+                if let (Some((_, paused)), Some(current)) = (&self.paused, &mut self.reading) {
+                    detail.observe(current, paused);
+                }
                 self.move_to(self.cursor());
                 self.detail_offset = 0;
                 self.hold_until = None;
-                self.focus = Focus::Process(target);
+                self.focus = Focus::Process(Box::new(detail));
             }
             _ => return false,
         }

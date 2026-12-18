@@ -204,7 +204,7 @@ fn desktop(
     frame: &mut Frame,
     body: Rect,
     app: &App,
-    detail: Option<Detail<'_>>,
+    detail: Option<&Detail>,
     color: bool,
 ) -> usize {
     let rail_width = (u32::from(body.width) * 3 / 8) as u16;
