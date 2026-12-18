@@ -8,7 +8,9 @@ mod cpu_sensors;
 mod energy;
 mod gpu;
 mod host;
+#[cfg(any(target_os = "linux", test))]
 mod hwmon;
+#[cfg(target_os = "macos")]
 mod io_kit;
 mod state;
 mod storage;

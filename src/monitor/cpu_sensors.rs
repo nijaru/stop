@@ -304,7 +304,7 @@ mod linux {
             }
         }
         (!packages.is_empty()).then(|| Energy {
-            at: Instant::now(),
+            at: super::super::clock::now(),
             packages,
         })
     }

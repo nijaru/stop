@@ -275,7 +275,7 @@ impl Stream {
                 &self.channels,
                 null_mut(),
             ))?);
-            let now = Instant::now();
+            let now = super::clock::now();
             self.previous = Some((current.clone(), now));
             let (before, start) = previous?;
             let delta = CFRetained::from_raw(NonNull::new(IOReportCreateSamplesDelta(
