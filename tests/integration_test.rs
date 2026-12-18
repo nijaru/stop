@@ -578,18 +578,39 @@ fn inspect_port_reports_udp_owner() {
 
 #[test]
 fn inspect_port_no_match_exits_two_with_report() {
-    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let port = listener.local_addr().unwrap().port().to_string();
-    drop(listener);
-
-    let output = stop()
-        .args(["inspect", "--port", &port, "--json"])
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(2));
-    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["port"].as_u64(), Some(port.parse().unwrap()));
-    assert!(report["owners"].as_array().unwrap().is_empty());
+    // A free TCP port can already be in use by UDP. Even after checking
+    // both, another test can claim the number before inspect runs.
+    for _ in 0..8 {
+        let listener = std::net::TcpListener::bind(("0.0.0.0", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let udp = match std::net::UdpSocket::bind(("0.0.0.0", port)) {
+            Ok(socket) => socket,
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => continue,
+            Err(e) => panic!("UDP bind failed: {e}"),
+        };
+        drop((listener, udp));
+        let output = stop()
+            .args(["inspect", "--port", &port.to_string(), "--json"])
+            .output()
+            .unwrap();
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["port"], port);
+        let owners = report["owners"].as_array().unwrap();
+        if !owners.is_empty() {
+            assert!(output.status.success());
+            assert!(owners.iter().all(|owner| {
+                owner["sockets"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|socket| socket["local_port"] == port)
+            }));
+            continue;
+        }
+        assert_eq!(output.status.code(), Some(2));
+        return;
+    }
+    panic!("could not obtain an unused port");
 }
 
 #[test]
