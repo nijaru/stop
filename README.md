@@ -11,8 +11,6 @@ Run it on the Linux or macOS machine you want to monitor. From a phone or
 tablet, connect to that machine over SSH; stop monitors the host, not the
 device running your terminal app. Stop does not terminate processes.
 
-<img src="https://raw.githubusercontent.com/nijaru/stop/main/docs/compact.png" width="288" alt="24×9 overview with CPU, GPU and RAM histories above two busy processes">
-
 ## Install
 
 With Rust 1.95 or newer:
@@ -87,8 +85,6 @@ CPU and RAM share the top row, with swap and cache inside the RAM panel.
 Logical CPUs and the busiest GPU share the bottom row. The GPU panel
 shows overall usage and memory. Without a GPU, logical CPUs use the full width.
 If all CPU histories won’t fit, a grid shows current loads instead.
-
-![Graph view at 110×30 showing a CPU-heavy workload, steady RAM usage and an idle GPU](https://raw.githubusercontent.com/nijaru/stop/main/docs/graphs.png)
 
 Use `g`, `c`, `v`, `d`, or `n` to switch directly between monitoring views.
 Repeat the current shortcut or press Esc to go back. If you opened a
@@ -529,3 +525,15 @@ lockfile; `cargo install --locked` uses that release's dependency graph.
 ## License
 
 MIT
+
+## Screenshots
+
+The same sample workload in two terminal sizes.
+
+**Desktop (120×36)**
+
+![CPU, GPU, RAM, disk and network charts beside the process list](https://raw.githubusercontent.com/nijaru/stop/main/docs/desktop.png)
+
+**Portrait (45×37)**
+
+<img src="https://raw.githubusercontent.com/nijaru/stop/main/docs/portrait.png" width="429" alt="CPU, GPU and RAM charts stacked above transfer rates and the process list">
