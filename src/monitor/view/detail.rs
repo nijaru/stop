@@ -9,6 +9,26 @@ use unicode_width::UnicodeWidthStr;
 use super::super::state::{App, Command, Detail, Status};
 use super::graph::sparkline_values;
 use super::{BOLD, MUTED, compact_bytes, cpu_value, fit, title, top};
+
+#[derive(Clone, Copy)]
+enum Layout {
+    Page,
+    Panel,
+}
+
+impl Layout {
+    fn bytes(self, value: Option<u64>) -> String {
+        let Some(n) = value else { return "—".into() };
+        match self {
+            Self::Panel => compact_bytes(n),
+            Self::Page => {
+                let (amount, unit) = format_bytes_parts(n);
+                format!("{amount} {unit}")
+            }
+        }
+    }
+}
+
 impl Detail {
     fn verified(&self) -> bool {
         !matches!(self.status, Status::Frozen)
@@ -22,11 +42,12 @@ impl Detail {
         }
     }
 
-    fn heading(&self, width: usize, with_name: bool) -> String {
+    fn heading(&self, width: usize, layout: Layout) -> String {
         let pid = self.record.pid;
-        if with_name {
+        if matches!(layout, Layout::Panel) {
             let prefix = self.label().map_or(String::new(), |s| format!("{s} · "));
-            return format!("{prefix}Process {pid} · {}", safe(&self.record.name));
+            let label = format!("{prefix}Process {pid} · {}", safe(&self.record.name));
+            return super::clip(&label, width.saturating_sub(1)).0.into_owned();
         }
         if let Some(status) = self.label() {
             let full = format!("{status} · PID {pid}");
@@ -44,12 +65,7 @@ impl Detail {
         }
     }
 
-    fn io(&self) -> [String; 2] {
-        self.rates
-            .map(|v| v.map_or("—".into(), |n| format!("{}/s", super::compact_rate(n))))
-    }
-
-    fn facts(&self, bytes: impl Fn(Option<u64>) -> String) -> Vec<String> {
+    fn facts(&self, layout: Layout) -> Vec<String> {
         let p = &self.record;
         let user = safe(p.user.as_deref().or(p.uid.as_deref()).unwrap_or("—"));
         let state = self.label().map_or_else(|| safe(&p.state), String::from);
@@ -58,94 +74,79 @@ impl Detail {
             format!("User: {user}"),
             format!("State: {state}"),
             format!("Parent PID: {parent}"),
-            format!("Virtual: {}", bytes(p.virtual_bytes)),
+            format!("Virtual: {}", layout.bytes(p.virtual_bytes)),
         ];
         if self.verified() {
-            facts.extend(process_facts(self));
+            let runtime = self
+                .runtime
+                .map(|secs| format!("{}h {:02}m {:02}s", secs / 3600, secs / 60 % 60, secs % 60));
+            let threads = self.threads().map_or_else(|| "—".into(), |n| n.to_string());
+            facts.push(format!("Runtime: {}", runtime.as_deref().unwrap_or("—")));
+            facts.push(format!("Threads: {threads}"));
         }
         facts
     }
 }
 
 pub(super) fn render(frame: &mut Frame, area: Rect, detail: &Detail, app: &App) -> usize {
-    let (heading, body) = top(area, 1);
-    let record = &detail.record;
-    let (summary, body) = top(body, if body.height >= 4 { 2 } else { 1 });
-    let width = usize::from(body.width);
-    let bytes = |value: Option<u64>| {
-        value.map_or("—".into(), |n| {
-            let (amount, unit) = format_bytes_parts(n);
-            format!("{amount} {unit}")
-        })
-    };
-    let cpu = cpu_value(record.cpu_percent);
-    let cpu = if cpu == "—" { cpu } else { format!("{cpu}%") };
-    let metrics = format!("CPU {cpu} · RAM {}", bytes(record.rss_bytes));
-    let metrics = if metrics.width() <= width {
-        metrics
-    } else {
-        let rss = record.rss_bytes.map_or("—".into(), compact_bytes);
-        format!("CPU {cpu} RAM {rss}")
-    };
-    frame.render_widget(
-        Paragraph::new(vec![
-            Line::styled(fit(&safe(&record.name), width), BOLD),
-            Line::raw(fit(&metrics, width)),
-        ]),
-        summary,
-    );
-    let mut lines = Vec::new();
-    let mut io = None;
-    if detail.verified() && cfg!(any(target_os = "linux", target_os = "macos")) {
-        let [read, write] = detail.io();
-        let full = format!("Read {read} · Write {write}");
-        io = Some(Line::raw(if full.width() <= width {
-            full
-        } else {
-            format!("R {read}  W {write}")
-        }));
-    }
-    // Reserve the command heading and at least one argument line.
-    if body.height >= 3 {
-        lines.extend(io.take());
-    }
-    if !detail.verified() {
-        lines.push(Line::styled("Identity unverified", MUTED));
-    }
-    // Verified processes carry recent CPU/RAM history; unverified ones have
-    // no identity to correlate readings with, so they get no sparklines.
-    // At keyboard height the command stays visible instead.
-    if body.height >= 10 && detail.verified() {
-        for cpu in [true, false] {
-            lines.push(Line::raw(process_sparkline(detail, app, width, cpu)));
-        }
-        lines.push(Line::default());
-    }
-    if body.height > 1 {
-        lines.push(Line::styled("Command", BOLD));
-    }
-    append_command(&mut lines, detail, width);
-    lines.push(Line::default());
-    lines.extend(io);
-    for fact in detail.facts(bytes) {
-        lines.push(Line::raw(fit(&fact, width)));
-    }
-    lines.push(Line::styled("CPU: one core = 100%", MUTED));
+    let (heading, rest) = top(area, 1);
+    let (summary, body) = top(rest, if rest.height >= 4 { 2 } else { 1 });
+    page_summary(frame, summary, detail);
+    let lines = compose(detail, app, Layout::Page, body.width.into(), body.height);
+    scroll(
+        frame,
+        (heading, body),
+        detail,
+        app.detail_offset,
+        Layout::Page,
+        lines,
+    )
+}
 
+pub(super) fn panel(frame: &mut Frame, cap: Rect, detail: &Detail, app: &App) -> (usize, u16) {
+    let height = cap.height - 2;
+    let lines = compose(
+        detail,
+        app,
+        Layout::Panel,
+        usize::from(cap.width - 4),
+        height,
+    );
+    let used = lines.len().min(usize::from(height)) as u16 + 2;
+    let area = super::desktop_panel(frame, top(cap, used).0);
+    let end = scroll(
+        frame,
+        top(area, 1),
+        detail,
+        app.detail_offset,
+        Layout::Panel,
+        lines,
+    );
+    (end, used)
+}
+
+fn scroll(
+    frame: &mut Frame,
+    (heading, body): (Rect, Rect),
+    detail: &Detail,
+    offset: usize,
+    layout: Layout,
+    lines: Vec<Line<'static>>,
+) -> usize {
+    let width = usize::from(body.width);
     let height = usize::from(body.height);
     let end = lines.len().saturating_sub(height);
-    let offset = app.detail_offset.min(end);
-    let suffix = if end > 0 {
+    let offset = offset.min(end);
+    let mut suffix = if end > 0 {
         format!("{}–{}/{}", offset + 1, offset + height, lines.len())
     } else {
         String::new()
     };
-    let label = detail.heading(width.saturating_sub(suffix.width()), false);
-    let suffix = if label.len() + suffix.width() >= width {
-        format!("{}/{}", offset + height, lines.len())
-    } else {
-        suffix
-    };
+    let available = width.saturating_sub(suffix.width());
+    let label = detail.heading(available, layout);
+    if end > 0 && label.width() >= available {
+        suffix = format!("{}/{}", offset + height, lines.len());
+    }
     title(frame, heading, &label, &suffix, BOLD);
     frame.render_widget(
         Paragraph::new(
@@ -160,15 +161,135 @@ pub(super) fn render(frame: &mut Frame, area: Rect, detail: &Detail, app: &App) 
     end
 }
 
-fn pack(lines: &mut Vec<Line<'static>>, row: &mut String, width: usize, value: String) {
-    if !row.is_empty() {
-        if row.width() + 3 + value.width() > width {
-            lines.push(Line::raw(std::mem::take(row)));
-        } else {
-            row.push_str(" · ");
+fn page_summary(frame: &mut Frame, area: Rect, detail: &Detail) {
+    let record = &detail.record;
+    let width = usize::from(area.width);
+    let cpu = cpu_value(record.cpu_percent);
+    let cpu = if cpu == "—" { cpu } else { format!("{cpu}%") };
+    let metrics = format!("CPU {cpu} · RAM {}", Layout::Page.bytes(record.rss_bytes));
+    let metrics = if metrics.width() <= width {
+        metrics
+    } else {
+        format!("CPU {cpu} RAM {}", Layout::Panel.bytes(record.rss_bytes))
+    };
+    frame.render_widget(
+        Paragraph::new(vec![
+            Line::styled(fit(&safe(&record.name), width), BOLD),
+            Line::raw(fit(&metrics, width)),
+        ]),
+        area,
+    );
+}
+
+fn compose(
+    detail: &Detail,
+    app: &App,
+    layout: Layout,
+    width: usize,
+    height: u16,
+) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    let io =
+        (detail.verified() && cfg!(any(target_os = "linux", target_os = "macos"))).then(|| {
+            detail
+                .rates
+                .map(|v| v.map_or("—".into(), |n| format!("{}/s", super::compact_rate(n))))
+        });
+    let mut deferred = None;
+    match layout {
+        Layout::Panel => {
+            let cpu = detail
+                .record
+                .cpu_percent
+                .map_or("—".into(), |v| format!("{v:.1}%"));
+            let mut fields = vec![
+                format!("CPU {cpu}"),
+                format!("RAM {}", layout.bytes(detail.record.rss_bytes)),
+            ];
+            if let Some([read, write]) = io {
+                fields.extend([format!("Read {read}"), format!("Write {write}")]);
+            }
+            if !detail.verified() {
+                fields.push("Identity unverified".into());
+            }
+            pack(&mut lines, fields, width);
+        }
+        Layout::Page => {
+            if !detail.verified() {
+                lines.push(Line::styled("Identity unverified", MUTED));
+            }
+            if let Some([read, write]) = io {
+                let full = format!("Read {read} · Write {write}");
+                let line = Line::raw(if full.width() <= width {
+                    full
+                } else {
+                    format!("R {read}  W {write}")
+                });
+                // Reserve the command heading and an argument at keyboard height.
+                if height >= 3 {
+                    lines.push(line);
+                } else {
+                    deferred = Some(line);
+                }
+            }
         }
     }
-    row.push_str(&super::clip(&value, width).0);
+    if detail.verified() {
+        let graph = |cells, cpu| process_sparkline(detail, app, cells, cpu);
+        match layout {
+            Layout::Panel => {
+                let half = (width - 2) / 2;
+                lines.push(Line::raw(format!(
+                    "{}  {}",
+                    graph(half, true),
+                    graph(half, false)
+                )));
+            }
+            Layout::Page if height >= 10 => {
+                lines.push(Line::raw(graph(width, true)));
+                lines.push(Line::raw(graph(width, false)));
+                lines.push(Line::default());
+            }
+            Layout::Page => {}
+        }
+    }
+    if height > 1 {
+        lines.push(Line::styled("Command", BOLD));
+    }
+    match detail.command() {
+        Command::Loading => lines.push(Line::styled("Reading arguments…", MUTED)),
+        Command::Unavailable => lines.push(Line::styled("Arguments unavailable", MUTED)),
+        Command::Ready(args) => lines.extend(
+            command_lines(display_args(args, &detail.record.name), width)
+                .lines()
+                .map(|line| Line::raw(line.to_owned())),
+        ),
+    }
+    let facts = detail.facts(layout);
+    match layout {
+        Layout::Panel => pack(&mut lines, facts, width),
+        Layout::Page => {
+            lines.push(Line::default());
+            lines.extend(deferred);
+            lines.extend(facts.into_iter().map(|fact| Line::raw(fit(&fact, width))));
+        }
+    }
+    lines
+}
+
+fn pack(lines: &mut Vec<Line<'static>>, fields: Vec<String>, width: usize) {
+    let mut row = String::new();
+    for value in fields {
+        if !row.is_empty() {
+            if row.width() + 3 + value.width() > width {
+                lines.push(Line::raw(std::mem::take(&mut row)));
+            } else {
+                row.push_str(" · ");
+            }
+        }
+        row.push_str(&super::clip(&value, width).0);
+    }
+    lines.push(Line::raw(row));
 }
 
 fn display_args<'a>(args: &'a [String], name: &str) -> &'a [String] {
@@ -184,102 +305,6 @@ fn display_args<'a>(args: &'a [String], name: &str) -> &'a [String] {
         }
         _ => args,
     }
-}
-
-fn append_command(lines: &mut Vec<Line<'static>>, detail: &Detail, width: usize) {
-    match detail.command() {
-        Command::Loading => lines.push(Line::styled("Reading arguments…", MUTED)),
-        Command::Unavailable => lines.push(Line::styled("Arguments unavailable", MUTED)),
-        Command::Ready(args) => lines.extend(
-            command_lines(display_args(args, &detail.record.name), width)
-                .lines()
-                .map(|line| Line::raw(line.to_owned())),
-        ),
-    }
-}
-
-fn process_facts(detail: &Detail) -> [String; 2] {
-    let runtime = detail
-        .runtime
-        .map(|secs| format!("{}h {:02}m {:02}s", secs / 3600, secs / 60 % 60, secs % 60));
-
-    let threads = detail
-        .threads()
-        .map_or_else(|| "—".into(), |n| n.to_string());
-    [
-        format!("Runtime: {}", runtime.as_deref().unwrap_or("—")),
-        format!("Threads: {threads}"),
-    ]
-}
-
-pub(super) fn panel(frame: &mut Frame, cap: Rect, detail: &Detail, app: &App) -> (usize, u16) {
-    let record = &detail.record;
-    let width = usize::from(cap.width - 4);
-    let mut lines = Vec::new();
-    let mut row = String::new();
-    let mut field = |value: String| {
-        pack(&mut lines, &mut row, width, value);
-    };
-    let bytes = |value: Option<u64>| value.map_or("—".into(), compact_bytes);
-    field(format!(
-        "CPU {}",
-        record
-            .cpu_percent
-            .map_or("—".into(), |v| format!("{v:.1}%"))
-    ));
-    field(format!("RAM {}", bytes(record.rss_bytes)));
-    if detail.verified() {
-        if cfg!(any(target_os = "linux", target_os = "macos")) {
-            let [read, write] = detail.io();
-            field(format!("Read {read}"));
-            field(format!("Write {write}"));
-        }
-        lines.push(Line::raw(row));
-        let graph = |cpu| process_sparkline(detail, app, (width - 2) / 2, cpu);
-        lines.push(Line::raw(format!("{}  {}", graph(true), graph(false))));
-    } else {
-        field("Identity unverified".into());
-        lines.push(Line::raw(row));
-    }
-    lines.push(Line::styled("Command", BOLD));
-    append_command(&mut lines, detail, width);
-    let facts = detail.facts(bytes);
-    let mut row = String::new();
-    for value in facts {
-        pack(&mut lines, &mut row, width, value);
-    }
-    lines.push(Line::raw(row));
-    lines.push(Line::styled("CPU: one core = 100%", MUTED));
-    let height = lines.len().min(usize::from(cap.height - 2));
-    let used = height as u16 + 2;
-    let area = super::desktop_panel(frame, top(cap, used).0);
-    let (heading, body) = top(area, 1);
-    let end = lines.len() - height;
-    let offset = app.detail_offset.min(end);
-    let suffix = if end > 0 {
-        format!("{}–{}/{}", offset + 1, offset + height, lines.len())
-    } else {
-        String::new()
-    };
-    let label = detail.heading(width, true);
-    title(
-        frame,
-        heading,
-        &super::clip(&label, width.saturating_sub(suffix.width() + 1)).0,
-        &suffix,
-        BOLD,
-    );
-    frame.render_widget(
-        Paragraph::new(
-            lines
-                .into_iter()
-                .skip(offset)
-                .take(height)
-                .collect::<Vec<_>>(),
-        ),
-        body,
-    );
-    (end, used)
 }
 
 fn process_sparkline(detail: &Detail, app: &App, width: usize, cpu: bool) -> String {
