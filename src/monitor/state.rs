@@ -600,6 +600,7 @@ pub(super) struct App {
     pub help_offset: Option<usize>,
     pub focus: Focus,
     pub following: Option<Identity>,
+    follow_failed_at: Option<Instant>,
     cursor: Option<usize>,
     before_search: Option<Search>,
 }
@@ -621,6 +622,7 @@ impl Default for App {
             focus: Focus::default(),
             cursor: None,
             following: None,
+            follow_failed_at: None,
             before_search: None,
         }
     }
@@ -1011,7 +1013,13 @@ impl App {
         Some(rank)
     }
 
+    pub fn follow_failed(&self) -> bool {
+        self.follow_failed_at
+            .is_some_and(|at| at.elapsed() < 2 * PERIOD)
+    }
+
     fn move_to(&mut self, row: usize) {
+        self.follow_failed_at = None;
         self.following = None;
         self.cursor = self.visible.len().checked_sub(1).map(|last| last.min(row));
     }
@@ -1070,6 +1078,7 @@ impl App {
         {
             return false;
         }
+        self.follow_failed_at = None;
         if self.searching() {
             match key.code {
                 KeyCode::Enter => self.before_search = None,
@@ -1163,9 +1172,12 @@ impl App {
                 self.filter_changed();
             }
             KeyCode::Char('F') => {
-                if self.following.take().is_none() {
+                if self.following.take().is_none() && !self.visible.is_empty() {
                     self.move_to(self.cursor());
                     self.following = self.selection();
+                    if self.following.is_none() {
+                        self.follow_failed_at = Some(Instant::now());
+                    }
                 }
             }
             KeyCode::Char('t') => {

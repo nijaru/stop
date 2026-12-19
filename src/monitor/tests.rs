@@ -621,6 +621,16 @@ fn ranking_keeps_the_row_unless_explicitly_following() {
     app.observe(reading(now + Duration::from_secs(5), None, vec![unknown]));
     key(&mut app, KeyCode::Char('F'));
     assert!(app.following.is_none());
+    for width in [24, 45, 120] {
+        assert!(
+            draw(&app, width, 9)
+                .last()
+                .unwrap()
+                .contains("F: ID unverified")
+        );
+    }
+    key(&mut app, KeyCode::Home);
+    assert!(!draw(&app, 24, 9).last().unwrap().contains("unverified"));
 }
 
 #[test]

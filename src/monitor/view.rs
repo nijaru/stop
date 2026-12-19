@@ -718,6 +718,9 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, scrollable: bool) {
         }
         title(frame, area, &hints, back, MUTED);
         return;
+    } else if app.follow_failed() {
+        title(frame, area, "F: ID unverified", "? q", MUTED);
+        return;
     } else if !app.filter.is_empty() {
         let hint = if width < 32 {
             "Esc clear  ?"
