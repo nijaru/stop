@@ -43,6 +43,21 @@ pub(super) fn summary(frame: &mut Frame, area: Rect, (mount, space): Primary<'_>
 }
 
 pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, cursor: usize) -> usize {
+    table(frame, area, app, Some(cursor))
+}
+
+pub(super) fn preview_height(app: &App) -> u16 {
+    match app.reading.as_ref().map(|r| &r.filesystems) {
+        Some(Filesystems::Ready(rows)) => 2 + rows.len().min(5) as u16,
+        _ => 1,
+    }
+}
+
+pub(super) fn preview(frame: &mut Frame, area: Rect, app: &App) {
+    table(frame, area, app, None);
+}
+
+fn table(frame: &mut Frame, area: Rect, app: &App, selection: Option<usize>) -> usize {
     let rows = match app.reading.as_ref().map(|r| &r.filesystems) {
         Some(Filesystems::Ready(rows)) if !rows.is_empty() => rows,
         result => {
@@ -56,7 +71,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, cursor: usize) ->
         }
     };
     let max = rows.len() - 1;
-    let cursor = cursor.min(max);
+    let cursor = selection.unwrap_or_default().min(max);
     let (heading, area) = top(area, 1);
     let (labels, area) = top(area, 1);
     let height = usize::from(area.height);
@@ -64,11 +79,14 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, cursor: usize) ->
         .saturating_sub(height / 2)
         .min(rows.len().saturating_sub(height));
     let page_end = (offset + height).min(rows.len());
-    let range = format!("{}/{}", cursor + 1, rows.len());
-    let selected = safe(&rows[cursor].mount);
-    let heading_width = usize::from(heading.width);
-    let selected = fit_name(&selected, heading_width.saturating_sub(range.width() + 1));
-    title(frame, heading, selected.trim_end(), &range, BOLD);
+    if selection.is_some() {
+        let range = format!("{}/{}", cursor + 1, rows.len());
+        let width = usize::from(heading.width).saturating_sub(range.width() + 1);
+        let selected = fit_name(&safe(&rows[cursor].mount), width);
+        title(frame, heading, selected.trim_end(), &range, BOLD);
+    } else {
+        title(frame, heading, "Filesystems", "f details", BOLD);
+    }
 
     const USED: usize = 5;
     let free = if area.width >= 42 { 11 } else { 7 };
@@ -95,7 +113,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, cursor: usize) ->
                     (size, used)
                 },
             );
-            let selected = i + offset == cursor;
+            let selected = selection.is_some() && i + offset == cursor;
             let marker = if selected { '›' } else { ' ' };
             let line = Line::raw(format!("{marker}{path} {available:>free$} {used:>USED$}"));
             if selected {

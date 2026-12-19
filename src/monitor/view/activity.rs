@@ -103,13 +103,28 @@ pub(super) fn focused(
     } else {
         (details.len() as u16).min(budget)
     };
-    let table_height = devices_needed.min((area.height - height).div_ceil(2));
+    let capacity = series.resource() == Resource::Disk && area.width >= 74 && area.height >= 22;
+    let mounts_needed = if capacity {
+        super::filesystems::preview_height(app)
+    } else {
+        0
+    };
+    let table_height = devices_needed
+        .max(mounts_needed)
+        .min((area.height - height).div_ceil(2));
     let graph_height = area.height - table_height - height;
     let (charts, rest) = top(area, graph_height);
     let (panel, rows) = top(rest, height);
     frame.render_widget(Paragraph::new(details), panel);
     let charts = super::graph_panel(frame, charts);
     history(frame, charts, app, series, color);
+    let rows = if capacity {
+        let (devices, _, mounts) = across(rows, (rows.width - 2) / 2, 2);
+        super::filesystems::preview(frame, mounts, app);
+        devices
+    } else {
+        rows
+    };
     devices(frame, rows, app, series, color);
 }
 

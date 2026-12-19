@@ -66,42 +66,9 @@ pub(super) fn strip(
 }
 
 const COLUMN_WIDTH: u16 = 36;
-// Keep the seam near halfway, moving it only to fit complete, equal-height
-// core histories. If they won't fit, show the grid rather than hiding cores.
-pub(super) fn dashboard_height(width: u16, height: u16, count: usize) -> u16 {
-    let capacity = ((width - 4) / COLUMN_WIDTH).max(1) as usize;
-    let target = height.div_ceil(2);
-    (8..=height - 8)
-        .filter(|&panel| {
-            let rows = usize::from(panel - 2);
-            let columns = count.div_ceil(rows);
-            columns <= capacity && rows.is_multiple_of(count.div_ceil(columns))
-        })
-        .min_by_key(|&panel| panel.abs_diff(target))
-        .unwrap_or(target)
-}
-
-pub(super) fn dashboard(
-    frame: &mut Frame,
-    area: Rect,
-    app: &App,
-    cpus: &[(String, Option<f32>)],
-    color: bool,
-) {
-    let capacity = usize::from((area.width / COLUMN_WIDTH).max(1));
-    if cpus.len() > usize::from(area.height - 1) * capacity {
-        load_grid(frame, area, cpus, color);
-    } else {
-        render(frame, area, app, 0, color);
-    }
-}
 
 fn aggregate(frame: &mut Frame, area: Rect, app: &App, color: bool) {
-    let area = if app.graphs() || app.cpu_offset().is_some() {
-        super::graph_panel(frame, area)
-    } else {
-        area
-    };
+    let area = super::graph_panel(frame, area);
     graph::system(
         frame,
         area,
@@ -111,50 +78,6 @@ fn aggregate(frame: &mut Frame, area: Rect, app: &App, color: bool) {
         graph::INLINE_LABEL_WIDTH,
         false,
     );
-}
-
-fn load_grid(frame: &mut Frame, area: Rect, cpus: &[(String, Option<f32>)], color: bool) {
-    let (heading, body) = top(area, 1);
-    let rows = usize::from(body.height);
-    let width = usize::from(body.width);
-    let needed = cpus.len().div_ceil(rows);
-    // Use a name per CPU when possible, otherwise label the first CPU
-    // in each row and keep the remaining percentages in collection order.
-    let named = width / needed >= 12;
-    let gutter = if named { 0 } else { 8 };
-    let cell = (width - gutter) / needed;
-    if cell < 4 {
-        // Even percentages won't fit. Preserve spikes with grouped maxima.
-        title(frame, heading, "Logical CPUs", "c details", BOLD);
-        for (row, group) in cpus.chunks(needed).enumerate() {
-            strip(
-                frame,
-                Rect::new(body.x, body.y + row as u16, body.width, 1),
-                group,
-                color,
-            );
-        }
-        return;
-    }
-    let cols = (width - gutter) / cell;
-    let caption = format!("Logical CPUs ({})  Usage %", cpus.len());
-    title(frame, heading, &caption, "c details", BOLD);
-    let levels = super::palette::cpu_levels(color);
-    let buf = frame.buffer_mut();
-    for (i, (name, value)) in cpus.iter().enumerate() {
-        let x = body.x + (gutter + (i % cols) * cell) as u16;
-        let y = body.y + (i / cols) as u16;
-        if named {
-            buf.set_string(x, y, fit(&cpu_name(name), cell - 5), MUTED);
-        } else if i % cols == 0 {
-            buf.set_string(body.x, y, fit(&cpu_name(name), gutter - 1), MUTED);
-        }
-        let (text, style) = match value {
-            Some(n) => (format!("{n:>3.0}"), levels[(*n / 20.).min(5.) as usize]),
-            None => ("  —".into(), MUTED),
-        };
-        buf.set_string(x + cell as u16 - 3, y, text, style);
-    }
 }
 
 fn cpu_name(name: &str) -> String {
@@ -187,15 +110,11 @@ pub(super) fn render(
     let temps = &reading.cpu_sensors;
     // Allocate the summary by geometry, not by the asynchronous sensor result.
     // Never lend pending sensor rows to the graph: that shifts its baseline.
-    let focused = app.cpu_offset().is_some();
-    let framed = focused && area.width >= 40 && area.height >= 12;
-    let groups = temps
-        .groups
-        .as_ref()
-        .filter(|_| focused && area.height >= 6);
+    let framed = area.width >= 40 && area.height >= 12;
+    let groups = temps.groups.as_ref().filter(|_| area.height >= 6);
     let headers = if groups.is_some() { 2 } else { 1 };
     let available = area.height - headers - u16::from(framed);
-    let budget = if !focused || area.height < 5 {
+    let budget = if area.height < 5 {
         0
     } else if area.width >= 88 {
         2
@@ -203,7 +122,7 @@ pub(super) fn render(
         3
     };
     let budget = budget.min(available.saturating_sub(2));
-    let chart_min = if focused && area.height >= 5 {
+    let chart_min = if area.height >= 5 {
         (area.height / 5).max(1).min(available - budget - 1)
     } else {
         0
@@ -218,14 +137,13 @@ pub(super) fn render(
             |g| g.performance.len().div_ceil(cols) + g.efficiency.len().div_ceil(cols),
         )
     };
-    let columns =
-        if cpus.len() <= rows && !app.graphs() && area.width >= 132 && cpus.len() > rows / 2 {
-            2
-        } else {
-            (1..=capacity)
-                .find(|&n| needed(n) <= rows)
-                .unwrap_or(capacity)
-        };
+    let columns = if cpus.len() <= rows && area.width >= 132 && cpus.len() > rows / 2 {
+        2
+    } else {
+        (1..=capacity)
+            .find(|&n| needed(n) <= rows)
+            .unwrap_or(capacity)
+    };
     let height = needed(columns).min(rows);
     let plot_height = rows / height;
     let (chart, rest) = top(area, chart_min + (rows % height) as u16);

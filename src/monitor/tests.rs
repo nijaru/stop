@@ -1617,10 +1617,10 @@ fn cpu_detail_distinguishes_system_power_and_keeps_a_core_visible() {
 }
 
 #[test]
-fn graph_dashboard_shares_the_bottom_row_when_no_gpu_is_present() {
+fn roomy_graphs_pair_system_and_io_histories_without_requiring_core_data() {
     let mut app = App::default();
     key(&mut app, KeyCode::Char('g'));
-    for (count, width) in [(16, 110), (32, 110), (48, 146)] {
+    for (count, width) in [(0, 74), (16, 110), (256, 146)] {
         let mut sample = reading(Instant::now(), Some(25.), vec![]);
         sample
             .history
@@ -1633,18 +1633,13 @@ fn graph_dashboard_shares_the_bottom_row_when_no_gpu_is_present() {
                     .chars()
                     .skip(width as usize / 2 + 1)
                     .collect::<String>()
-                    .starts_with("╭─RAM")
+                    .starts_with("╭─Disk")
         );
-        let header = rows
-            .iter()
-            .find(|line| line.starts_with("╭─Logical CPUs"))
-            .unwrap();
-        assert_eq!(header.matches('╭').count(), 1);
-        assert!(header.ends_with("─╮") && header.contains(&format!("1–{count}/{count}")));
-        assert!(
-            rows.iter()
-                .any(|row| row.contains(&format!("cpu{} ", count - 1)))
-        );
+        let screen = rows.join("\n");
+        for label in ["╭─RAM", "╭─Network", "Read", "Write", "RX", "TX"] {
+            assert!(screen.contains(label), "{screen}");
+        }
+        assert!(!screen.contains("Logical CPUs"));
     }
 }
 
@@ -1656,39 +1651,39 @@ fn core_plots_have_equal_height_and_direct_shortcuts_return_to_overview() {
         .history
         .set_cpus((0..16).map(|i| (format!("cpu{i}"), Some(100.))).collect());
     app.observe(sample);
-    for shortcut in ['c', 'g'] {
-        key(&mut app, KeyCode::Char(shortcut));
-        for (w, h) in [(80, 24), (110, 68), (110, 30), (140, 40)] {
-            let screen = draw(&app, w, h);
-            let positions: Vec<_> = screen
-                .iter()
-                .enumerate()
-                .filter_map(|(i, line)| {
-                    line.trim_start_matches("│ ")
-                        .starts_with("cpu")
-                        .then_some(i)
-                })
-                .collect();
-            assert!(!positions.is_empty());
-            for core in 0..16 {
-                assert!(
-                    screen
-                        .iter()
-                        .any(|row| row.contains(&format!("cpu{core} ")))
-                );
-            }
-            assert!(positions.windows(3).all(|p| p[1] - p[0] == p[2] - p[1]));
+    key(&mut app, KeyCode::Char('c'));
+    for (w, h) in [(80, 24), (110, 68), (110, 30), (140, 40)] {
+        let screen = draw(&app, w, h);
+        let positions: Vec<_> = screen
+            .iter()
+            .enumerate()
+            .filter_map(|(i, line)| {
+                line.trim_start_matches("│ ")
+                    .starts_with("cpu")
+                    .then_some(i)
+            })
+            .collect();
+        assert!(!positions.is_empty());
+        for core in 0..16 {
+            assert!(
+                screen
+                    .iter()
+                    .any(|row| row.contains(&format!("cpu{core} ")))
+            );
         }
+        assert!(positions.windows(3).all(|p| p[1] - p[0] == p[2] - p[1]));
+    }
+    key(&mut app, KeyCode::Char('q'));
+    assert!(app.at_overview());
+    for shortcut in ['g', 'v'] {
+        key(&mut app, KeyCode::Char(shortcut));
         key(&mut app, KeyCode::Char('q'));
         assert!(app.at_overview());
     }
-    key(&mut app, KeyCode::Char('v'));
-    key(&mut app, KeyCode::Char('q'));
-    assert!(app.at_overview());
 }
 
 #[test]
-fn overflow_grid_keeps_the_last_busy_cpu_visible_and_details_scroll() {
+fn cpu_details_scroll_to_the_last_busy_cpu_from_graphs() {
     for count in [64, 128, 256] {
         let mut app = App::default();
         let mut sample = reading(Instant::now(), Some(20.), vec![]);
@@ -1704,16 +1699,6 @@ fn overflow_grid_keeps_the_last_busy_cpu_visible_and_details_scroll() {
         );
         app.observe(sample);
         key(&mut app, KeyCode::Char('g'));
-        let screen = draw(&app, 110, 30);
-        let start = screen
-            .iter()
-            .position(|line| line.starts_with("╭─Logical CPUs"))
-            .unwrap();
-        assert!(
-            screen[start + 1..]
-                .iter()
-                .any(|line| { line.contains("100") || line.contains('█') })
-        );
         key(&mut app, KeyCode::Char('c'));
         let (_, end) = draw_with_scroll(&app, 45, 37);
         assert!(app.scroll(KeyEvent::new(KeyCode::End, KeyModifiers::NONE), end));
@@ -2613,28 +2598,23 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
         };
         let left = column(0);
         let right = column(width as usize / 2 + 1);
-        let headers: Vec<_> = rows.iter().filter(|row| row.starts_with("╭─")).collect();
-        assert_eq!(headers.len(), 2);
-        assert!(headers[0].contains("╭─CPU") && headers[0].contains("╭─RAM"));
-        assert!(headers[1].contains("╭─Logical CPUs") && headers[1].contains("╭─GPU"));
-        for row in headers {
-            assert_eq!(row.chars().nth(width as usize / 2 + 1), Some('╭'));
-        }
-        assert!(left.contains("Logical CPUs") && left.contains("cpu15"));
-        assert!(!left.contains("Swap") && !left.contains("Cache"));
-        assert!(!right.contains("Decoder") && !right.contains("Encoder"));
-        let mut rest = right.as_str();
+        assert!(right.contains("╭─Disk") && right.contains("╭─Network"));
+        assert!(!left.contains("Logical CPUs") && !left.contains("cpu15"));
+        assert!(!left.contains("Decoder") && !left.contains("Encoder"));
+        let mut rest = left.as_str();
         for label in [
-            "RAM",
+            "╭─CPU",
+            "╭─RAM",
             "Swap",
             "Cache",
+            "╭─GPU",
             "RTX 4090",
             "GPU usage 60%",
             "VRAM 22.0 / 24.0 GiB",
         ] {
             rest = rest
                 .split_once(label)
-                .unwrap_or_else(|| panic!("{label}: {right}"))
+                .unwrap_or_else(|| panic!("{label}: {left}"))
                 .1;
         }
     }
@@ -2717,11 +2697,15 @@ fn expanded_charts_fill_from_baseline_and_show_current_and_peak_readings() {
     assert!(
         tall.iter()
             .filter(|row| row.starts_with("│   0%"))
-            .all(|row| row.trim_end_matches(" │").ends_with(braille))
+            .all(|row| row.chars().nth(51).is_some_and(braille))
     );
 
     let wide = draw(&app, 82, 30);
-    assert!(wide[1].contains("CPU  0.0%") && wide[1].contains("RAM  12.0 / 16.0 GiB"));
+    assert!(wide[1].contains("CPU  0.0%") && wide[1].contains("╭─Disk"));
+    assert!(
+        wide.iter()
+            .any(|row| row.starts_with("╭─RAM  12.0 / 16.0 GiB"))
+    );
     assert_eq!(wide[1].matches("60s → now").count(), 1);
 
     // Two adjacent cells: a full right half, then a missing left half
@@ -2741,7 +2725,11 @@ fn expanded_charts_fill_from_baseline_and_show_current_and_peak_readings() {
         .iter()
         .position(|row| row.starts_with("│   0%  "))
         .unwrap();
-    assert!(wide[..bottom].iter().any(|row| row.contains("│   0%  ")));
+    assert!(
+        wide[bottom + 1..]
+            .iter()
+            .any(|row| row.starts_with("│   0%  "))
+    );
     assert_eq!(columns(bottom), "⢸⢀", "{wide:?}");
 }
 
@@ -3036,7 +3024,13 @@ fn filesystem_capacity_restores_disk_selection_and_keeps_the_mount_on_resize() {
         "{heading}"
     );
     key(&mut app, KeyCode::Esc);
-    assert!(draw(&app, 24, 9).join("\n").contains("›disk0"));
+    let disk = draw(&app, 110, 30).join("\n");
+    for label in ["›disk0", "Filesystems", "FREE", "USED%", "2.0 GiB", "91%"] {
+        assert!(disk.contains(label), "{disk}");
+    }
+    assert!(!disk.contains("›/"));
+    let phone = draw(&app, 24, 9).join("\n");
+    assert!(phone.contains("›disk0") && !phone.contains("USED%"));
     key(&mut app, KeyCode::Esc);
     assert!(draw(&app, 24, 9).join("\n").contains("Processes"));
 }

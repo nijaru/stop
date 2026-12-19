@@ -20,53 +20,24 @@ pub(super) enum SystemChart {
 
 pub(super) fn expanded(frame: &mut Frame, area: Rect, app: &App, color: bool) {
     let host = app.reading.as_ref().map(|r| &r.host);
-    if area.width >= 74
-        && area.height >= 22
-        && let Some(reading) = app.reading.as_ref().filter(|r| !r.cpus().is_empty())
-    {
-        let area = super::host::split(frame, area, host);
-        let width = (area.width - 2) / 2;
-        let gpu = super::gpu::busiest(app);
-        let core_width = if gpu.is_some() { width } else { area.width };
-        let lower = cpus::dashboard_height(core_width, area.height, reading.cpus().len());
-        let (upper, lower) = top(area, area.height - lower);
-        let (cpu, _, ram) = across(upper, width, 2);
-        let cpu = super::desktop_panel(frame, cpu);
-        let ram = super::desktop_panel(frame, ram);
-        let ram = memory_section(frame, ram, app, color);
-        system(
-            frame,
-            cpu,
-            app,
-            SystemChart::Cpu,
-            color,
-            INLINE_LABEL_WIDTH,
-            false,
-        );
-        system(
-            frame,
-            ram,
-            app,
-            SystemChart::Ram,
-            color,
-            INLINE_LABEL_WIDTH,
-            false,
-        );
-
-        let cores = if let Some(gpu) = gpu {
-            let (cores, _, graphics) = across(lower, width, 2);
+    let plots = super::host::split(frame, area, host);
+    let (cpu, ram) = if area.width >= 74 && area.height >= 22 {
+        let (mut system, _, traffic) = across(plots, (plots.width - 2) / 2, 2);
+        super::io_histories(frame, traffic, app, color);
+        if let Some(gpu) = super::gpu::busiest(app) {
+            let (upper, graphics) = top(system, system.height - system.height / 3);
+            system = upper;
             let graphics = super::desktop_panel(frame, graphics);
             super::gpu::dashboard(frame, graphics, app, gpu, color);
-            cores
-        } else {
-            lower
-        };
-        let cores = super::desktop_panel(frame, cores);
-        cpus::dashboard(frame, cores, app, reading.cpus(), color);
-        return;
-    }
-    let plots = super::host::split(frame, area, host);
-    charts(frame, plots, app, color);
+        }
+        top(system, system.height / 2)
+    } else if plots.width >= 64 && plots.width / 2 >= plots.height {
+        let (left, _, right) = across(plots, (plots.width - 2) / 2, 2);
+        (left, right)
+    } else {
+        top(plots, plots.height / 2)
+    };
+    charts(frame, cpu, ram, app, color);
 }
 
 // Put each readout immediately above its trace. Keep the same time axis as RAM
@@ -283,15 +254,7 @@ pub(super) fn memory_line(
     frame.render_widget(Paragraph::new(line), area);
 }
 
-fn charts(frame: &mut Frame, area: Rect, app: &App, color: bool) {
-    // Terminal cells are roughly twice as tall as they are wide.
-    let side_by_side = area.width >= 64 && area.width / 2 >= area.height;
-    let (cpu, ram) = if side_by_side {
-        let (left, _, right) = across(area, (area.width - 2) / 2, 2);
-        (left, right)
-    } else {
-        top(area, area.height / 2)
-    };
+fn charts(frame: &mut Frame, cpu: Rect, ram: Rect, app: &App, color: bool) {
     // On an odd split, frame both plots or neither.
     let (cpu, ram) = if super::fits_graph_panel(cpu) {
         (
