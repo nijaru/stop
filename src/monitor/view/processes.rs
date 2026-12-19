@@ -55,7 +55,12 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) -> u
     } else if short.len() + flag.len() + counts.len() <= room {
         format!("{short}{flag}{counts}")
     } else {
-        format!("{short}{flag} {count}")
+        let compact = format!("{short}{flag} {count}");
+        if compact.width() <= room {
+            compact
+        } else {
+            format!("{short}{flag}")
+        }
     };
     title(frame, heading, &displayed, sort, BOLD);
 
@@ -75,9 +80,10 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) -> u
         frame.render_widget(Paragraph::new("No matching processes"), rows);
         return 0;
     }
-    let selected = app.cursor();
+    let selected = app.highlighted_row();
     let height = usize::from(rows.height);
-    let offset = selected
+    let offset = app
+        .cursor()
         .saturating_sub(height / 2)
         .min(count.saturating_sub(height));
     let end = (offset + height).min(count);
@@ -86,17 +92,17 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) -> u
     for (index, row) in app.visible[offset..end].iter().enumerate() {
         let origin = Position::new(rows.x, rows.y + index as u16);
         let process = &data.processes[row.index];
-        let selected = offset + index == selected;
+        let selected = Some(offset + index) == selected;
         if let Some(trace) = cols.trace {
             if let Some(totals) = row.branch.totals() {
                 // History belongs to one identity, not a changing set of descendants.
-                // The name also carries Σ. Keep the count exact whenever
-                // it fits the five-cell trace; never truncate its low digits.
-                let count = match totals.count {
-                    n @ ..=999 => format!("Σ {n}"),
-                    n @ ..=9999 => format!("Σ{n}"),
-                    n @ ..=99999 => n.to_string(),
-                    _ => ">99k".into(),
+                // The name also carries Σ. Prefer the exact count to a redundant marker.
+                let digits = totals.count.to_string();
+                let count = match usize::from(trace.width).checked_sub(digits.len()) {
+                    Some(0) => digits,
+                    Some(1) => format!("Σ{digits}"),
+                    Some(_) => format!("Σ {digits}"),
+                    None => format!(">{}k", "9".repeat(usize::from(trace.width) - 3)),
                 };
                 trace.right(buf, origin, &count, MUTED);
             } else if let Some(id) = Identity::new(data, process) {
@@ -190,23 +196,29 @@ impl Columns {
         const RSS: u16 = 7;
         const USER: u16 = 13;
         const STATE: u16 = 10;
-        // At phone widths, use the PID column only when it is the ranking key.
-        let pid = width >= 44 || sort == SortKey::Pid;
+        // Reserve the name and a five-cell trace before adding secondary columns.
+        const HISTORY: u16 = 14 + 1 + 5;
         let both = width >= 82 && cfg!(any(target_os = "linux", target_os = "macos"));
         let read = both || sort == SortKey::Read;
         let write = both || sort == SortKey::Write;
-        // Don't evict history when adding PID or a selected disk rate.
-        let rss = width >= 52 || (!read && !write && (width >= 44 || sort != SortKey::Pid));
-        let user = width >= 64;
-        let state = width >= 96;
-        let remaining = width
+        let pid = sort == SortKey::Pid;
+        let rss = matches!(sort, SortKey::Cpu | SortKey::Mem);
+        let mut remaining = width
             - (1 + 1 + CPU)
             - u16::from(pid) * (1 + PID)
-            - (u16::from(rss) + u16::from(read) + u16::from(write)) * (1 + RSS)
-            - u16::from(user) * (1 + USER)
-            - u16::from(state) * (1 + STATE);
-        // Keep at least fourteen cells for the name before adding history.
-        let trace = (remaining >= 20).then(|| remaining.saturating_sub(21).clamp(5, 10));
+            - (u16::from(rss) + u16::from(read) + u16::from(write)) * (1 + RSS);
+        let mut reserve = |size: u16| {
+            if remaining <= HISTORY + size {
+                return false;
+            }
+            remaining -= 1 + size;
+            true
+        };
+        let pid = pid || reserve(PID);
+        let rss = rss || reserve(RSS);
+        let user = width >= 64 && reserve(USER);
+        let state = width >= 96 && reserve(STATE);
+        let trace = (remaining >= HISTORY).then(|| remaining.saturating_sub(21).clamp(5, 10));
         let name = remaining - trace.map_or(0, |cells| cells + 1);
         let mut offset = 1; // selection marker
         let mut next = |width| {
@@ -359,6 +371,33 @@ impl Columns {
                 Rect::new(at.x, at.y, self.width, 1),
                 Style::new().add_modifier(Modifier::REVERSED),
             );
+        }
+    }
+}
+
+#[test]
+fn columns_preserve_the_ranking_and_history_as_the_table_grows() {
+    use SortKey::*;
+    for sort in [Cpu, Mem, Pid, Read, Write] {
+        for width in 24..=160 {
+            let cols = Columns::new(width, sort);
+            let ranked = match sort {
+                Cpu => Some(cols.cpu),
+                Mem => cols.rss,
+                Pid => cols.pid,
+                Read => cols.read,
+                Write => cols.write,
+            }
+            .unwrap();
+            assert!(ranked.offset + ranked.width <= width);
+            assert!(cols.name.width >= 8);
+            if width >= 36 {
+                assert!(
+                    cols.trace.is_some_and(|col| col.width >= 5),
+                    "{sort:?} at {width}"
+                );
+                assert!(cols.name.width >= 14);
+            }
         }
     }
 }

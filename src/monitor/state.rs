@@ -881,18 +881,18 @@ impl App {
                     .map(|(index, _)| Row::flat(index)),
             );
         }
-        if self.cursor.is_none() && self.tree.enabled && !filter.is_empty() {
+        let target = self
+            .following
+            .as_ref()
+            .or(selection.as_ref())
+            .or_else(|| self.command_target());
+        if self.cursor.is_none() && target.is_none() && self.tree.enabled && !filter.is_empty() {
             // Start on the match, not the ancestor shown for context.
             self.cursor = self
                 .visible
                 .iter()
                 .position(|row| filter.matches(&data.processes[row.index]));
-        } else if self.cursor.is_some() {
-            let target = self
-                .following
-                .as_ref()
-                .or(selection.as_ref())
-                .or_else(|| self.detail().and_then(Detail::target));
+        } else if self.cursor.is_some() || target.is_some() {
             let rank = target.and_then(|id| {
                 self.visible
                     .iter()
@@ -995,6 +995,20 @@ impl App {
 
     pub fn cursor(&self) -> usize {
         self.cursor.unwrap_or(0)
+    }
+
+    // A rank is enough to resume browsing, but never identifies the subject
+    // of the detail panel after an exit, filter change or missed observation.
+    pub fn highlighted_row(&self) -> Option<usize> {
+        let rank = self.cursor();
+        if let Some(detail) = self.detail() {
+            let data = self.inventory()?;
+            let row = self.visible.get(rank)?;
+            if !detail.target()?.matches(data, &data.processes[row.index]) {
+                return None;
+            }
+        }
+        Some(rank)
     }
 
     fn move_to(&mut self, row: usize) {

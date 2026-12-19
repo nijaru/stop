@@ -441,9 +441,11 @@ fn folded_counts_never_lose_digits_in_the_trace_column() {
             panic!("root should be folded");
         };
         totals.count = count;
-        let rows = draw(&app, 80, 24);
-        let row = rows.iter().find(|row| row.contains("Σ root")).unwrap();
-        assert!(row.contains(expected), "{row}");
+        for (width, expected) in [(45, expected.to_owned()), (80, format!("Σ {count}"))] {
+            let rows = draw(&app, width, 24);
+            let row = rows.iter().find(|row| row.contains("Σ root")).unwrap();
+            assert!(row.contains(&expected), "{row}");
+        }
     }
 }
 
@@ -788,6 +790,28 @@ fn narrow_detail_keeps_the_full_pid_when_identity_is_unavailable() {
 }
 
 #[test]
+fn detail_highlight_recovers_after_an_empty_inventory() {
+    let mut app = App::default();
+    let now = Instant::now();
+    app.observe(reading(now, None, vec![process(17, "worker", 1.0)]));
+    key(&mut app, KeyCode::Enter);
+    app.observe(reading(now + Duration::from_secs(1), None, vec![]));
+    app.observe(reading(
+        now + Duration::from_secs(2),
+        None,
+        vec![process(23, "busy", 80.0), process(17, "worker", 2.0)],
+    ));
+    let rows = draw(&app, 120, 36);
+    assert!(
+        rows.iter()
+            .any(|row| row.contains('›') && row.contains("worker")),
+        "{rows:?}"
+    );
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(focused_pid(&app), 17);
+}
+
+#[test]
 fn process_details_never_rebind_to_a_reused_pid() {
     let mut app = App::default();
     let now = Instant::now();
@@ -823,6 +847,11 @@ fn process_details_never_rebind_to_a_reused_pid() {
     ));
     assert!(
         matches!(app.detail(), Some(d) if matches!(d.status, Status::Exited) && d.record.name == "updated")
+    );
+    let desktop = draw(&app, 120, 36).join("\n");
+    assert!(
+        desktop.contains("replacement") && !desktop.contains('›'),
+        "{desktop}"
     );
     let after = draw(&app, 45, 37);
     let snapshot = after.join("\n");

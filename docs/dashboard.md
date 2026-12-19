@@ -134,8 +134,10 @@ while following. Press `F` again or move to another row to stop. Following
 requires a verified identity and ends if stop loses track of that process.
 Use `p` to freeze the whole table before picking a row in a busy list.
 
-On wide screens, Enter opens details above the table. Use ↑ / ↓ to scroll
-through long commands and Esc to return to the list.
+On wide screens, Enter opens details above the table. While inspecting a
+process, the table highlights only a verified match. If the process exits
+or its identity becomes unavailable, the highlight disappears. Use ↑ / ↓
+to scroll through long commands and Esc to return to the list.
 
 While the table is paused, graphs keep updating. You can still filter,
 sort, and inspect the paused rows. Details follow the live process only
@@ -149,8 +151,8 @@ passed to read and write calls. A dash means no baseline, a changed process
 identity, a reset, or an unreadable counter. A measured zero shows as 0B.
 
 The process table bolds the active sort column and inverts the selected
-row, even with `NO_COLOR`. At 45 columns the default table shows CPU history beside
-each process’s current CPU percentage. Each sparkline scales to one core
+row, even with `NO_COLOR`. Tables at least 36 columns wide show CPU history
+beside each process’s current CPU percentage. Each sparkline scales to one core
 or the process’s peak, whichever is higher. A dash means stop couldn’t
 verify the process’s identity. On desktop, CPU values match the CPU chart.
 RAM values use one consistent violet to distinguish them from process names.
@@ -163,8 +165,8 @@ It leaves the background alone and uses native ANSI colors when
 `COLORFGBG` reports a white background. Set `NO_COLOR=1` for monochrome.
 
 The process tree uses parent relationships from the current snapshot.
-Fold a branch with ← to see its combined CPU and RAM marked `Σ`. On wide
-screens the process count replaces the CPU sparkline. Totals include the
+Fold a branch with ← to see its combined CPU and RAM marked `Σ`. Where
+the CPU sparkline fits, the process count replaces it. Totals include the
 parent and all observed descendants. A dash means a reading was missing;
 summed RSS can count shared pages more than once. Enter still inspects the
 parent. Sorting ranks siblings by their individual values so folding doesn’t
