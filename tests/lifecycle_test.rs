@@ -268,7 +268,7 @@ fn inspect_preserves_empty_and_whitespace_arguments() {
     let long = "a long argument with 日本語 and 👩‍💻 ".repeat(20);
     let args = [
         "-c",
-        "read line",
+        "printf R; read line",
         "stop-argv-check",
         "two words",
         "",
@@ -277,15 +277,26 @@ fn inspect_preserves_empty_and_whitespace_arguments() {
         &long,
         "",
     ];
-    let child = OwnedChild(
+    let mut child = OwnedChild(
         Command::new(program)
             .args(args)
             .env_clear()
             .env("STOP_ARGS_ENV", "not_an_argument")
             .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
             .spawn()
             .unwrap(),
     );
+    // Inspect a running shell, not one still starting up.
+    let mut ready = [0];
+    child
+        .0
+        .stdout
+        .take()
+        .unwrap()
+        .read_exact(&mut ready)
+        .unwrap();
+    assert_eq!(&ready, b"R");
     let output = Command::new(env!("CARGO_BIN_EXE_stop"))
         .args(["inspect", &child.0.id().to_string(), "--json"])
         .output()
