@@ -1301,10 +1301,32 @@ fn grouped_cpu_scroll_range_survives_phone_resize() {
         let rows = draw(&app, width, 9);
         let heading = rows.iter().find(|row| row.contains("3500MHz")).unwrap();
         assert!(
-            heading.contains("100.0%") && heading.ends_with("1–1/12"),
+            heading.contains("100.0%") && heading.ends_with("1–4/12"),
             "{heading}"
         );
+        assert!(rows[7].starts_with("cpu3"), "{rows:?}");
     }
+    let end = draw_with_scroll(&app, 24, 9).1;
+    for offset in 1..=end {
+        assert!(app.scroll(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE), end));
+        let rows = draw(&app, 24, 9);
+        let names: Vec<_> = rows
+            .iter()
+            .filter_map(|row| {
+                row.strip_prefix("cpu")?
+                    .split_whitespace()
+                    .next()?
+                    .parse::<usize>()
+                    .ok()
+            })
+            .collect();
+        assert!(
+            names.starts_with(&[offset, offset + 1, offset + 2]),
+            "{rows:?}"
+        );
+    }
+    let rows = draw(&app, 24, 9);
+    assert!(rows[7].starts_with("cpu15"), "{rows:?}");
 }
 
 #[test]
@@ -2422,7 +2444,8 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
             .position(|row| row.starts_with("VRAM 22.0 / 24.0 GiB"))
             .unwrap();
         assert!(memory > gpu);
-        assert!(overview.last().unwrap().contains("v GPU"));
+        let footer = overview.last().unwrap();
+        assert!(footer.contains("v GPU") && footer.contains('↵'), "{footer}");
         for label in ["Disk", "Net", "worker"] {
             assert!(
                 overview.iter().any(|row| row.contains(label)),

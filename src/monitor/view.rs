@@ -748,11 +748,17 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, scrollable: bool) {
             }
         }
     };
-    add(&["/ f find", "/ f"]);
-    if gpu::busiest(app).is_some() {
+    let gpu = gpu::busiest(app).is_some();
+    if gpu && width < 36 {
+        add(&["/ f"]);
+        add(&["↵"]);
+    } else {
+        add(&["/ f find", "/ f"]);
+        add(&["↵ info", "↵"]);
+    }
+    if gpu {
         add(&["v GPU"]);
     }
-    add(&["↵ info", "↵"]);
     add(&["s sort"]);
     add(&["F follow"]);
     if !app.tree.enabled {

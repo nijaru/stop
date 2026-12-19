@@ -114,13 +114,14 @@ pub(super) fn render(
     let groups = temps.groups.as_ref().filter(|_| area.height >= 6);
     let headers = if groups.is_some() { 2 } else { 1 };
     let available = area.height - headers - u16::from(framed);
-    // Leave a row each for the aggregate and a core before adding sensors.
+    // Keep up to three core rows and the aggregate ahead of extra sensors.
+    let core_rows = cpus.len().min(3) as u16;
     let sensor_rows = match (area.height, area.width) {
         (..5, _) => 0,
         (_, 88..) => 2,
         _ => 3,
     }
-    .min(available.saturating_sub(2));
+    .min(available.saturating_sub(1 + core_rows));
     let available = available - sensor_rows;
     let chart_min = (area.height / 5).min(available - 1);
     let rows = usize::from(available - chart_min);
@@ -159,7 +160,13 @@ pub(super) fn render(
     } else {
         list
     };
+    // A viewport entirely inside one group has a free divider row.
     let end = needed(columns) - height;
+    let end = if groups.is_some_and(|g| g.efficiency.len().div_ceil(columns) > height) {
+        end - 1
+    } else {
+        end
+    };
     let offset = offset.min(end);
     let column_width = usize::from(list.width) / columns;
     let name_width = if column_width < 32 { 6 } else { 7 };
@@ -206,7 +213,10 @@ pub(super) fn render(
         ] {
             let count = indices.len().div_ceil(columns);
             let start = offset.saturating_sub(first);
-            let stop = (offset + height).saturating_sub(first).min(count);
+            let mut stop = (offset + height).saturating_sub(first).min(count);
+            if offset >= first && stop < count {
+                stop += 1;
+            }
             first += count;
             if start >= stop {
                 continue;
