@@ -269,30 +269,21 @@ pub(super) fn render(
     let end = lines.len().saturating_sub(height);
     let offset = offset.min(end);
     // Distribute only spare rows. Scrolling still advances by one logical line.
-    let mut spare = height.saturating_sub(lines.len());
-    let mut plots = lines.iter().filter(|(_, metric)| metric.is_some()).count();
-    // Pick one layout for the whole panel. A remainder row must not
-    // switch just the last engine to a full-width chart or add an axis.
-    let scaled = plots > 0 && spare >= 4 * plots;
-    let framed = scaled
-        && spare >= 5 * plots
-        && lines
-            .iter()
-            .all(|(line, metric)| metric.is_none() || line.width() + 4 <= width);
-    let separate = scaled
-        || (spare >= plots
-            && lines
-                .iter()
-                .any(|(line, metric)| metric.is_some() && line.width() + 5 > width));
-    // Once every plot has its axis and border, give the main utilization
-    // and VRAM histories twice the weight of individual engines.
-    let minimum = if framed {
-        5
-    } else if scaled {
-        4
-    } else {
-        0
-    };
+    let spare = height.saturating_sub(lines.len());
+    let labels = lines
+        .iter()
+        .filter(|(_, metric)| metric.is_some())
+        .map(|(line, _)| line.width());
+    let plots = labels.clone().count();
+    let longest = labels.max().unwrap_or(0);
+    // Choose one style for every plot before distributing the remaining rows.
+    let per_plot = spare.checked_div(plots).unwrap_or(0);
+    let framed = per_plot >= 5 && longest + 4 <= width;
+    let scaled = per_plot >= 4;
+    let separate = scaled || (per_plot > 0 && longest + 5 > width);
+    let minimum = if scaled { 4 + usize::from(framed) } else { 0 };
+    let mut remaining = spare - minimum * plots;
+    // Give utilization and VRAM twice the weight of individual engines.
     let weight = |metric: &Option<Metric<'_>>| match metric {
         Some(Metric::Gpu(_, Counter::Busy | Counter::Vram)) if scaled => 2,
         Some(_) => 1,
@@ -303,11 +294,10 @@ pub(super) fn render(
     for (line, metric) in lines.into_iter().skip(offset).take(height) {
         let extra = if metric.is_some() {
             let share = weight(&metric);
-            let extra = minimum + ((spare - minimum * plots) * share).div_ceil(weights);
+            let extra = (remaining * share).div_ceil(weights);
             weights -= share;
-            spare -= extra;
-            plots -= 1;
-            extra as u16
+            remaining -= extra;
+            (minimum + extra) as u16
         } else {
             0
         };

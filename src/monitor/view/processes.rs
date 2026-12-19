@@ -31,6 +31,11 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) -> u
     } else {
         format!(" {count}/{}", data.map_or(0, |d| d.total_processes))
     };
+    let (follow, flag) = if app.following.is_some() {
+        (" · Follow", " F")
+    } else {
+        ("", "")
+    };
     let sort = match (app.sort, app.reversed) {
         (SortKey::Cpu, false) => "CPU ↓",
         (SortKey::Cpu, true) => "CPU ↑",
@@ -45,12 +50,12 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) -> u
     };
     // Keep the sort direction visible even when filtering a large process tree.
     let room = usize::from(heading.width) - sort.width() - 1;
-    let displayed = if label.len() + counts.len() <= room {
-        format!("{label}{counts}")
-    } else if short.len() + counts.len() <= room {
-        format!("{short}{counts}")
+    let displayed = if label.len() + follow.width() + counts.len() <= room {
+        format!("{label}{counts}{follow}")
+    } else if short.len() + flag.len() + counts.len() <= room {
+        format!("{short}{flag}{counts}")
     } else {
-        format!("{short} {count}")
+        format!("{short}{flag} {count}")
     };
     title(frame, heading, &displayed, sort, BOLD);
 
@@ -175,7 +180,6 @@ struct Columns {
     read: Option<Column>,
     write: Option<Column>,
     user: Option<Column>,
-    ppid: Option<Column>,
     state: Option<Column>,
 }
 
@@ -183,39 +187,36 @@ impl Columns {
     fn new(width: u16, sort: SortKey) -> Self {
         const PID: u16 = 7; // Linux pid_max <= 2^22; macOS PIDs are smaller.
         const CPU: u16 = 6;
-        const TRACE: u16 = 5;
         const RSS: u16 = 7;
         const USER: u16 = 13;
         const STATE: u16 = 10;
         // At phone widths, use the PID column only when it is the ranking key.
-        let pid = width >= 40 || sort == SortKey::Pid;
-        let both = width >= 104 && cfg!(any(target_os = "linux", target_os = "macos"));
+        let pid = width >= 44 || sort == SortKey::Pid;
+        let both = width >= 82 && cfg!(any(target_os = "linux", target_os = "macos"));
         let read = both || sort == SortKey::Read;
         let write = both || sort == SortKey::Write;
-        let rss = width >= 48 || (!read && !write && (width >= 40 || sort != SortKey::Pid));
-        let trace = width >= 54;
+        // Don't evict history when adding PID or a selected disk rate.
+        let rss = width >= 52 || (!read && !write && (width >= 44 || sort != SortKey::Pid));
         let user = width >= 64;
-        let ppid = width >= 76;
         let state = width >= 96;
-        let name = width
+        let remaining = width
             - (1 + 1 + CPU)
-            - u16::from(trace) * (1 + TRACE)
             - u16::from(pid) * (1 + PID)
             - (u16::from(rss) + u16::from(read) + u16::from(write)) * (1 + RSS)
             - u16::from(user) * (1 + USER)
-            - u16::from(ppid) * (1 + PID)
             - u16::from(state) * (1 + STATE);
+        // Keep at least fourteen cells for the name before adding history.
+        let trace = (remaining >= 20).then(|| remaining.saturating_sub(21).clamp(5, 10));
+        let name = remaining - trace.map_or(0, |cells| cells + 1);
         let mut offset = 1; // selection marker
         let mut next = |width| {
             let column = Column { offset, width };
             offset += width + 1;
             column
         };
-        // Keep the numbers beside the start of the name instead of
-        // across a growing gap. On narrow tables keep names first.
         let pid = pid.then(|| next(PID));
-        let leading_name = (width < 48).then(|| next(name));
-        let trace = trace.then(|| next(TRACE));
+        let name = next(name);
+        let trace = trace.map(&mut next);
         let cpu = next(CPU);
         let rss = rss.then(|| next(RSS));
         let read = read.then(|| next(RSS));
@@ -225,13 +226,12 @@ impl Columns {
             width,
             pid,
             trace,
-            name: leading_name.unwrap_or_else(|| next(name)),
+            name,
             cpu,
             rss,
             read,
             write,
             user: user.then(|| next(USER)),
-            ppid: ppid.then(|| next(PID)),
             state: state.then(|| next(STATE)),
         }
     }
@@ -268,9 +268,6 @@ impl Columns {
         if let Some(user) = self.user {
             user.left(buf, at, "USER", MUTED);
         }
-        if let Some(ppid) = self.ppid {
-            ppid.right(buf, at, "PPID", MUTED);
-        }
         if let Some(state) = self.state {
             state.left(buf, at, "STATE", MUTED);
         }
@@ -293,7 +290,7 @@ impl Columns {
         // Weight follows the sort, hue follows the resource. Compact tables
         // keep the emphasis in the header to limit styling traffic over SSH.
         let ranked = |key, style: Style| {
-            if self.trace.is_some() && !selected && key == self.sort {
+            if self.width >= 54 && !selected && key == self.sort {
                 style.patch(BOLD)
             } else {
                 style
@@ -351,10 +348,6 @@ impl Columns {
                     .unwrap_or("—"),
             );
             user.left(buf, at, &value, subtle);
-        }
-        if let Some(ppid) = self.ppid {
-            let value = process.ppid.map(|pid| pid.to_string());
-            ppid.right(buf, at, value.as_deref().unwrap_or("—"), subtle);
         }
         if let Some(state) = self.state {
             state.left(buf, at, &process.state, subtle);

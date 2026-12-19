@@ -10,7 +10,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use super::activity::Resource;
-use super::state::{ActivitySeries, App, Detail, Metric};
+use super::state::{ActivitySeries, App, Detail, Focus, Metric};
 
 mod activity;
 mod cpus;
@@ -41,12 +41,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
     {
         return key_guide(frame, area, offset);
     }
-    let detail = app.detail();
-    let series = app.activity_series();
-    let filesystem_cursor = app.filesystem_cursor();
-    let cpu_offset = app.cpu_offset();
-    let gpu_offset = app.gpu_offset();
-    let short_view = area.height >= 4 && !app.graphs() && series.is_none();
+    let short_view = area.height >= 4 && !matches!(app.focus, Focus::Graphs | Focus::Activity(_));
     if area.width < MIN_WIDTH || (area.height < MIN_HEIGHT && !short_view) {
         let searching = app.searching() && area.width >= MIN_WIDTH && area.height > 0;
         let (notice, input) = top(area, area.height - u16::from(searching));
@@ -60,43 +55,51 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
         frame.render_widget(Paragraph::new(message).wrap(Wrap { trim: true }), notice);
         // A phone's keyboard can temporarily push the overview off-screen.
         if searching {
-            controls(frame, input, app, false, false);
+            controls(frame, input, app, false);
         }
         return 0;
     }
-    if area.height < MIN_HEIGHT {
-        let (rows, footer) = top(area, area.height - 1);
-        let end = if let Some(cursor) = filesystem_cursor {
-            filesystems::render(frame, rows, app, cursor)
-        } else if let Some(offset) = cpu_offset {
-            cpus::render(frame, rows, app, offset, color)
-        } else if let Some(offset) = gpu_offset {
-            gpu::render(frame, rows, app, offset, color)
-        } else if let Some(detail) = detail {
-            detail::render(frame, rows, detail, app)
-        } else {
-            processes::render(frame, rows, app, false)
-        };
-        controls(frame, footer, app, detail.is_some(), end > 0);
-        return end;
-    }
-    let (header, body) = top(area, 1);
+    let short = area.height < MIN_HEIGHT;
+    let (header, body) = top(area, u16::from(!short));
     let (body, footer) = top(body, body.height - 1);
-    let wide = body.width >= 96;
-    let mode = if gpu_offset.is_some() {
-        "GPU"
-    } else if cpu_offset.is_some() {
-        "CPU"
-    } else if filesystem_cursor.is_some() {
-        "Filesystems"
-    } else if let Some(series) = series {
-        series.resource().name()
-    } else if app.graphs() {
-        "graphs"
-    } else if detail.is_some() {
-        "process"
-    } else {
-        "overview"
+    let wide = !short && body.width >= 96;
+    if !short {
+        render_header(frame, header, app, wide, color);
+    }
+    let end = match &app.focus {
+        Focus::Filesystems { cursor, .. } => filesystems::render(frame, body, app, *cursor),
+        Focus::Cpus { offset, .. } => cpus::render(frame, body, app, *offset, color),
+        Focus::Gpu { offset, .. } => gpu::render(frame, body, app, *offset, color),
+        Focus::Activity(focus) => {
+            activity::focused(frame, body, app, focus.series(), color);
+            0
+        }
+        Focus::Graphs => {
+            graph::expanded(frame, body, app, color);
+            0
+        }
+        Focus::Overview | Focus::Process(_) if wide => {
+            desktop(frame, body, app, app.detail(), color)
+        }
+        Focus::Process(detail) => detail::render(frame, body, detail, app),
+        Focus::Overview if short || (app.searching() && body.height < 12) => {
+            processes::render(frame, body, app, false)
+        }
+        Focus::Overview => stacked(frame, body, app, color),
+    };
+    controls(frame, footer, app, end > 0);
+    end
+}
+
+fn render_header(frame: &mut Frame, header: Rect, app: &App, wide: bool, color: bool) {
+    let mode = match &app.focus {
+        Focus::Gpu { .. } => "GPU",
+        Focus::Cpus { .. } => "CPU",
+        Focus::Filesystems { .. } => "Filesystems",
+        Focus::Activity(focus) => focus.series().resource().name(),
+        Focus::Graphs => "graphs",
+        Focus::Process(_) => "process",
+        Focus::Overview => "overview",
     };
     let status = if app.stale {
         Span::styled(
@@ -124,7 +127,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
     {
         fit(&safe(name), caption_width).trim_end().into()
     } else if mode == "overview"
-        && area.width >= 40
+        && header.width >= 40
         && let Some(name) = host.and_then(|host| host.name.as_deref())
     {
         let span = format!(" · {}s", app.window_secs());
@@ -167,37 +170,14 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
         format!("{mode} · {}s", app.window_secs())
     } else if mode == "overview" && !wide {
         format!("stop · {}s", app.window_secs())
-    } else if (area.width >= 30 || app.graphs()) && mode.width() + "stop / ".len() <= caption_width
+    } else if (header.width >= 30 || app.graphs())
+        && mode.width() + "stop / ".len() <= caption_width
     {
         format!("stop / {mode}")
     } else {
         mode.into()
     };
     heading(frame, header, Line::styled(caption, BOLD), status);
-
-    let end = if let Some(cursor) = filesystem_cursor {
-        filesystems::render(frame, body, app, cursor)
-    } else if let Some(offset) = cpu_offset {
-        cpus::render(frame, body, app, offset, color)
-    } else if let Some(offset) = gpu_offset {
-        gpu::render(frame, body, app, offset, color)
-    } else if let Some(series) = series {
-        activity::focused(frame, body, app, series, color);
-        0
-    } else if app.graphs() {
-        graph::expanded(frame, body, app, color);
-        0
-    } else if wide {
-        desktop(frame, body, app, detail, color)
-    } else if let Some(detail) = detail {
-        detail::render(frame, body, detail, app)
-    } else if app.searching() && body.height < 12 {
-        processes::render(frame, body, app, false)
-    } else {
-        stacked(frame, body, app, color)
-    };
-    controls(frame, footer, app, detail.is_some(), end > 0);
-    end
 }
 
 fn desktop(
@@ -592,7 +572,8 @@ fn key_guide(frame: &mut Frame, area: Rect, offset: usize) -> usize {
         ("Enter", "Inspect process"),
         ("s", "Cycle sort key"),
         ("r", "Reverse sort"),
-        ("p", "Pause/resume"),
+        ("p", "Pause list"),
+        ("F", "Follow process"),
         ("PgUp/Dn", "Page processes"),
         ("t", "Toggle tree"),
         ("←/→", "Fold Σ / open"),
@@ -617,6 +598,7 @@ fn key_guide(frame: &mut Frame, area: Rect, offset: usize) -> usize {
         ("a", "All devices"),
         ("↑↓ / jk", "Scroll details"),
         ("Esc / b", "Go back"),
+        ("CPU%", "100% = one core"),
         ("", "Anywhere outside filter"),
         ("?", "Toggle help"),
         ("q", "Back or quit"),
@@ -672,9 +654,9 @@ fn key_guide(frame: &mut Frame, area: Rect, offset: usize) -> usize {
     end
 }
 
-fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool, scrollable: bool) {
+fn controls(frame: &mut Frame, area: Rect, app: &App, scrollable: bool) {
     let width = usize::from(area.width);
-    let lines = if app.searching() {
+    if app.searching() {
         let hint = if width >= 30 {
             "↑↓ ↵ apply · Esc"
         } else {
@@ -702,20 +684,22 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool, scrollable: 
         title(frame, area, &label, hint, BOLD);
         return;
     } else if !app.at_overview() {
-        let action = if app.filesystem_cursor().is_some() {
-            "↑↓ select  f I/O"
-        } else if app.active_resource() == Some(Resource::Disk) {
-            if width >= 44 {
-                "↑↓ select  a all  f capacity"
-            } else {
-                "↑↓ a all f space"
-            }
-        } else if app.active_resource() == Some(Resource::Network) {
-            "↑↓ select  a all"
-        } else if scrollable {
+        let (action, related) = match &app.focus {
+            Focus::Filesystems { .. } => ("↑↓ select  f I/O", ""),
+            Focus::Activity(focus) => match focus.series().resource() {
+                Resource::Disk if width >= 44 => ("↑↓ select  a all  f capacity", "n net"),
+                Resource::Disk => ("↑↓ a all f space", "n net"),
+                Resource::Network => ("↑↓ select  a all", "d disk"),
+            },
+            Focus::Graphs => ("", "c CPUs  v GPU"),
+            Focus::Cpus { .. } => ("", "g graphs  v GPU"),
+            Focus::Gpu { .. } => ("", "g graphs  c CPUs"),
+            _ => ("", ""),
+        };
+        let action = if action.is_empty() && scrollable {
             "↑↓ scroll"
         } else {
-            ""
+            action
         };
         let back = if action.width() + 10 <= width {
             "b back  ?"
@@ -723,27 +707,11 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool, scrollable: 
             "b ?"
         };
         let mut hints = action.to_owned();
-        if app.filesystem_cursor().is_none() && !detail {
-            let room = width - back.len() - 1;
-            let related = if app.graphs() {
-                "c CPUs  v GPU  h span"
-            } else if app.cpu_offset().is_some() {
-                "g graphs  v GPU  h span"
-            } else if app.gpu_offset().is_some() {
-                "g graphs  c CPUs  h span"
-            } else if app.active_resource() == Some(Resource::Disk) {
-                "n net  h span"
-            } else {
-                "d disk  h span"
-            };
-            for options in [related, "h span"] {
-                let label = if action.is_empty() {
-                    options.to_owned()
-                } else {
-                    format!("{action}  {options}")
-                };
-                if label.width() <= room {
-                    hints = label;
+        if !related.is_empty() {
+            for options in [format!("{related}  h span"), "h span".into()] {
+                let label = format!("{action}  {options}");
+                if label.trim_start().width() + back.width() < width {
+                    hints = label.trim_start().to_owned();
                     break;
                 }
             }
@@ -759,48 +727,40 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, detail: bool, scrollable: 
         let label = fit(&format!("/{}", safe(&app.filter)), width - hint.width() - 1);
         title(frame, area, &label, hint, BOLD);
         return;
-    } else if app.tree.enabled {
-        vec![Line::styled("←→ fold t list / f s ? q", MUTED)]
-    } else if width < 38 {
-        let shortcuts = match (gpu::busiest(app).is_some(), width) {
-            (true, 26..) => "↑↓ / f ↵ d/n g c v GPU ? q",
-            (true, _) => "↑↓ / f ↵ dn gc v GPU ? q",
-            (false, 25..) => "↑↓ / f ↵ d/n g c ? help q",
-            (false, _) => "↑↓ / f ↵ d/n g c ? q",
-        };
-        vec![Line::styled(shortcuts, MUTED)]
-    } else if width < 91 {
-        let shortcuts = if gpu::busiest(app).is_some() {
-            "↑↓ / f find ↵info t d/n g c v GPU ? q"
-        } else {
-            "↑↓ / f find ↵info t tree d/n g c s ? q"
-        };
-        vec![Line::styled(shortcuts, MUTED)]
+    }
+    let mut hints = if app.tree.enabled {
+        "←→ fold  t list"
     } else {
-        let keys = [
-            ("↑↓/jk", " move"),
-            ("/ f", " filter"),
-            ("↵", " info"),
-            ("s", " sort"),
-            ("t", " tree"),
-            ("d", " disk"),
-            ("n", " net"),
-            ("g", " graphs"),
-            ("c", " CPUs"),
-            ("v", " GPU"),
-            ("?", " help"),
-            ("q", " quit"),
-        ];
-        let gap = if width >= 102 { "  " } else { " " };
-        let mut spans = Vec::with_capacity(keys.len() * 3);
-        for (key, label) in keys {
-            if !spans.is_empty() {
-                spans.push(Span::raw(gap));
-            }
-            spans.push(Span::styled(key, BOLD));
-            spans.push(Span::styled(label, MUTED));
-        }
-        vec![Line::from(spans)]
+        "↑↓"
+    }
+    .to_owned();
+    let end = match width {
+        44.. => "? help  q quit",
+        30.. => "? help q",
+        _ => "? q",
     };
-    frame.render_widget(Paragraph::new(lines), area);
+    let mut add = |options: &[&str]| {
+        for hint in options {
+            if hints.width() + hint.width() + end.width() + 3 <= width {
+                hints.push_str("  ");
+                hints.push_str(hint);
+                break;
+            }
+        }
+    };
+    add(&["/ f find", "/ f"]);
+    if gpu::busiest(app).is_some() {
+        add(&["v GPU"]);
+    }
+    add(&["↵ info", "↵"]);
+    add(&["s sort"]);
+    add(&["F follow"]);
+    if !app.tree.enabled {
+        add(&["t tree"]);
+    }
+    add(&["g graphs"]);
+    add(&["c CPUs"]);
+    add(&["d disk"]);
+    add(&["n net"]);
+    title(frame, area, &hints, end, MUTED);
 }

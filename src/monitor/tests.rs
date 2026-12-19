@@ -322,6 +322,7 @@ fn paging_tracks_layout_and_reverse_sort_keeps_unknowns_last() {
     assert_eq!(app.cursor(), 0);
     key(&mut app, KeyCode::End);
     assert_eq!(focused_pid(&app), 4);
+    key(&mut app, KeyCode::Char('F'));
     key(&mut app, KeyCode::Char('s'));
     assert!(!app.reversed);
     assert_eq!(focused_pid(&app), 4);
@@ -373,6 +374,7 @@ fn paused_table_survives_resize_but_details_never_follow_a_reused_pid() {
     );
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Down);
+    key(&mut app, KeyCode::Char('F'));
     key(&mut app, KeyCode::Char('r'));
     assert_eq!(focused_pid(&app), 13);
     key(&mut app, KeyCode::Char('p'));
@@ -523,6 +525,7 @@ fn a_committed_filter_projects_new_rankings_and_keeps_selection() {
     key(&mut app, KeyCode::Enter);
     key(&mut app, KeyCode::Down);
     assert_eq!(focused_pid(&app), 40);
+    key(&mut app, KeyCode::Char('F'));
 
     key(&mut app, KeyCode::Char('s'));
     assert_eq!(app.sort, SortKey::Mem);
@@ -564,7 +567,7 @@ fn tree_rejects_newer_parents_and_breaks_cycles_without_dropping_rows() {
 }
 
 #[test]
-fn ranking_follows_cpu_until_the_user_moves_then_keeps_identity_through_reorder() {
+fn ranking_keeps_the_row_unless_explicitly_following() {
     let mut app = App::default();
     let now = Instant::now();
     app.observe(reading(
@@ -587,21 +590,35 @@ fn ranking_follows_cpu_until_the_user_moves_then_keeps_identity_through_reorder(
         vec![process(1, "a", 6.0), process(2, "b", 4.0)],
     ));
     assert_eq!(app.cursor(), 1);
-    assert_eq!(
-        app.reading.as_ref().unwrap().data.processes[1].cpu_percent,
-        Some(6.0)
-    );
+    assert_eq!(focused_pid(&app), 2);
+    key(&mut app, KeyCode::Char('r'));
+    assert_eq!(app.cursor(), 1);
+    assert_eq!(focused_pid(&app), 1);
+    key(&mut app, KeyCode::Char('r'));
+    key(&mut app, KeyCode::Char('F'));
+    assert!(draw(&app, 45, 37).join("\n").contains("Follow"));
     app.observe(reading(
         now + Duration::from_secs(3),
         None,
-        vec![process(1, "a", 6.0), process(2, "b", 4.0)],
+        vec![process(1, "a", 1.0), process(2, "b", 4.0)],
     ));
     assert_eq!(app.cursor(), 0);
-    assert_eq!(focused_pid(&app), 1);
-    key(&mut app, KeyCode::Char('s'));
-    assert_eq!(app.sort, SortKey::Mem);
-    assert_eq!(app.cursor(), 1);
-    assert_eq!(focused_pid(&app), 1);
+    assert_eq!(focused_pid(&app), 2);
+    key(&mut app, KeyCode::Char('F'));
+    assert!(app.following.is_none());
+    key(&mut app, KeyCode::Char('F'));
+    key(&mut app, KeyCode::Down);
+    assert!(app.following.is_none());
+    key(&mut app, KeyCode::Char('F'));
+    let mut reused = process(1, "replacement", 2.0);
+    reused.birth_id = Some("replacement".into());
+    app.observe(reading(now + Duration::from_secs(4), None, vec![reused]));
+    assert!(app.following.is_none());
+    let mut unknown = process(1, "unknown", 2.0);
+    unknown.birth_id = None;
+    app.observe(reading(now + Duration::from_secs(5), None, vec![unknown]));
+    key(&mut app, KeyCode::Char('F'));
+    assert!(app.following.is_none());
 }
 
 #[test]
@@ -3226,30 +3243,27 @@ fn wide_tables_keep_metrics_together_and_distinguish_long_helper_names() {
     assert!(
         phone
             .iter()
-            .any(|row| row.contains("PID NAME") && row.ends_with("RAM"))
+            .any(|row| row.contains("PID NAME") && row.contains("60s") && row.ends_with("RAM"))
     );
     // Check the narrowest desktop and both sides of optional column cutoffs.
     for width in 96..=164 {
         let rows = draw(&app, width, 32);
         assert!(
             rows.iter()
-                .any(|row| row.contains("—   50.0    3.0M unverified"))
+                .any(|row| row.contains("unverified") && row.contains("—   50.0    3.0M"))
         );
-        assert!(
-            rows.iter()
-                .any(|row| row.contains("PID   60s   CPU%     RAM NAME"))
-        );
+        assert!(rows.iter().any(|row| row.contains("PID NAME")
+            && row.contains("60s   CPU%     RAM")
+            && !row.contains("PPID")));
         assert!(
             rows.iter().any(|row| row.contains("    ⢀   30.0")),
             "{width}"
         );
-        for (metric, role) in [
-            ("30.0    1.0M Browser", "Renderer)"),
-            ("10.0    2.0M Browser", "Network)"),
-        ] {
+        for (metric, role) in [("30.0    1.0M", "Renderer)"), ("10.0    2.0M", "Network)")] {
             assert!(
-                rows.iter()
-                    .any(|row| row.contains(metric) && row.contains(role)),
+                rows.iter().any(|row| row.contains("Browser")
+                    && row.contains(metric)
+                    && row.contains(role)),
                 "{width}: {role}"
             );
         }
@@ -3344,6 +3358,7 @@ fn process_styles_mark_the_sort_and_selection_without_relying_on_color() {
         vec![worker, process(2, "chosen 犬", 0.0)],
     ));
     key(&mut app, KeyCode::Down);
+    key(&mut app, KeyCode::Char('F'));
     let mut terminal = Terminal::new(TestBackend::new(110, 30)).unwrap();
     for color in [true, false] {
         // Inspect before the backend skips the trailing cell of 犬.

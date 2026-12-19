@@ -22,14 +22,15 @@ look up keys without leaving the current view.
 | `s` | Cycle CPU, RAM, PID, disk read, and disk write sorting |
 | `r` | Reverse the current sort; unknown values stay last |
 | `p` | Pause or resume the process table and its sparklines |
+| `F` | Toggle following the highlighted process as its rank changes |
 | `t` | Toggle the process tree; ← folds a branch or goes to its parent, → opens it or goes to its first child |
 | Enter | Inspect the selected process, command, runtime, and thread count; ↑ / ↓ scrolls |
 | `h` | Cycle graph history: 60 seconds (default) → 15 → 30 → 60 |
-| `g` | Expand CPU and RAM history; wide terminals also show logical CPUs and the busiest GPU |
+| `g` | Expand CPU and RAM history; roomy terminals also show disk, network and the busiest GPU |
 | `c` | Show logical CPU histories, usage, clocks, thermals, power and battery where available; ↑ / ↓ scrolls |
 | `v` | Inspect each GPU’s usage, memory, sensors, engine histories and, on NVIDIA, active processes |
 | `d` / `n` | Open disk or network activity; ↑ / ↓ selects a device, `a` shows all |
-| `f` in disk activity | Show filesystem capacity; ↑ / ↓ selects a mount |
+| `f` in disk activity | Browse filesystem capacity; ↑ / ↓ selects a mount. Roomy disk views also preview mounts beside device activity |
 | Esc or `b` | Go back (from capacity, return to disk activity) |
 | `?` | Open or close the key guide; ↑ / ↓ scrolls, Esc returns to the current view |
 | `q` | Go back one level, or quit from the overview |
@@ -54,10 +55,9 @@ With room below RAM, stop plots swap usage and cached
 memory. Swap is a percentage of allocated swap at each
 sample, and cache is a percentage of physical RAM. Gaps mean no reading
 or no allocated swap. Press `g` for larger graphs. On roomy terminals,
-CPU and RAM share the top row, with swap and cache inside the RAM panel.
-Logical CPUs and the busiest GPU share the bottom row. The GPU panel
-shows overall usage and memory. Without a GPU, logical CPUs use the full width.
-If all CPU histories won’t fit, a grid shows current loads instead.
+CPU, RAM and the busiest GPU share the left column. Disk and network
+histories use the same time window on the right. Press `c` for individual
+CPU histories.
 
 Use `g`, `c`, `v`, `d`, or `n` to switch directly between monitoring views.
 Repeat the current shortcut or press Esc to go back. If you opened a
@@ -128,10 +128,11 @@ Name filters match substrings without regard to case. `pid:` matches an
 exact PID. `user:` matches an exact username or numeric UID. These filters
 also work in tree view.
 
-The highlight starts on the top-ranked process. As you move through the
-list, stop holds the order for 1.5 seconds after each move but keeps the
-numbers live. When sorting resumes, the highlight follows the selected
-process if stop can verify its identity.
+The highlight stays on the same row while the list sorts. Press `F` to
+follow a process instead. The table heading shows **Follow** (or **F**)
+while following. Press `F` again or move to another row to stop. Following
+requires a verified identity and ends if stop loses track of that process.
+Use `p` to freeze the whole table before picking a row in a busy list.
 
 On wide screens, Enter opens details above the table. Use ↑ / ↓ to scroll
 through long commands and Esc to return to the list.
@@ -148,7 +149,7 @@ passed to read and write calls. A dash means no baseline, a changed process
 identity, a reset, or an unreadable counter. A measured zero shows as 0B.
 
 The process table bolds the active sort column and inverts the selected
-row, even with `NO_COLOR`. Wide tables show CPU history beside
+row, even with `NO_COLOR`. At 45 columns the default table shows CPU history beside
 each process’s current CPU percentage. Each sparkline scales to one core
 or the process’s peak, whichever is higher. A dash means stop couldn’t
 verify the process’s identity. On desktop, CPU values match the CPU chart.

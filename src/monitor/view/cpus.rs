@@ -114,20 +114,16 @@ pub(super) fn render(
     let groups = temps.groups.as_ref().filter(|_| area.height >= 6);
     let headers = if groups.is_some() { 2 } else { 1 };
     let available = area.height - headers - u16::from(framed);
-    let budget = if area.height < 5 {
-        0
-    } else if area.width >= 88 {
-        2
-    } else {
-        3
-    };
-    let budget = budget.min(available.saturating_sub(2));
-    let chart_min = if area.height >= 5 {
-        (area.height / 5).max(1).min(available - budget - 1)
-    } else {
-        0
-    };
-    let rows = usize::from(available - budget - chart_min);
+    // Leave a row each for the aggregate and a core before adding sensors.
+    let sensor_rows = match (area.height, area.width) {
+        (..5, _) => 0,
+        (_, 88..) => 2,
+        _ => 3,
+    }
+    .min(available.saturating_sub(2));
+    let available = available - sensor_rows;
+    let chart_min = (area.height / 5).min(available - 1);
+    let rows = usize::from(available - chart_min);
     let inner_width = area.width - if framed { 4 } else { 0 };
     let heat = temps.cores.iter().any(Option::is_some);
     let capacity = usize::from(inner_width / COLUMN_WIDTH).max(1);
@@ -147,11 +143,11 @@ pub(super) fn render(
     let height = needed(columns).min(rows);
     let plot_height = rows / height;
     let (chart, rest) = top(area, chart_min + (rows % height) as u16);
-    let (sensors, list) = top(rest, budget);
+    let (sensors, list) = top(rest, sensor_rows);
     if chart.height > 0 {
         aggregate(frame, chart, app, color);
     }
-    if budget > 0 {
+    if sensor_rows > 0 {
         let load = reading
             .host
             .load

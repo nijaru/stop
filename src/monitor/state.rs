@@ -510,7 +510,7 @@ impl Detail {
 }
 
 #[derive(Default)]
-enum Focus {
+pub(super) enum Focus {
     #[default]
     Overview,
     Graphs,
@@ -530,7 +530,7 @@ enum Focus {
     Process(Box<Detail>),
 }
 
-struct ActivityFocus {
+pub(super) struct ActivityFocus {
     from_graphs: bool,
     resource: Resource,
     selected: Option<(DeviceKey, String)>,
@@ -539,9 +539,19 @@ struct ActivityFocus {
     rank: usize,
 }
 
+impl ActivityFocus {
+    pub fn series(&self) -> ActivitySeries {
+        match &self.selected {
+            Some((key, _)) => ActivitySeries::Device(self.resource, *key),
+            None => ActivitySeries::Total(self.resource),
+        }
+    }
+}
+
 struct Search {
     filter: String,
     selection: Option<Identity>,
+    following: Option<Identity>,
     cursor: Option<usize>,
 }
 
@@ -588,9 +598,8 @@ pub(super) struct App {
     pub stale: bool,
     pub detail_offset: usize,
     pub help_offset: Option<usize>,
-    focus: Focus,
-    hold_until: Option<Instant>,
-    // Until the user moves, the first row always follows the ranking.
+    pub focus: Focus,
+    pub following: Option<Identity>,
     cursor: Option<usize>,
     before_search: Option<Search>,
 }
@@ -611,7 +620,7 @@ impl Default for App {
             window_secs: HISTORY_SECS,
             focus: Focus::default(),
             cursor: None,
-            hold_until: None,
+            following: None,
             before_search: None,
         }
     }
@@ -659,32 +668,8 @@ impl App {
             self.reading = Some(reading);
             return;
         }
-        let selection = self.selection();
-        if self.hold_until.is_some_and(|until| reading.at < until)
-            && let Some(old) = self.inventory()
-            && old.metadata.scope_id.is_some()
-            && old.metadata.scope_id == reading.data.metadata.scope_id
-        {
-            // Keep surviving generations in place, not their stale measurements.
-            let ranks: std::collections::HashMap<_, _> = old
-                .processes
-                .iter()
-                .enumerate()
-                .filter_map(|(i, p)| Some(((p.pid, p.birth_id.as_deref()?), i)))
-                .collect();
-            reading.data.processes.sort_by_cached_key(|p| {
-                p.birth_id
-                    .as_deref()
-                    .and_then(|birth| ranks.get(&(p.pid, birth)))
-                    .copied()
-                    .unwrap_or(usize::MAX)
-            });
-            self.reading = Some(reading);
-            self.project(selection);
-            return;
-        }
         self.reading = Some(reading);
-        self.rank_and_project(selection);
+        self.rank_and_project();
     }
 
     // Keep the overview slot during brief gaps, never the old counters.
@@ -732,14 +717,12 @@ impl App {
         self.activity()?.devices(resource)
     }
 
+    #[cfg(test)]
     pub fn activity_series(&self) -> Option<ActivitySeries> {
         let Focus::Activity(focus) = &self.focus else {
             return None;
         };
-        Some(match &focus.selected {
-            Some((key, _)) => ActivitySeries::Device(focus.resource, *key),
-            None => ActivitySeries::Total(focus.resource),
-        })
+        Some(focus.series())
     }
 
     pub fn activity_name(&self) -> Option<&str> {
@@ -841,8 +824,7 @@ impl App {
         Identity::new(data, &data.processes[row.index])
     }
 
-    fn rank_and_project(&mut self, selection: Option<Identity>) {
-        self.hold_until = None;
+    fn rank_and_project(&mut self) {
         let data = self
             .paused
             .as_mut()
@@ -876,7 +858,7 @@ impl App {
                 rows[..known].reverse();
             }
         }
-        self.project(selection);
+        self.project(None);
     }
 
     // Filtering and tree changes only project the last ranking. Reorder the
@@ -906,20 +888,27 @@ impl App {
                 .iter()
                 .position(|row| filter.matches(&data.processes[row.index]));
         } else if self.cursor.is_some() {
-            self.cursor = selection
-                .and_then(|id| {
-                    self.visible
-                        .iter()
-                        .position(|row| id.matches(data, &data.processes[row.index]))
-                })
-                .or_else(|| {
-                    // This is a screen position, not continuity of an unverified process.
-                    self.visible
-                        .len()
-                        .checked_sub(1)
-                        .zip(self.cursor)
-                        .map(|(last, old)| last.min(old))
-                });
+            let target = self
+                .following
+                .as_ref()
+                .or(selection.as_ref())
+                .or_else(|| self.detail().and_then(Detail::target));
+            let rank = target.and_then(|id| {
+                self.visible
+                    .iter()
+                    .position(|row| id.matches(data, &data.processes[row.index]))
+            });
+            if rank.is_none() {
+                self.following = None;
+            }
+            self.cursor = rank.or_else(|| {
+                // This is a screen position, not continuity of an unverified process.
+                self.visible
+                    .len()
+                    .checked_sub(1)
+                    .zip(self.cursor)
+                    .map(|(last, old)| last.min(old))
+            });
         }
     }
 
@@ -948,13 +937,6 @@ impl App {
     pub fn gpu_offset(&self) -> Option<usize> {
         match self.focus {
             Focus::Gpu { offset, .. } => Some(offset),
-            _ => None,
-        }
-    }
-
-    pub fn filesystem_cursor(&self) -> Option<usize> {
-        match self.focus {
-            Focus::Filesystems { cursor, .. } => Some(cursor),
             _ => None,
         }
     }
@@ -1016,12 +998,12 @@ impl App {
     }
 
     fn move_to(&mut self, row: usize) {
-        self.hold_until = Some(Instant::now() + Duration::from_millis(1500));
+        self.following = None;
         self.cursor = self.visible.len().checked_sub(1).map(|last| last.min(row));
     }
 
     fn filter_changed(&mut self) {
-        self.hold_until = None;
+        self.following = None;
         self.cursor = None;
         self.project(None);
     }
@@ -1080,6 +1062,7 @@ impl App {
                 KeyCode::Esc => {
                     if let Some(before) = self.before_search.take() {
                         self.filter = before.filter;
+                        self.following = before.following;
                         self.cursor = before.cursor;
                         self.project(before.selection);
                     }
@@ -1157,6 +1140,7 @@ impl App {
                 self.before_search = Some(Search {
                     filter: self.filter.clone(),
                     selection: self.selection(),
+                    following: self.following.clone(),
                     cursor: self.cursor,
                 });
             }
@@ -1164,8 +1148,14 @@ impl App {
                 self.filter.clear();
                 self.filter_changed();
             }
+            KeyCode::Char('F') => {
+                if self.following.take().is_none() {
+                    self.move_to(self.cursor());
+                    self.following = self.selection();
+                }
+            }
             KeyCode::Char('t') => {
-                self.move_to(self.cursor());
+                self.cursor = (!self.visible.is_empty()).then_some(self.cursor());
                 let selected = self.selection();
                 self.tree.toggle();
                 self.project(selected);
@@ -1175,20 +1165,17 @@ impl App {
             }
             KeyCode::Char('p') => {
                 if self.paused.is_some() {
-                    let selected = self.selection();
                     self.paused = None;
-                    self.rank_and_project(selected);
+                    self.rank_and_project();
                 } else if let Some(r) = &self.reading {
                     self.paused = Some((r.data.clone(), r.history.clone()));
                 }
             }
             KeyCode::Char('r') => {
-                let selection = self.selection();
                 self.reversed = !self.reversed;
-                self.rank_and_project(selection);
+                self.rank_and_project();
             }
             KeyCode::Char('s') => {
-                let selection = self.selection();
                 self.reversed = false;
                 self.sort = match self.sort {
                     SortKey::Cpu => SortKey::Mem,
@@ -1199,7 +1186,7 @@ impl App {
                     SortKey::Read => SortKey::Write,
                     _ => SortKey::Cpu,
                 };
-                self.rank_and_project(selection);
+                self.rank_and_project();
             }
             KeyCode::Up | KeyCode::Char('k') => self.move_to(self.cursor().saturating_sub(1)),
             KeyCode::Down | KeyCode::Char('j') => self.move_to(self.cursor().saturating_add(1)),
@@ -1216,9 +1203,8 @@ impl App {
                 if let (Some((_, paused)), Some(current)) = (&self.paused, &mut self.reading) {
                     detail.observe(current, paused);
                 }
-                self.move_to(self.cursor());
+                self.cursor = Some(self.cursor());
                 self.detail_offset = 0;
-                self.hold_until = None;
                 self.focus = Focus::Process(Box::new(detail));
             }
             _ => return false,
