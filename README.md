@@ -8,7 +8,13 @@ Run `stop` to open the interactive dashboard. For a one-time report, run
 
 ## Installation
 
-Requires [Rust](https://rustup.rs/) 1.95 or later.
+Install a prebuilt binary with Homebrew on macOS or Linux:
+
+```sh
+brew install nijaru/tap/stop
+```
+
+Or build from source with [Rust](https://rustup.rs/) 1.95 or later:
 
 ```sh
 cargo install stop-cli --locked
