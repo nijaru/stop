@@ -8,10 +8,7 @@ on:
         required: true
         type: string
 
-permissions:
-  contents: write
-  actions: read
-  id-token: write
+permissions: {}
 
 concurrency:
   group: release
@@ -22,7 +19,19 @@ env:
   VERSION: ${{ inputs.version }}
 
 jobs:
+  binaries:
+    needs: publish
+    permissions:
+      contents: write
+    uses: ./.github/workflows/binaries.yml
+    with:
+      version: ${{ inputs.version }}
+
   publish:
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
     name: Publish to crates.io
     runs-on: ubuntu-latest
     timeout-minutes: 20
