@@ -2456,15 +2456,15 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
         },
     ]);
     timeline.observe(&mut app, sample);
-    // At 52 usable rows each weight unit is four rows with a GPU.
+    // At 44 usable rows, weighted I/O gets seven rows each instead of the minimum six.
     let panel_starts = |app: &App| {
-        draw(app, 120, 54)
+        draw(app, 120, 46)
             .iter()
             .enumerate()
             .filter_map(|(i, line)| line.starts_with('╭').then_some(i))
             .collect::<Vec<_>>()
     };
-    assert_eq!(panel_starts(&app), [1, 13, 25, 37, 45]);
+    assert_eq!(panel_starts(&app), [1, 11, 21, 31, 38]);
     let narrow_overview = draw(&app, 24, 9);
     assert!(
         narrow_overview
@@ -2720,8 +2720,8 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
         &mut app,
         reading(now + Duration::from_secs(7), Some(25.0), procs()),
     );
-    // After GPU expiry, RAM reserves two trace rows; the other 50 split 3:3:2:2.
-    assert_eq!(panel_starts(&app), [1, 16, 33, 43]);
+    // After GPU expiry, RAM reserves two trace rows; the other 42 split 3:3:2:2.
+    assert_eq!(panel_starts(&app), [1, 14, 28, 36]);
     let without = draw(&app, 24, 9);
     assert_eq!(
         without.iter().filter(|row| row.contains("worker")).count(),
