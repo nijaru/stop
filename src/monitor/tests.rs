@@ -915,13 +915,10 @@ fn rewritten_process_title_is_clean_at_every_detail_size() {
             screen.contains("node") && screen.contains("CPU 41.2%") && screen.contains("RAM 20.1"),
             "{screen}"
         );
-        let command = screen
-            .split_once("Command")
-            .unwrap()
-            .1
-            .lines()
-            .nth(1)
-            .unwrap();
+        // Ignore the independent monitoring column beside wide process details.
+        let (before, after) = screen.split_once("Command").unwrap();
+        let column = before.rsplit('\n').next().unwrap().chars().count();
+        let command: String = after.lines().nth(1).unwrap().chars().skip(column).collect();
         assert_eq!(command.trim_matches([' ', '│']), "pi", "{screen}");
     }
     for executable in ["node", "/usr/bin/node"] {
@@ -2459,6 +2456,15 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
         },
     ]);
     timeline.observe(&mut app, sample);
+    // At 52 usable rows each weight unit is four rows with a GPU.
+    let panel_starts = |app: &App| {
+        draw(app, 120, 54)
+            .iter()
+            .enumerate()
+            .filter_map(|(i, line)| line.starts_with('╭').then_some(i))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(panel_starts(&app), [1, 13, 25, 37, 45]);
     let narrow_overview = draw(&app, 24, 9);
     assert!(
         narrow_overview
@@ -2683,13 +2689,13 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
         let mut rest = left.as_str();
         for label in [
             "╭─CPU",
-            "╭─RAM",
-            "Swap",
-            "Cache",
             "╭─GPU",
             "RTX 4090",
             "GPU usage 60%",
             "VRAM 22.0 / 24.0 GiB",
+            "╭─RAM",
+            "Swap",
+            "Cache",
         ] {
             rest = rest
                 .split_once(label)
@@ -2714,6 +2720,8 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
         &mut app,
         reading(now + Duration::from_secs(7), Some(25.0), procs()),
     );
+    // After GPU expiry, RAM reserves two trace rows; the other 50 split 3:3:2:2.
+    assert_eq!(panel_starts(&app), [1, 16, 33, 43]);
     let without = draw(&app, 24, 9);
     assert_eq!(
         without.iter().filter(|row| row.contains("worker")).count(),

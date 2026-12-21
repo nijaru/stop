@@ -22,15 +22,18 @@ pub(super) fn expanded(frame: &mut Frame, area: Rect, app: &App, color: bool) {
     let host = app.reading.as_ref().map(|r| &r.host);
     let plots = super::host::split(frame, area, host);
     let (cpu, ram) = if area.width >= 74 && area.height >= 22 {
-        let (mut system, _, traffic) = across(plots, (plots.width - 2) / 2, 2);
+        let (system, _, traffic) = across(plots, (plots.width - 2) / 2, 2);
         super::io_histories(frame, traffic, app, color);
         if let Some(gpu) = super::gpu::busiest(app) {
-            let (upper, graphics) = top(system, system.height - system.height / 3);
-            system = upper;
+            let third = system.height / 3;
+            let (cpu, rest) = top(system, (system.height - third) / 2);
+            let (graphics, ram) = top(rest, third);
             let graphics = super::desktop_panel(frame, graphics);
             super::gpu::dashboard(frame, graphics, app, gpu, color);
+            (cpu, ram)
+        } else {
+            top(system, system.height / 2)
         }
-        top(system, system.height / 2)
     } else if plots.width >= 64 && plots.width / 2 >= plots.height {
         let (left, _, right) = across(plots, (plots.width - 2) / 2, 2);
         (left, right)

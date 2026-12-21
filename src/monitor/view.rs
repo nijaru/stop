@@ -219,21 +219,24 @@ fn monitoring(frame: &mut Frame, rail: Rect, app: &App, color: bool) {
     let capacity = filesystems::primary(app);
     let mount = u16::from(capacity.is_some());
     let histories = rail.height >= count * 6 + 12 + mount;
-    let budget = rail.height - mount - if histories { 12 } else { 2 };
+    let budget = rail.height - mount;
+    let minimum_io = if histories { 12 } else { 2 };
     let traces = [Metric::Swap, Metric::Cache]
         .into_iter()
         .filter(|metric| app.peaks(*metric, 1).iter().any(Option::is_some))
         .count() as u16;
-    // Grow the main plots together, reserving one row per available RAM
-    // trace first. Beyond the preferred size, share space with I/O as well.
-    let trace_rows = budget.saturating_sub(7 * count).min(traces);
-    let surplus = budget.saturating_sub(10 * count + trace_rows);
-    let io_extra = if histories {
-        surplus / (count + 2) * 2
+    // Reserve RAM traces and filesystem capacity outside the weighted split.
+    // Each system panel gets three shares, each I/O panel two (at least six rows).
+    let trace_rows = budget.saturating_sub(minimum_io + 7 * count).min(traces);
+    let available = budget - trace_rows;
+    let io = if histories {
+        let shares = u32::from(3 * count + 4);
+        let rows = (u32::from(available) * 4 + shares / 2) / shares;
+        minimum_io.max(rows as u16)
     } else {
-        0
+        minimum_io
     };
-    let main = budget - trace_rows - io_extra;
+    let main = available - io;
     let base = main / count;
     let remainder = main % count;
     let (cpu, rest) = top(rail, base + u16::from(remainder > 0));
