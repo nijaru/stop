@@ -686,93 +686,83 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, scrollable: bool) {
         };
         title(frame, area, &label, hint, BOLD);
         return;
-    } else if !app.at_overview() {
-        let (action, related) = match &app.focus {
-            Focus::Filesystems { .. } => ("↑↓ select  f I/O", ""),
-            Focus::Activity(focus) => match focus.series().resource() {
-                Resource::Disk if width >= 44 => ("↑↓ select  a all  f capacity", "n net"),
-                Resource::Disk => ("↑↓ a all f space", "n net"),
-                Resource::Network => ("↑↓ select  a all", "d disk"),
-            },
-            Focus::Graphs => ("", "c CPUs  v GPU"),
-            Focus::Cpus { .. } => ("", "g graphs  v GPU"),
-            Focus::Gpu { .. } => ("", "g graphs  c CPUs"),
-            _ => ("", ""),
-        };
-        let action = if action.is_empty() && scrollable {
-            "↑↓ scroll"
-        } else {
-            action
-        };
-        let back = if action.width() + 10 <= width {
-            "b back  ?"
-        } else {
-            "b ?"
-        };
-        let mut hints = action.to_owned();
-        if !related.is_empty() {
-            for options in [format!("{related}  h span"), "h span".into()] {
-                let label = format!("{action}  {options}");
-                if label.trim_start().width() + back.width() < width {
-                    hints = label.trim_start().to_owned();
-                    break;
-                }
-            }
-        }
-        title(frame, area, &hints, back, MUTED);
-        return;
-    } else if app.follow_failed() {
+    }
+
+    if app.at_overview() && app.follow_failed() {
         title(frame, area, "F: ID unverified", "? q", MUTED);
         return;
-    } else if !app.filter.is_empty() {
-        let hint = if width < 32 {
-            "Esc clear  ?"
-        } else {
-            "Esc clear  ? help"
-        };
-        let label = fit(&format!("/{}", safe(&app.filter)), width - hint.width() - 1);
-        title(frame, area, &label, hint, BOLD);
-        return;
     }
-    let mut hints = if app.tree.enabled {
-        "←→ fold  t list"
-    } else {
-        "↑↓"
-    }
-    .to_owned();
-    let end = match width {
-        44.. => "? help  q quit",
-        30.. => "? help q",
-        _ => "? q",
+
+    // Reserve the same view keys everywhere before expanding local actions.
+    let overview = app.at_overview();
+    let end = match (overview, width) {
+        (true, 44..) => "? help  q quit",
+        (true, 30..) => "? help q",
+        (true, _) => "? q",
+        (false, 35..) => "b/q back  ? help",
+        (false, _) => "b/q ?",
     };
-    let mut add = |options: &[&str]| {
-        for hint in options {
-            if hints.width() + hint.width() + end.width() + 3 <= width {
+    let available = width - end.width() - 1;
+    let gpu = overview && gpu::busiest(app).is_some();
+    let compact = if gpu {
+        "g c v GPU d n h"
+    } else {
+        "g c v d n h"
+    };
+    let budget = available - compact.width() - 1;
+    let actions: &[&str] = match &app.focus {
+        Focus::Filesystems { .. } => &["↑↓ select  f I/O", "↑↓ f I/O", "↑↓ f"],
+        Focus::Activity(focus) => match focus.series().resource() {
+            Resource::Disk => &["↑↓ select  a all  f capacity", "↑↓ a all f space", "↑↓ a f"],
+            Resource::Network => &["↑↓ select  a all", "↑↓ a all", "↑↓ a"],
+        },
+        Focus::Overview if !app.filter.is_empty() => &["Esc clear", "Esc"],
+        Focus::Overview if app.tree.enabled => {
+            &["←→ fold  t list  / f  ↵", "←→ t / f ↵", "←→ t ↵", "t ↵"]
+        }
+        Focus::Overview => &["↑↓  / f find  ↵ info", "↑↓ / f ↵", "/ f ↵", "f ↵"],
+        _ if scrollable => &["↑↓ scroll", "↑↓"],
+        _ => &[""],
+    };
+    let mut hints = actions
+        .iter()
+        .copied()
+        .find(|a| a.width() <= budget)
+        .unwrap_or_default()
+        .to_owned();
+    if overview && !app.filter.is_empty() {
+        let space = (budget - hints.width()).min(24);
+        if space >= 4 {
+            hints = format!(
+                "{} {}",
+                fit(&format!("/{}", safe(&app.filter)), space - 1),
+                hints
+            );
+        }
+    }
+    let views = [
+        "g graphs  c CPUs  v GPU  d disk  n net  h span",
+        "g graphs c CPUs v GPU d disk n net h span",
+        "g c v GPU d n h span",
+        compact,
+    ]
+    .into_iter()
+    .find(|v| hints.width() + v.width() < available)
+    .unwrap_or(compact);
+    if overview {
+        for action in ["s sort", "r reverse", "p pause", "F follow", "t tree"] {
+            if action == "t tree" && app.tree.enabled {
+                continue;
+            }
+            if hints.width() + action.width() + views.width() + 3 <= available {
                 hints.push_str("  ");
-                hints.push_str(hint);
-                break;
+                hints.push_str(action);
             }
         }
-    };
-    let gpu = gpu::busiest(app).is_some();
-    if gpu && width < 36 {
-        add(&["/ f"]);
-        add(&["↵"]);
-    } else {
-        add(&["/ f find", "/ f"]);
-        add(&["↵ info", "↵"]);
     }
-    if gpu {
-        add(&["v GPU"]);
+    if !hints.is_empty() {
+        hints.push(' ');
     }
-    add(&["s sort"]);
-    add(&["F follow"]);
-    if !app.tree.enabled {
-        add(&["t tree"]);
-    }
-    add(&["g graphs"]);
-    add(&["c CPUs"]);
-    add(&["d disk"]);
-    add(&["n net"]);
+    hints.push_str(views);
     title(frame, area, &hints, end, MUTED);
 }

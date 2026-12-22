@@ -1282,6 +1282,32 @@ fn process_detail_shows_cpu_and_ram_history_when_there_is_room() {
 }
 
 #[test]
+fn view_keys_stay_visible_across_pages_and_widths() {
+    for sequence in ["", "g", "c", "v", "d", "df", "n", "t"] {
+        let mut app = App::default();
+        for c in sequence.chars() {
+            key(&mut app, KeyCode::Char(c));
+        }
+        for width in [24, 32, 35, 45, 120] {
+            let rows = draw(&app, width, 16);
+            let footer = rows.last().unwrap();
+            for shortcut in ["g", "c", "v", "d", "n", "h", "?"] {
+                assert!(
+                    footer.split_whitespace().any(|s| s == shortcut),
+                    "{sequence}: {footer}"
+                );
+            }
+            if sequence == "d" {
+                assert!(
+                    footer.contains("↑↓") && footer.contains("a ") && footer.contains("f "),
+                    "{footer}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn overview_footer_keeps_quit_whole_across_spacing_changes() {
     let app = App::default();
     for width in [24, 37, 38, 45, 90, 91, 101, 102] {
