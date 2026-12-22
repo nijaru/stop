@@ -689,101 +689,118 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, scrollable: bool) {
     }
 
     if app.at_overview() && app.follow_failed() {
-        title(frame, area, "F: ID unverified", "? q", MUTED);
+        title(frame, area, "F: ID unverified", "? keys", MUTED);
         return;
     }
 
-    let overview = app.at_overview();
-    let end = match (overview, width) {
-        (true, 44..) => "? help  q quit",
-        (true, 30..) => "? help q",
-        (true, _) => "? q",
-        (false, 35..) => "b/q back  ? help",
-        (false, _) => "b/q ?",
-    };
-    let room = width - end.width() - 1;
-    let scroll: &[&str] = if scrollable {
-        &["↑↓ scroll", "↑↓"]
+    // Help lists every binding. Here, spend space on complete, actionable
+    // hints in priority order, never on a row of unexplained keys.
+    let filtered = app.at_overview() && !app.filter.is_empty();
+    let end = if filtered {
+        "? keys"
+    } else if app.at_overview() {
+        "? keys · q quit"
     } else {
-        &[""]
+        "? keys · q back"
     };
-    let (active, actions): (_, &[&str]) = match &app.focus {
-        Focus::Overview if app.tree.enabled => (None, &["←→ fold  / f  ↵", "←→ / ↵"]),
-        Focus::Overview => (None, &["↑↓ / f find ↵ info", "↑↓ / f ↵", "/ f ↵"]),
-        Focus::Filesystems { .. } => (Some('d'), &["↑↓ select  f I/O", "↑↓ f I/O", "↑↓ f"]),
+    let mut room = width - end.width() - 1;
+    let mut line = Line::default();
+    if filtered {
+        let query = format!("/{}", safe(&app.filter));
+        let label = fit_name(&query, (room - " · Esc clear".width()).max(7))
+            .trim_end()
+            .to_owned();
+        room -= label.width();
+        line.push_span(Span::styled(label, BOLD));
+    }
+    let active = match &app.focus {
+        Focus::Graphs => "g",
+        Focus::Cpus { .. } => "c",
+        Focus::Gpu { .. } => "v",
+        Focus::Filesystems { .. } => "d",
         Focus::Activity(focus) => match focus.series().resource() {
-            Resource::Disk => (
-                Some('d'),
-                &["↑↓ select  a all  f capacity", "↑↓ a all f space", "↑↓ a f"],
-            ),
-            Resource::Network => (Some('n'), &["↑↓ select  a all", "↑↓ a"]),
+            Resource::Disk => "d",
+            Resource::Network => "n",
         },
-        Focus::Graphs => (Some('g'), &[""]),
-        Focus::Cpus { .. } => (Some('c'), scroll),
-        Focus::Gpu { .. } => (Some('v'), scroll),
-        Focus::Process(_) => (None, scroll),
+        _ => "",
     };
-
-    // Reserve the shortest key groups before expanding any descriptions.
-    let process = if overview { "srpFt " } else { "" };
-    let filtered = overview && !app.filter.is_empty();
-    let query = filtered.then(|| format!("/{}", safe(&app.filter)));
-    let shortest = query.as_deref().unwrap_or(actions.last().unwrap());
-    let views = fitting(
-        &[
-            "g graphs c CPUs v GPU d disk n net h span",
-            "g c v GPU d n h span",
-            "g c v GPU d n h",
-            "g c v d n h",
-            "gcvdnh",
-        ],
-        (room - process.len()).saturating_sub(shortest.width() + 1),
-    );
-    let budget = room - process.len() - views.len() - 1;
-    let local = if let Some(query) = query {
-        let clear = if budget >= query.width() + 10 {
-            " Esc clear"
+    let mut hint = |key: &'static str, action: &'static str| {
+        let separator = if line.spans.is_empty() { "" } else { " · " };
+        let cost = separator.width() + key.width() + 1 + action.width();
+        if cost > room {
+            return;
+        }
+        room -= cost;
+        let style = if key == active {
+            BOLD.add_modifier(Modifier::REVERSED)
         } else {
-            ""
+            BOLD
         };
-        format!("{}{clear}", fit_name(&query, budget).trim_end())
-    } else {
-        fitting(actions, budget).to_owned()
+        line.push_span(Span::styled(separator, MUTED));
+        line.push_span(Span::styled(key, style));
+        line.push_span(Span::styled(format!(" {action}"), MUTED));
     };
-    let mut spans = Vec::new();
-    let mut remaining = room;
-    if !local.is_empty() {
-        remaining -= local.width() + 1;
-        spans.push(Span::styled(local, if filtered { BOLD } else { MUTED }));
-        spans.push(Span::raw(" "));
+    match &app.focus {
+        Focus::Overview => {
+            if filtered {
+                hint("Esc", "clear");
+            }
+            hint("/", "find");
+            hint("↵", "info");
+            if app.tree.enabled {
+                hint("←→", "fold");
+            }
+            hint("s", "sort");
+            hint(
+                "p",
+                if app.paused.is_some() {
+                    "resume"
+                } else {
+                    "pause"
+                },
+            );
+            hint("t", if app.tree.enabled { "list" } else { "tree" });
+            hint(
+                "F",
+                if app.following.is_some() {
+                    "unfollow"
+                } else {
+                    "follow"
+                },
+            );
+            hint("r", "reverse");
+        }
+        Focus::Filesystems { .. } => {
+            hint("f", "I/O");
+            hint("↑↓", "select");
+        }
+        Focus::Activity(_) => {
+            if active == "d" {
+                hint("f", "space");
+            }
+            hint("↑↓", "select");
+        }
+        _ if scrollable => hint("↑↓", "scroll"),
+        _ => {}
     }
-    if overview {
-        let full = if app.tree.enabled {
-            "s sort r reverse p pause F follow t list "
-        } else {
-            "s sort r reverse p pause F follow t tree "
-        };
-        let keys = fitting(&[full, "s r p F t ", process], remaining - views.len());
-        spans.push(Span::styled(keys, MUTED));
+    let views = [
+        ("g", "graphs"),
+        ("c", "CPUs"),
+        ("v", "GPU"),
+        ("d", "disk"),
+        ("n", "net"),
+        ("h", "span"),
+    ];
+    if let Some((key, name)) = views.iter().find(|(key, _)| *key == active) {
+        hint(key, name);
     }
-    // Each shortcut precedes the first occurrence of that letter in a label.
-    if let Some(index) = active.and_then(|key| views.find(key)) {
-        spans.push(Span::styled(&views[..index], BOLD));
-        spans.push(Span::styled(
-            &views[index..index + 1],
-            BOLD.add_modifier(Modifier::REVERSED),
-        ));
-        spans.push(Span::styled(&views[index + 1..], BOLD));
-    } else {
-        spans.push(Span::styled(views, BOLD));
+    if matches!(app.focus, Focus::Activity(_)) {
+        hint("a", "all");
     }
-    title_line(frame, area, Line::from(spans), end);
-}
-
-fn fitting<'a>(options: &[&'a str], budget: usize) -> &'a str {
-    options
-        .iter()
-        .copied()
-        .find(|s| s.width() <= budget)
-        .unwrap_or_else(|| options.last().unwrap())
+    for (key, name) in views {
+        if key != active {
+            hint(key, name);
+        }
+    }
+    title_line(frame, area, line, end);
 }

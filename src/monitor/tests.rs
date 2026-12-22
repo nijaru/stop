@@ -1282,35 +1282,41 @@ fn process_detail_shows_cpu_and_ram_history_when_there_is_room() {
 }
 
 #[test]
-fn view_keys_stay_visible_across_pages_and_widths() {
+fn footer_only_shows_labeled_shortcuts() {
     for sequence in ["", "g", "c", "v", "d", "df", "n", "t"] {
         let mut app = App::default();
         for c in sequence.chars() {
             key(&mut app, KeyCode::Char(c));
         }
-        for width in [24, 32, 35, 45, 120] {
+        for width in [24, 32, 45, 80, 110, 140] {
             let rows = draw(&app, width, 16);
             let footer = rows.last().unwrap();
-            for shortcut in ["g", "c", "v", "d", "n", "h", "?"] {
-                assert!(
-                    footer
-                        .split_whitespace()
-                        .any(|s| s == shortcut || (s == "gcvdnh" && s.contains(shortcut))),
-                    "{sequence}: {footer}"
-                );
+            let (actions, end) = footer.split_once("? keys").unwrap();
+            assert_eq!(
+                end,
+                if app.at_overview() {
+                    " · q quit"
+                } else {
+                    " · q back"
+                }
+            );
+            for pair in actions.trim().split(" · ") {
+                let (key, action) = pair.split_once(' ').unwrap_or_else(|| panic!("{footer}"));
+                assert!(key.chars().count() <= 2 && action.len() >= 3, "{footer}");
             }
-            if sequence == "d" {
+            if width == 110 && sequence.is_empty() {
                 assert!(
-                    footer.contains("↑↓") && footer.contains("a ") && footer.contains("f "),
+                    footer.contains("s sort · p pause · t tree · F follow · r reverse"),
                     "{footer}"
                 );
+                assert!(!footer.contains("         "), "{footer}");
             }
         }
     }
 }
 
 #[test]
-fn filtered_overview_keeps_query_and_process_keys_at_keyboard_height() {
+fn filtered_overview_keeps_query_at_keyboard_height() {
     let mut app = App::default();
     for c in "/worker".chars() {
         key(&mut app, KeyCode::Char(c));
@@ -1319,12 +1325,12 @@ fn filtered_overview_keeps_query_and_process_keys_at_keyboard_height() {
     for width in [24, 32, 45, 120] {
         let rows = draw(&app, width, 4);
         let footer = rows.last().unwrap();
-        assert!(footer.starts_with("/worker"), "{footer}");
-        for key in ["s", "r", "p", "F", "t"] {
-            assert!(
-                footer.contains("srpFt") || footer.split_whitespace().any(|s| s == key),
-                "{footer}"
-            );
+        assert!(
+            footer.starts_with("/worker") && footer.ends_with("? keys"),
+            "{footer}"
+        );
+        if width >= 32 {
+            assert!(footer.contains("Esc clear"), "{footer}");
         }
     }
 }
@@ -1334,7 +1340,7 @@ fn active_view_key_is_highlighted_without_color() {
     let mut app = App::default();
     for c in ['g', 'c', 'v', 'd', 'f', 'n'] {
         key(&mut app, KeyCode::Char(c));
-        for width in [24, 120] {
+        for width in [45, 120] {
             let mut term = Terminal::new(TestBackend::new(width, 16)).unwrap();
             term.draw(|frame| {
                 super::view::render(frame, &app, false);
@@ -1357,9 +1363,8 @@ fn overview_footer_keeps_quit_whole_across_spacing_changes() {
     for width in [24, 37, 38, 45, 90, 91, 101, 102] {
         let rows = draw(&app, width, 9);
         let footer = rows.last().unwrap().trim_end();
-        assert!(footer.contains("/ f"), "{footer}");
         assert!(
-            footer.ends_with(" q") || footer.ends_with(" q quit"),
+            footer.starts_with("/ find") && footer.ends_with("? keys · q quit"),
             "{footer}"
         );
     }
@@ -1503,10 +1508,10 @@ fn both_graphs_and_process_rows_fit_on_a_phone_sized_terminal() {
             .count()
     };
     assert_eq!(rows(&screen), 6);
-    assert!(screen[15].contains("? help q"));
+    assert!(screen[15].contains("? keys · q quit"));
     assert_eq!(rows(&draw(&app, 30, 13)), 3);
     let compact = draw(&app, 24, 9);
-    assert!(compact[8].contains("? q"));
+    assert!(compact[8].contains("? keys · q quit"));
     assert!(
         compact[1].contains("CPU") && compact[2].contains("RAM"),
         "{compact:?}"
@@ -2089,7 +2094,7 @@ fn gpu_sparkline_keeps_its_columns_when_usage_changes() {
             .position(|row| row.starts_with("GPU"))
             .unwrap();
         let row = &screen[meter_row];
-        assert!(screen.last().unwrap().contains("v GPU") && !row.contains("VRAM"));
+        assert!(!row.contains("VRAM"));
         let memory = &screen[meter_row + 1];
         assert!(memory.starts_with("Shared RAM 1.0G  0.23W") && memory.contains("Apple M3 Max"));
         let first = row.chars().position(braille);
@@ -2559,15 +2564,7 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
             .position(|row| row.starts_with("VRAM 22.0 / 24.0 GiB"))
             .unwrap();
         assert!(memory > gpu);
-        let footer = overview.last().unwrap();
-        let gpu_key = if width < 30 {
-            "gcvdnh"
-        } else if width < 36 {
-            "g c v"
-        } else {
-            "v GPU"
-        };
-        assert!(footer.contains(gpu_key) && footer.contains('↵'), "{footer}");
+        assert!(overview.last().unwrap().contains("? keys"));
         for label in ["Disk", "Net", "worker"] {
             assert!(
                 overview.iter().any(|row| row.contains(label)),
