@@ -1293,7 +1293,9 @@ fn view_keys_stay_visible_across_pages_and_widths() {
             let footer = rows.last().unwrap();
             for shortcut in ["g", "c", "v", "d", "n", "h", "?"] {
                 assert!(
-                    footer.split_whitespace().any(|s| s == shortcut),
+                    footer
+                        .split_whitespace()
+                        .any(|s| s == shortcut || (s == "gcvdnh" && s.contains(shortcut))),
                     "{sequence}: {footer}"
                 );
             }
@@ -1303,6 +1305,48 @@ fn view_keys_stay_visible_across_pages_and_widths() {
                     "{footer}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn filtered_overview_keeps_query_and_process_keys_at_keyboard_height() {
+    let mut app = App::default();
+    for c in "/worker".chars() {
+        key(&mut app, KeyCode::Char(c));
+    }
+    key(&mut app, KeyCode::Enter);
+    for width in [24, 32, 45, 120] {
+        let rows = draw(&app, width, 4);
+        let footer = rows.last().unwrap();
+        assert!(footer.starts_with("/worker"), "{footer}");
+        for key in ["s", "r", "p", "F", "t"] {
+            assert!(
+                footer.contains("srpFt") || footer.split_whitespace().any(|s| s == key),
+                "{footer}"
+            );
+        }
+    }
+}
+
+#[test]
+fn active_view_key_is_highlighted_without_color() {
+    let mut app = App::default();
+    for c in ['g', 'c', 'v', 'd', 'f', 'n'] {
+        key(&mut app, KeyCode::Char(c));
+        for width in [24, 120] {
+            let mut term = Terminal::new(TestBackend::new(width, 16)).unwrap();
+            term.draw(|frame| {
+                super::view::render(frame, &app, false);
+            })
+            .unwrap();
+            let buf = term.backend().buffer();
+            let highlighted: String = (0..width)
+                .map(|x| &buf[(x, 15)])
+                .filter(|cell| cell.modifier.contains(ratatui::style::Modifier::REVERSED))
+                .map(|cell| cell.symbol())
+                .collect();
+            assert_eq!(highlighted, if c == 'f' { 'd' } else { c }.to_string());
         }
     }
 }
@@ -2516,7 +2560,14 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
             .unwrap();
         assert!(memory > gpu);
         let footer = overview.last().unwrap();
-        assert!(footer.contains("v GPU") && footer.contains('↵'), "{footer}");
+        let gpu_key = if width < 30 {
+            "gcvdnh"
+        } else if width < 36 {
+            "g c v"
+        } else {
+            "v GPU"
+        };
+        assert!(footer.contains(gpu_key) && footer.contains('↵'), "{footer}");
         for label in ["Disk", "Net", "worker"] {
             assert!(
                 overview.iter().any(|row| row.contains(label)),

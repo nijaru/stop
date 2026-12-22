@@ -693,7 +693,6 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, scrollable: bool) {
         return;
     }
 
-    // Reserve the same view keys everywhere before expanding local actions.
     let overview = app.at_overview();
     let end = match (overview, width) {
         (true, 44..) => "? help  q quit",
@@ -702,67 +701,89 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, scrollable: bool) {
         (false, 35..) => "b/q back  ? help",
         (false, _) => "b/q ?",
     };
-    let available = width - end.width() - 1;
-    let gpu = overview && gpu::busiest(app).is_some();
-    let compact = if gpu {
-        "g c v GPU d n h"
+    let room = width - end.width() - 1;
+    let scroll: &[&str] = if scrollable {
+        &["↑↓ scroll", "↑↓"]
     } else {
-        "g c v d n h"
+        &[""]
     };
-    let budget = available - compact.width() - 1;
-    let actions: &[&str] = match &app.focus {
-        Focus::Filesystems { .. } => &["↑↓ select  f I/O", "↑↓ f I/O", "↑↓ f"],
+    let (active, actions): (_, &[&str]) = match &app.focus {
+        Focus::Overview if app.tree.enabled => (None, &["←→ fold  / f  ↵", "←→ / ↵"]),
+        Focus::Overview => (None, &["↑↓ / f find ↵ info", "↑↓ / f ↵", "/ f ↵"]),
+        Focus::Filesystems { .. } => (Some('d'), &["↑↓ select  f I/O", "↑↓ f I/O", "↑↓ f"]),
         Focus::Activity(focus) => match focus.series().resource() {
-            Resource::Disk => &["↑↓ select  a all  f capacity", "↑↓ a all f space", "↑↓ a f"],
-            Resource::Network => &["↑↓ select  a all", "↑↓ a all", "↑↓ a"],
+            Resource::Disk => (
+                Some('d'),
+                &["↑↓ select  a all  f capacity", "↑↓ a all f space", "↑↓ a f"],
+            ),
+            Resource::Network => (Some('n'), &["↑↓ select  a all", "↑↓ a"]),
         },
-        Focus::Overview if !app.filter.is_empty() => &["Esc clear", "Esc"],
-        Focus::Overview if app.tree.enabled => {
-            &["←→ fold  t list  / f  ↵", "←→ t / f ↵", "←→ t ↵", "t ↵"]
-        }
-        Focus::Overview => &["↑↓  / f find  ↵ info", "↑↓ / f ↵", "/ f ↵", "f ↵"],
-        _ if scrollable => &["↑↓ scroll", "↑↓"],
-        _ => &[""],
+        Focus::Graphs => (Some('g'), &[""]),
+        Focus::Cpus { .. } => (Some('c'), scroll),
+        Focus::Gpu { .. } => (Some('v'), scroll),
+        Focus::Process(_) => (None, scroll),
     };
-    let mut hints = actions
+
+    // Reserve the shortest key groups before expanding any descriptions.
+    let process = if overview { "srpFt " } else { "" };
+    let filtered = overview && !app.filter.is_empty();
+    let query = filtered.then(|| format!("/{}", safe(&app.filter)));
+    let shortest = query.as_deref().unwrap_or(actions.last().unwrap());
+    let views = fitting(
+        &[
+            "g graphs c CPUs v GPU d disk n net h span",
+            "g c v GPU d n h span",
+            "g c v GPU d n h",
+            "g c v d n h",
+            "gcvdnh",
+        ],
+        (room - process.len()).saturating_sub(shortest.width() + 1),
+    );
+    let budget = room - process.len() - views.len() - 1;
+    let local = if let Some(query) = query {
+        let clear = if budget >= query.width() + 10 {
+            " Esc clear"
+        } else {
+            ""
+        };
+        format!("{}{clear}", fit_name(&query, budget).trim_end())
+    } else {
+        fitting(actions, budget).to_owned()
+    };
+    let mut spans = Vec::new();
+    let mut remaining = room;
+    if !local.is_empty() {
+        remaining -= local.width() + 1;
+        spans.push(Span::styled(local, if filtered { BOLD } else { MUTED }));
+        spans.push(Span::raw(" "));
+    }
+    if overview {
+        let full = if app.tree.enabled {
+            "s sort r reverse p pause F follow t list "
+        } else {
+            "s sort r reverse p pause F follow t tree "
+        };
+        let keys = fitting(&[full, "s r p F t ", process], remaining - views.len());
+        spans.push(Span::styled(keys, MUTED));
+    }
+    // Each shortcut precedes the first occurrence of that letter in a label.
+    if let Some(index) = active.and_then(|key| views.find(key)) {
+        spans.push(Span::styled(&views[..index], BOLD));
+        spans.push(Span::styled(
+            &views[index..index + 1],
+            BOLD.add_modifier(Modifier::REVERSED),
+        ));
+        spans.push(Span::styled(&views[index + 1..], BOLD));
+    } else {
+        spans.push(Span::styled(views, BOLD));
+    }
+    title_line(frame, area, Line::from(spans), end);
+}
+
+fn fitting<'a>(options: &[&'a str], budget: usize) -> &'a str {
+    options
         .iter()
         .copied()
-        .find(|a| a.width() <= budget)
-        .unwrap_or_default()
-        .to_owned();
-    if overview && !app.filter.is_empty() {
-        let space = (budget - hints.width()).min(24);
-        if space >= 4 {
-            hints = format!(
-                "{} {}",
-                fit(&format!("/{}", safe(&app.filter)), space - 1),
-                hints
-            );
-        }
-    }
-    let views = [
-        "g graphs  c CPUs  v GPU  d disk  n net  h span",
-        "g graphs c CPUs v GPU d disk n net h span",
-        "g c v GPU d n h span",
-        compact,
-    ]
-    .into_iter()
-    .find(|v| hints.width() + v.width() < available)
-    .unwrap_or(compact);
-    if overview {
-        for action in ["s sort", "r reverse", "p pause", "F follow", "t tree"] {
-            if action == "t tree" && app.tree.enabled {
-                continue;
-            }
-            if hints.width() + action.width() + views.width() + 3 <= available {
-                hints.push_str("  ");
-                hints.push_str(action);
-            }
-        }
-    }
-    if !hints.is_empty() {
-        hints.push(' ');
-    }
-    hints.push_str(views);
-    title(frame, area, &hints, end, MUTED);
+        .find(|s| s.width() <= budget)
+        .unwrap_or_else(|| options.last().unwrap())
 }
