@@ -707,9 +707,7 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, scrollable: bool) {
     let mut line = Line::default();
     if filtered {
         let query = format!("/{}", safe(&app.filter));
-        let label = fit_name(&query, room - " · Esc clear".width())
-            .trim_end()
-            .to_owned();
+        let label = fit_name(&query, room).trim_end().to_owned();
         room -= label.width();
         line.push_span(Span::styled(label, BOLD));
     }

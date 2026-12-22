@@ -1326,17 +1326,10 @@ fn filtered_overview_keeps_query_at_keyboard_height() {
         let rows = draw(&app, width, 4);
         let footer = rows.last().unwrap();
         assert!(
-            footer.contains(" · Esc clear") && footer.ends_with("? keys"),
+            footer.starts_with("/worker") && footer.ends_with("? keys"),
             "{footer}"
         );
-        if width < 26 {
-            assert!(
-                footer.starts_with("/w") && footer.contains("…er"),
-                "{footer}"
-            );
-        } else {
-            assert!(footer.starts_with("/worker"), "{footer}");
-        }
+        assert_eq!(footer.contains(" · Esc clear"), width >= 26, "{footer}");
     }
 }
 
