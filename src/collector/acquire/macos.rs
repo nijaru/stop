@@ -135,8 +135,10 @@ fn timebase_to_ms() -> Option<f64> {
     let mut info = libc::mach_timebase_info { numer: 0, denom: 0 };
     // SAFETY: info is valid writable storage of the SDK-defined layout.
     let result = unsafe { libc::mach_timebase_info(&mut info) };
-    (result == libc::KERN_SUCCESS && info.numer > 0 && info.denom > 0)
-        .then(|| (info.numer as f64 / info.denom as f64) / 1_000_000.)
+    if result != libc::KERN_SUCCESS || info.numer == 0 || info.denom == 0 {
+        return None;
+    }
+    Some((info.numer as f64 / info.denom as f64) / 1_000_000.)
 }
 
 pub(super) fn task_info(pid: u32) -> Option<libc::proc_taskinfo> {

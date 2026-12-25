@@ -255,8 +255,10 @@ impl History {
             })
             .unzip();
         // Use each sample's capacity: macOS can grow swap during the window.
-        let percent =
-            |used: u64, total: u64| (total > 0).then(|| 100. * used as f32 / total as f32);
+        let percent = |used: u64, total: u64| match total {
+            0 => None,
+            _ => Some(100. * used as f32 / total as f32),
+        };
         self.append(
             Arc::new(Point {
                 cache: memory
