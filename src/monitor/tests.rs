@@ -1338,7 +1338,7 @@ fn active_view_key_is_highlighted_without_color() {
     let mut app = App::default();
     for c in ['g', 'c', 'v', 'd', 'f', 'n'] {
         key(&mut app, KeyCode::Char(c));
-        for width in [45, 120] {
+        for width in [45, 60, 120] {
             let mut term = Terminal::new(TestBackend::new(width, 16)).unwrap();
             term.draw(|frame| {
                 super::view::render(frame, &app, false);
@@ -1351,6 +1351,13 @@ fn active_view_key_is_highlighted_without_color() {
                 .map(|cell| cell.symbol())
                 .collect();
             assert_eq!(highlighted, if c == 'f' { 'd' } else { c }.to_string());
+            let footer: String = (0..width).map(|x| buf[(x, 15)].symbol()).collect();
+            let views = ["g graphs", "c CPUs", "v GPU", "d disk", "n net", "h span"];
+            let visible: Vec<_> = views.into_iter().filter(|v| footer.contains(v)).collect();
+            assert!(footer.contains(&visible.join(" · ")), "{footer}");
+            if width == 120 {
+                assert_eq!(visible, views);
+            }
         }
     }
 }

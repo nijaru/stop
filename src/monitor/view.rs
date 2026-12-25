@@ -722,21 +722,18 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, scrollable: bool) {
         },
         _ => "",
     };
+    let mut hints = Vec::new();
     let mut hint = |key: &'static str, action: &'static str| {
-        let separator = if line.spans.is_empty() { "" } else { " · " };
-        let cost = separator.width() + key.width() + 1 + action.width();
-        if cost > room {
-            return;
-        }
-        room -= cost;
-        let style = if key == active {
-            BOLD.add_modifier(Modifier::REVERSED)
+        let separator = if line.spans.is_empty() && hints.is_empty() {
+            0
         } else {
-            BOLD
+            3
         };
-        line.push_span(Span::styled(separator, MUTED));
-        line.push_span(Span::styled(key, style));
-        line.push_span(Span::styled(format!(" {action}"), MUTED));
+        let cost = separator + key.width() + 1 + action.width();
+        if cost <= room {
+            room -= cost;
+            hints.push((key, action));
+        }
     };
     match &app.focus {
         Focus::Overview => {
@@ -799,6 +796,20 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, scrollable: bool) {
         if key != active {
             hint(key, name);
         }
+    }
+    // Give the active view first claim on space, not first position.
+    hints.sort_by_key(|(key, _)| views.iter().position(|(view, _)| view == key));
+    for (key, action) in hints {
+        if !line.spans.is_empty() {
+            line.push_span(Span::styled(" · ", MUTED));
+        }
+        let style = if key == active {
+            BOLD.add_modifier(Modifier::REVERSED)
+        } else {
+            BOLD
+        };
+        line.push_span(Span::styled(key, style));
+        line.push_span(Span::styled(format!(" {action}"), MUTED));
     }
     title_line(frame, area, line, end);
 }
