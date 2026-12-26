@@ -37,7 +37,7 @@ pub fn run(
     output_args: &OutputArgs,
     cancel: &Cancellation,
 ) -> Result<Outcome, StopError> {
-    let window = collection.cpu;
+    let window = collection.cpu.map(|window| window.0);
     if let Some(port) = args.port {
         let data = collector::collect(
             Request {
@@ -55,7 +55,7 @@ pub fn run(
         } else {
             &[]
         };
-        let report = ports::inspect(port, candidates)?;
+        let report = ports::inspect(port.get(), candidates)?;
         let envelope = PortInspectReport {
             schema_version: crate::model::SCHEMA_VERSION,
             scope_id: &data.metadata.scope_id,
@@ -81,7 +81,7 @@ pub fn run(
         .name
         .as_deref()
         .or(args.target.as_deref())
-        .expect("clap requires one inspect selector");
+        .expect("CLI validation requires one inspect selector");
     let request = Request {
         pid: (!explicit).then(|| parse_pid(target)).flatten(),
         name: if explicit || parse_pid(target).is_none() {

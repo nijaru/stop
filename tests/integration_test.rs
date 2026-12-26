@@ -97,10 +97,7 @@ fn usage_errors_keep_layout_and_escape_input() {
     assert!(output.stdout.is_empty());
     let text = String::from_utf8(output.stderr).unwrap();
     assert!(text.starts_with("error: unexpected argument"));
-    assert!(
-        text.contains("\n\nUsage: stop list [OPTIONS]\n\n"),
-        "{text}"
-    );
+    assert!(text.contains("\n\nUsage: stop list [FLAGS]\n\n"), "{text}");
     assert!(text.contains("--bogus\\n\\u{1b}[31m\\u{202e}"), "{text}");
     assert!(!text.contains('\x1b') && !text.contains('\u{202e}'));
 }
@@ -687,6 +684,12 @@ fn invalid_requests_are_structured_usage_errors() {
         &["sample", "--rate", "1000"],
         &["sample", "--cpu"],
         &["list", "--fast"],
+        &["list", "--pid", "0"],
+        &["list", "--cpu", "500ms"],
+        &["list", "--limit", "1", "-l", "2"],
+        &["inspect"],
+        &["inspect", "--port", "0"],
+        &["tree", "sleep", "--name", "sleep"],
         &["list", "--limit", "0"],
         &["list", "--cpu=1ms"],
         &["top", "--sort", "pid"],

@@ -44,7 +44,7 @@ fn json_to<T: Serialize>(out: &mut impl Write, value: &T, pretty: bool) -> io::R
     })?;
     writeln!(out)
 }
-fn write_stdout(value: &str, cancel: &Cancellation) -> Result<(), StopError> {
+pub fn write_stdout(value: &str, cancel: &Cancellation) -> Result<(), StopError> {
     writer::write(value.as_bytes(), cancel, writer::Destination::Stdout)
 }
 fn use_color(destination: Destination) -> bool {

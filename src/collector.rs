@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use sysinfo::{MemoryRefreshKind, ProcessStatus, System};
 
-use crate::cli::QueryArgs;
+use crate::cli::Filters;
 use crate::error::StopError;
 use crate::identity;
 use crate::model::{CollectionMetadata, ProcessIdentity, ProcessInfo, SystemMetrics};
@@ -58,9 +58,9 @@ impl Request {
                 .is_none_or(|needle| uid == Some(needle.as_str()) || user == Some(needle.as_str()))
     }
 
-    pub fn query(query: &QueryArgs, cpu: bool) -> Self {
+    pub fn query(query: &Filters, cpu: bool) -> Self {
         Self {
-            pid: query.pid,
+            pid: query.pid.map(Into::into),
             name: query.name.clone(),
             user: query.user.clone(),
             cpu,

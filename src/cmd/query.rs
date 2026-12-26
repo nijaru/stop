@@ -1,7 +1,7 @@
 //! Inventory and ranking share one pipeline, with distinct defaults.
 
 use super::Outcome;
-use crate::cli::{CollectionArgs, OutputArgs, QueryArgs};
+use crate::cli::{CollectionArgs, Filters, OutputArgs};
 use crate::collector::{self, Request};
 use crate::error::StopError;
 use crate::model::{Snapshot, SortKey, SystemMetrics};
@@ -18,15 +18,14 @@ struct TopReport<'a> {
 }
 
 pub fn run(
-    args: &QueryArgs,
+    args: &Filters,
+    sort: Option<SortKey>,
     top: bool,
     collection: &CollectionArgs,
     output_args: &OutputArgs,
     cancel: &Cancellation,
 ) -> Result<Outcome, StopError> {
-    let sort = args
-        .sort
-        .unwrap_or(if top { SortKey::Cpu } else { SortKey::Pid });
+    let sort = sort.unwrap_or(if top { SortKey::Cpu } else { SortKey::Pid });
     let window = collection.window(sort);
     let data = collector::collect(Request::query(args, window.is_some()), window, cancel)?;
     let data = if top { data.require_system()? } else { data };
@@ -36,7 +35,7 @@ pub fn run(
         data.metadata,
         data.total_processes,
         processes,
-        args.limit.or(top.then_some(10)),
+        args.limit.map(Into::into).or(top.then_some(10)),
     );
     if output_args.document() {
         if top {

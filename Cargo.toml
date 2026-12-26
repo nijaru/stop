@@ -24,7 +24,7 @@ path = "src/main.rs"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-clap = { version = "4.6", features = ["derive"] }
+usage-rs = { version = "7.7", default-features = false, features = ["help", "diagnostics"] }
 jiff = "1.1"
 thiserror = "2.0"
 owo-colors = "4.4"

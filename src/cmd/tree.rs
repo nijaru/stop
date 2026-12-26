@@ -44,7 +44,7 @@ pub fn run(
             cpu: collection.cpu.is_some(),
             ..collector::Request::default()
         },
-        collection.cpu,
+        collection.cpu.map(|window| window.0),
         cancel,
     )?;
     // A forest covers every successfully collected row, not PIDs lost during acquisition.

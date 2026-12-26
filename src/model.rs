@@ -70,7 +70,7 @@ impl ProcessInfo {
     }
 }
 
-#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(usage_rs::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SortKey {
     Cpu,
     Mem,

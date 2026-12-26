@@ -2,8 +2,9 @@
 
 use std::io::{self, Write};
 
-use clap::error::{ContextKind, ContextValue};
+use crate::cli::Cli;
 use serde::Serialize;
+use std::ffi::OsStr;
 
 use super::{
     Destination, format_start_time, json_to, safe, table, terminal_width, use_color, write_stdout,
@@ -12,52 +13,46 @@ use super::{
 use crate::error::StopError;
 use crate::runtime::Cancellation;
 
-pub fn usage_error(mut error: clap::Error) -> StopError {
-    // Escape values before clap adds diagnostic layout. Usage comes from our
-    // static command definition (including bin_name), not argv[0]. Suggestions
-    // may embed rejected arguments, so their styled strings need escaping too.
-    let context: Vec<_> = error
-        .context()
-        .map(|(kind, value)| (kind, value.clone()))
+pub fn usage_error(argv: &[&OsStr], error: &usage_rs::Error<'_, '_>) -> StopError {
+    // The renderer reads both argv and tokens borrowed by the parse error.
+    // Escape before rendering so only the renderer can add line breaks.
+    let escaped: Vec<_> = argv
+        .iter()
+        .map(|arg| safe(&arg.to_string_lossy()))
         .collect();
-    for (kind, value) in context {
-        if kind == ContextKind::Usage {
-            continue;
-        }
-        let escaped = match value {
-            ContextValue::String(value) => ContextValue::String(safe(&value)),
-            ContextValue::Strings(values) => {
-                ContextValue::Strings(values.iter().map(|v| safe(v)).collect())
-            }
-            ContextValue::StyledStr(value) => {
-                ContextValue::StyledStr(safe(&value.to_string()).into())
-            }
-            ContextValue::StyledStrs(values) => ContextValue::StyledStrs(
-                values.iter().map(|v| safe(&v.to_string()).into()).collect(),
-            ),
-            value => value,
-        };
-        error.insert(kind, escaped);
+    let clean: Vec<_> = escaped.iter().map(OsStr::new).collect();
+    if clean == argv {
+        return StopError::Usage(usage_rs::render_failure_plain(Cli::spec(), argv, error));
     }
-    // Our value-parser error sources are static messages. Still escape any
-    // remaining non-layout controls, without flattening clap's line breaks.
-    StopError::Usage(
-        error
-            .to_string()
-            .split('\n')
-            .map(safe)
-            .collect::<Vec<_>>()
-            .join("\n"),
-    )
+    // A lossy conversion can turn invalid UTF-8 into a valid argument.
+    let message = match Cli::parse_from(&clean) {
+        Err(err) => usage_rs::render_failure_plain(Cli::spec(), &clean, &err),
+        Ok(_) => "error: invalid command-line encoding\n".into(),
+    };
+    StopError::Usage(message)
 }
 
-pub fn print_help(help: &clap::Error, cancel: &Cancellation) -> Result<(), StopError> {
-    let help = help.render();
-    let text = if use_color(Destination::Stdout) {
-        help.ansi().to_string()
-    } else {
-        help.to_string()
-    };
+pub fn print_help(
+    cmd: &usage_rs::Command<'_>,
+    long: bool,
+    cancel: &Cancellation,
+) -> Result<(), StopError> {
+    // Globals parse on either side of a command, but only advertise options
+    // that make sense for this report. Keep the parser's tables untouched.
+    let mut spec = *Cli::spec();
+    let mut root = *spec.root;
+    let mut globals = root.flags.to_vec();
+    for meta in &mut globals {
+        match meta.flag.name {
+            "cpu" => meta.hide = cmd.name == "sample",
+            "jsonl" => meta.hide = cmd.name != "sample",
+            _ => {}
+        }
+    }
+    root.flags = &globals;
+    spec.root = &root;
+    let text = usage_rs::help::render_styled(&spec, cmd, long, usage_rs::help::Style::auto())
+        .expect("known command");
     write_stdout(&text, cancel)
 }
 
@@ -153,8 +148,9 @@ mod tests {
             vec!["stop", "list", "--sort", "cpu\n\x1b[31m\u{202e}"],
             vec!["stop", "inspect", "--port", "bad\n\x1b[31m\u{202e}"],
         ] {
-            let err = Cli::parse_args(args.into_iter().map(Into::into).collect()).unwrap_err();
-            let text = human_error(&usage_error(err));
+            let argv: Vec<_> = args[1..].iter().map(OsStr::new).collect();
+            let err = Cli::parse_from(&argv).unwrap_err();
+            let text = human_error(&usage_error(&argv, &err));
             assert!(text.lines().count() > 1, "diagnostic layout lost: {text}");
             assert!(text.contains("\\n\\u{1b}[31m\\u{202e}"), "{text}");
             assert!(!text.contains('\x1b') && !text.contains('\u{202e}'));

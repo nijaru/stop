@@ -9,7 +9,7 @@ use stop::runtime::Cancellation;
 
 fn main() -> std::process::ExitCode {
     let raw: Vec<_> = std::env::args_os().collect();
-    // Recognize explicit formats even when clap rejects the rest of the request.
+    // Recognize explicit formats even when parsing rejects the rest of the request.
     let machine = raw
         .iter()
         .skip(1)
@@ -45,23 +45,38 @@ fn main() -> std::process::ExitCode {
 }
 
 fn run(raw: Vec<std::ffi::OsString>, cancel: &Cancellation) -> Result<Outcome, StopError> {
-    let cli = match Cli::parse_args(raw) {
+    let argv: Vec<_> = raw.iter().skip(1).map(|arg| arg.as_os_str()).collect();
+    let cli = match Cli::parse_from(&argv) {
         Ok(cli) => cli,
-        Err(err) if err.use_stderr() => return Err(stop::output::usage_error(err)),
-        Err(help) => {
-            stop::output::print_help(&help, cancel)?;
+        Err(usage_rs::Error::Help { cmd, long }) => {
+            stop::output::print_help(cmd, long, cancel)?;
             return Ok(Outcome::Success);
         }
+        Err(usage_rs::Error::Version { .. }) => {
+            stop::output::write_stdout(concat!("stop ", env!("CARGO_PKG_VERSION"), "\n"), cancel)?;
+            return Ok(Outcome::Success);
+        }
+        Err(err) => return Err(stop::output::usage_error(&argv, &err)),
     };
     cli.validate().map_err(StopError::InvalidRequest)?;
     match &cli.command {
         None => monitor::run(cancel).map(|()| Outcome::Success),
-        Some(Command::List(args)) => {
-            cmd::query::run(args, false, &cli.collection, &cli.output, cancel)
-        }
-        Some(Command::Top(args)) => {
-            cmd::query::run(args, true, &cli.collection, &cli.output, cancel)
-        }
+        Some(Command::List(args)) => cmd::query::run(
+            &args.filters,
+            args.sort,
+            false,
+            &cli.collection,
+            &cli.output,
+            cancel,
+        ),
+        Some(Command::Top(args)) => cmd::query::run(
+            &args.filters,
+            args.sort.map(Into::into),
+            true,
+            &cli.collection,
+            &cli.output,
+            cancel,
+        ),
         Some(Command::Inspect(args)) => {
             cmd::inspect::run(args, &cli.collection, &cli.output, cancel)
         }

@@ -83,13 +83,14 @@ pub fn run(
     cancel: &Cancellation,
 ) -> Result<Outcome, StopError> {
     let period = args.period();
+    let requested_count = args.count.0;
     let interval_ms = collector::millis(period);
     let started_at = now_utc();
-    let mut sampler = Sampler::new(Request::query(&args.query, true))?;
+    let mut sampler = Sampler::new(Request::query(&args.query.filters, true))?;
     let mut pin = PinnedTarget::default();
     let mut failure = {
         let mut baseline = sampler.sample()?;
-        if args.query.pid.is_some() {
+        if args.query.filters.pid.is_some() {
             pin.restrict(&baseline.target, &mut baseline.processes)
                 .err()
         } else {
@@ -109,7 +110,7 @@ pub fn run(
         period,
     };
     let mut skipped_intervals = 0;
-    while failure.is_none() && emitted < args.count {
+    while failure.is_none() && emitted < requested_count {
         let deadline = sampler
             .next_cpu_deadline()
             .map(|ready| ready.max(schedule.next))
@@ -124,7 +125,7 @@ pub fn run(
                 break;
             }
         };
-        let target_status = if args.query.pid.is_some() {
+        let target_status = if args.query.filters.pid.is_some() {
             match pin.restrict(&data.target, &mut data.processes) {
                 Ok(status) => Some(status),
                 Err(err) => {
@@ -143,12 +144,12 @@ pub fn run(
             data.metadata,
             data.total_processes,
             data.processes,
-            Some(args.query.limit.unwrap_or(10)),
+            Some(args.query.filters.limit.map(Into::into).unwrap_or(10)),
         );
         any_match |= snapshot.returned > 0;
         let point = SamplePoint {
             index: emitted + 1,
-            requested_count: args.count,
+            requested_count,
             interval_ms,
             skipped_intervals,
             target_status,
@@ -165,7 +166,7 @@ pub fn run(
         }
         emitted += 1;
         // Include rendering and pipe backpressure in overrun handling.
-        if emitted < args.count {
+        if emitted < requested_count {
             skipped_intervals = schedule.advance(Instant::now());
         }
     }
@@ -178,9 +179,9 @@ pub fn run(
                 schema_version: crate::model::SCHEMA_VERSION,
                 started_at,
                 interval_ms,
-                requested_count: args.count,
+                requested_count,
                 count: emitted,
-                completed: emitted == args.count && failure.is_none() && !interrupted,
+                completed: emitted == requested_count && failure.is_none() && !interrupted,
                 interrupted,
                 samples,
             },

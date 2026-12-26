@@ -2,39 +2,39 @@
 
 use std::time::Duration;
 
-use clap::builder::TypedValueParser;
-use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
+use usage_rs::{Args, Subcommands};
 
 use crate::model::SortKey;
 
 pub const DEFAULT_CPU_WINDOW: Duration = Duration::from_millis(250);
 
-#[derive(Parser, Debug)]
-#[command(
+#[derive(usage_rs::Cli, Debug)]
+#[usage(
     name = "stop",
-    bin_name = "stop",
+    bin = "stop",
+    args_override_self = false,
     version,
     about = "Monitor CPU, memory, and processes in your terminal",
     after_help = "Run without arguments to open the live dashboard; press q to quit.\n\
     Use stop top for a one-shot report. Process CPU uses one core as 100%; system CPU uses all cores as 100%."
 )]
 pub struct Cli {
-    #[command(subcommand)]
+    #[usage(subcommand)]
     pub command: Option<Command>,
-    #[command(flatten)]
+    #[usage(flatten)]
     pub output: OutputArgs,
-    #[command(flatten)]
+    #[usage(flatten)]
     pub collection: CollectionArgs,
 }
 
-#[derive(Subcommand, Debug)]
+#[derive(Subcommands, Debug)]
 pub enum Command {
     /// List processes (default order: PID).
     List(QueryArgs),
     /// Show details for a process or port.
     Inspect(InspectArgs),
     /// Show system usage and top processes (default: top 10 by CPU).
-    Top(QueryArgs),
+    Top(TopArgs),
     /// Show a process tree.
     Tree(TreeArgs),
     /// Sample process usage (default: 5 reports, 1 second apart).
@@ -44,13 +44,13 @@ pub enum Command {
 #[derive(Args, Debug, Default)]
 pub struct OutputArgs {
     /// Output JSON.
-    #[arg(long, global = true, display_order = 90, conflicts_with = "jsonl")]
+    #[usage(long, global, display_order = 90)]
     pub json: bool,
     /// Pretty-print JSON (implies --json).
-    #[arg(long, global = true, display_order = 91, conflicts_with = "jsonl")]
+    #[usage(long, global, display_order = 91)]
     pub pretty: bool,
     /// Output one JSON object per sample.
-    #[arg(long, global = true, display_order = 92, conflicts_with_all = ["json", "pretty"])]
+    #[usage(long, global, display_order = 92)]
     pub jsonl: bool,
 }
 
@@ -63,120 +63,148 @@ impl OutputArgs {
 #[derive(Args, Debug, Default)]
 pub struct CollectionArgs {
     /// Measure CPU (default: 250ms; use --cpu=500ms to change).
-    #[arg(long, global = true, display_order = 80, num_args = 0..=1, require_equals = true,
-        default_missing_value = "250ms", value_name = "DURATION", value_parser = parse_cpu_window)]
-    pub cpu: Option<Duration>,
+    #[usage(
+        long,
+        global,
+        display_order = 80,
+        require_equals,
+        default_missing = "250ms",
+        value_name = "DURATION"
+    )]
+    pub cpu: Option<CpuWindow>,
 }
 
 impl CollectionArgs {
     pub fn window(&self, sort: SortKey) -> Option<Duration> {
         self.cpu
+            .map(|window| window.0)
             .or_else(|| (sort == SortKey::Cpu).then_some(DEFAULT_CPU_WINDOW))
     }
 }
 
 #[derive(Args, Debug, Default)]
-pub struct QueryArgs {
+#[usage(args_override_self = false)]
+pub struct Filters {
     /// Filter by process ID.
-    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
-    pub pid: Option<u32>,
+    #[usage(long)]
+    pub pid: Option<std::num::NonZeroU32>,
     /// Filter by part of a process name (case-insensitive).
-    #[arg(short, long)]
+    #[usage(short, long)]
     pub name: Option<String>,
     /// Filter by username or UID.
-    #[arg(short, long)]
+    #[usage(short, long)]
     pub user: Option<String>,
-    /// Sort by CPU, memory (RSS), PID, or name.
-    #[arg(short, long, value_enum)]
-    pub sort: Option<SortKey>,
     /// Show at most N processes.
-    #[arg(short, long, value_name = "N", value_parser = parse_limit)]
-    pub limit: Option<usize>,
+    #[usage(short, long, value_name = "N")]
+    pub limit: Option<std::num::NonZeroUsize>,
 }
 
 #[derive(Args, Debug)]
-#[group(required = true, multiple = false)]
+#[usage(args_override_self = false)]
+pub struct QueryArgs {
+    #[usage(flatten)]
+    pub filters: Filters,
+    /// Sort by CPU, memory (RSS), PID, or name.
+    #[usage(short, long, value_enum)]
+    pub sort: Option<SortKey>,
+}
+
+#[derive(Args, Debug)]
+#[usage(args_override_self = false)]
+pub struct TopArgs {
+    #[usage(flatten)]
+    pub filters: Filters,
+    /// Sort by CPU or memory (RSS).
+    #[usage(short, long, value_enum)]
+    pub sort: Option<TopSort>,
+}
+
+#[derive(usage_rs::ValueEnum, Clone, Copy, Debug)]
+pub enum TopSort {
+    Cpu,
+    Mem,
+}
+
+impl From<TopSort> for SortKey {
+    fn from(sort: TopSort) -> Self {
+        match sort {
+            TopSort::Cpu => Self::Cpu,
+            TopSort::Mem => Self::Mem,
+        }
+    }
+}
+
+#[derive(Args, Debug)]
+#[usage(args_override_self = false)]
 pub struct InspectArgs {
     /// Process ID or exact name (case-insensitive).
     pub target: Option<String>,
     /// Select by exact name, even if the name is a number.
-    #[arg(long)]
+    #[usage(long)]
     pub name: Option<String>,
     /// Find processes listening on a TCP port or bound to a UDP port.
-    #[arg(long, value_parser = clap::value_parser!(u16).range(1..=65535))]
-    pub port: Option<u16>,
+    #[usage(long)]
+    pub port: Option<std::num::NonZeroU16>,
 }
 
 #[derive(Args, Debug)]
-#[group(multiple = false)]
+#[usage(args_override_self = false)]
 pub struct TreeArgs {
     /// Root process ID or exact name (default: all processes).
     pub target: Option<String>,
     /// Select the root by exact name, even if the name is a number.
-    #[arg(long)]
+    #[usage(long)]
     pub name: Option<String>,
 }
 
 #[derive(Args, Debug)]
+#[usage(args_override_self = false)]
 pub struct SampleArgs {
-    #[command(flatten)]
+    #[usage(flatten)]
     pub query: QueryArgs,
     /// Number of reports (1-1000).
-    #[arg(long, default_value_t = 5, value_parser = parse_sample_count)]
-    pub count: usize,
+    #[usage(long, default = "5")]
+    pub count: SampleCount,
     /// Time between samples (200ms-24h; default: 1s).
-    #[arg(long, value_name = "DURATION", value_parser = parse_cpu_window, conflicts_with = "rate")]
-    pub interval: Option<Duration>,
+    #[usage(long, value_name = "DURATION")]
+    pub interval: Option<CpuWindow>,
     /// Samples per second, instead of --interval (maximum: 5).
-    #[arg(long, value_name = "HZ", value_parser = parse_sample_rate, conflicts_with = "interval")]
+    #[usage(long, value_name = "HZ", conflicts("--interval"))]
     pub rate: Option<f64>,
 }
 
 impl SampleArgs {
     pub fn period(&self) -> Duration {
         self.interval
+            .map(|window| window.0)
             .or_else(|| self.rate.map(|r| Duration::from_secs_f64(1.0 / r)))
             .unwrap_or(Duration::from_secs(1))
     }
 }
 
 impl Cli {
-    pub fn parse_args(raw: Vec<std::ffi::OsString>) -> Result<Self, clap::Error> {
-        let command = Self::command();
-        let global = |id: &str| {
-            command
-                .get_arguments()
-                .find(|arg| arg.get_id() == id)
-                .expect("global option is defined on Cli")
-                .clone()
-        };
-        let jsonl = global("jsonl");
-        let cpu = global("cpu");
-        // Local copies override help visibility while globals remain accepted
-        // before or after a subcommand.
-        let command = command
-            .mut_arg("jsonl", |arg| arg.hide(true))
-            .mut_subcommand("sample", |sub| sub.arg(jsonl).arg(cpu.hide(true)))
-            .mut_subcommand("top", |sub| {
-                sub.mut_arg("sort", |arg| {
-                    arg.help("Sort by CPU or memory (RSS)").value_parser(
-                        clap::builder::PossibleValuesParser::new(["cpu", "mem"]).map(|value| {
-                            if value == "cpu" {
-                                SortKey::Cpu
-                            } else {
-                                SortKey::Mem
-                            }
-                        }),
-                    )
-                })
-            });
-        let matches = command.try_get_matches_from(raw)?;
-        Self::from_arg_matches(&matches)
-    }
-
     pub fn validate(&self) -> Result<(), String> {
-        // clap checks conflicts within one command's arguments, but global
-        // options can arrive on opposite sides of a subcommand.
+        match &self.command {
+            Some(Command::Inspect(args)) => {
+                let selectors = [
+                    args.target.is_some(),
+                    args.name.is_some(),
+                    args.port.is_some(),
+                ];
+                if selectors.into_iter().filter(|given| *given).count() != 1 {
+                    return Err("inspect requires exactly one of TARGET, --name or --port".into());
+                }
+            }
+            Some(Command::Tree(args)) if args.target.is_some() && args.name.is_some() => {
+                return Err("tree accepts either TARGET or --name".into());
+            }
+            Some(Command::Sample(args)) => {
+                if let Some(rate) = args.rate {
+                    validate_sample_rate(rate)?;
+                }
+            }
+            _ => {}
+        }
         if self.output.jsonl && self.output.document() {
             return Err("--jsonl cannot be combined with --json or --pretty".into());
         }
@@ -193,55 +221,57 @@ impl Cli {
     }
 }
 
-fn parse_limit(value: &str) -> Result<usize, String> {
-    value
-        .parse::<usize>()
-        .ok()
-        .filter(|n| *n > 0)
-        .ok_or_else(|| "limit must be a positive integer".into())
-}
+#[derive(Debug, Clone, Copy)]
+pub struct SampleCount(pub usize);
 
-fn parse_sample_count(value: &str) -> Result<usize, String> {
-    value
-        .parse::<usize>()
-        .ok()
-        .filter(|n| (1..=1000).contains(n))
-        .ok_or_else(|| "count must be between 1 and 1000".into())
-}
-
-fn parse_cpu_window(value: &str) -> Result<Duration, String> {
-    let (number, multiplier) = if let Some(v) = value.strip_suffix("ms") {
-        (v, 0.001)
-    } else if let Some(v) = value.strip_suffix('s') {
-        (v, 1.0)
-    } else if let Some(v) = value.strip_suffix('m') {
-        (v, 60.0)
-    } else if let Some(v) = value.strip_suffix('h') {
-        (v, 3600.0)
-    } else {
-        return Err("duration must use ms, s, m, or h".into());
-    };
-    let seconds = number.parse::<f64>().map_err(|_| "invalid duration")? * multiplier;
-    if !seconds.is_finite()
-        || seconds < sysinfo::MINIMUM_CPU_UPDATE_INTERVAL.as_secs_f64()
-        || seconds > 86400.0
-    {
-        return Err("duration must be between 200ms and 24h".into());
+impl std::str::FromStr for SampleCount {
+    type Err = String;
+    fn from_str(value: &str) -> Result<Self, String> {
+        value
+            .parse::<usize>()
+            .ok()
+            .filter(|n| (1..=1000).contains(n))
+            .map(Self)
+            .ok_or_else(|| "count must be between 1 and 1000".into())
     }
-    Ok(Duration::from_secs_f64(seconds))
 }
 
-fn parse_sample_rate(value: &str) -> Result<f64, String> {
-    let rate = value
-        .parse::<f64>()
-        .map_err(|_| "rate must be a positive number")?;
+#[derive(Debug, Clone, Copy)]
+pub struct CpuWindow(pub Duration);
+
+impl std::str::FromStr for CpuWindow {
+    type Err = String;
+    fn from_str(value: &str) -> Result<Self, String> {
+        let (number, multiplier) = if let Some(v) = value.strip_suffix("ms") {
+            (v, 0.001)
+        } else if let Some(v) = value.strip_suffix('s') {
+            (v, 1.0)
+        } else if let Some(v) = value.strip_suffix('m') {
+            (v, 60.0)
+        } else if let Some(v) = value.strip_suffix('h') {
+            (v, 3600.0)
+        } else {
+            return Err("duration must use ms, s, m, or h".into());
+        };
+        let seconds = number.parse::<f64>().map_err(|_| "invalid duration")? * multiplier;
+        if !seconds.is_finite()
+            || seconds < sysinfo::MINIMUM_CPU_UPDATE_INTERVAL.as_secs_f64()
+            || seconds > 86400.0
+        {
+            return Err("duration must be between 200ms and 24h".into());
+        }
+        Ok(Self(Duration::from_secs_f64(seconds)))
+    }
+}
+
+fn validate_sample_rate(rate: f64) -> Result<(), String> {
     if !rate.is_finite()
         || rate < 1.0 / 86400.0
         || rate > 1.0 / sysinfo::MINIMUM_CPU_UPDATE_INTERVAL.as_secs_f64()
     {
         return Err("rate must be between one sample per 24h and 5 samples per second".into());
     }
-    Ok(rate)
+    Ok(())
 }
 
 pub fn parse_pid(target: &str) -> Option<u32> {
