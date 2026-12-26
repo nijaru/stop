@@ -1400,6 +1400,31 @@ fn narrow_process_heading_keeps_sort_direction_with_large_counts() {
 }
 
 #[test]
+fn grouped_cpu_spacing_uses_only_spare_plot_rows() {
+    let mut app = App::default();
+    let mut sample = reading(Instant::now(), Some(25.), vec![]);
+    sample
+        .history
+        .set_cpus((0..16).map(|i| (format!("cpu{i}"), Some(25.))).collect());
+    sample.cpu_sensors.groups = Some(super::cpu_sensors::Groups {
+        performance: (4..16).collect(),
+        efficiency: (0..4).collect(),
+    });
+    app.observe(sample);
+    key(&mut app, KeyCode::Char('c'));
+    for (width, height, plot, gap) in [(112, 48, 2, 0), (112, 49, 2, 1), (45, 37, 1, 0)] {
+        let rows = draw(&app, width, height);
+        let at = |label: &str| rows.iter().position(|row| row.contains(label)).unwrap();
+        assert_eq!(at("cpu4 ") - at("Performance"), plot);
+        assert_eq!(at("Efficiency") - at("cpu15 "), 1 + gap);
+        assert_eq!(at("cpu0 ") - at("Efficiency"), plot);
+        if gap == 1 {
+            assert_eq!(rows[at("Efficiency") - 1].trim_matches('│').trim(), "");
+        }
+    }
+}
+
+#[test]
 fn grouped_cpu_scroll_range_survives_phone_resize() {
     let mut app = App::default();
     let mut sample = reading(Instant::now(), Some(100.), vec![]);

@@ -143,7 +143,10 @@ pub(super) fn render(
     };
     let height = needed(columns).min(rows);
     let plot_height = rows / height;
-    let (chart, rest) = top(area, chart_min + (rows % height) as u16);
+    // Space the groups only when equal-height plots leave a spare row.
+    let extra = (rows % height) as u16;
+    let group_gap = u16::from(groups.is_some() && plot_height > 1 && extra > 0);
+    let (chart, rest) = top(area, chart_min + extra - group_gap);
     let (sensors, list) = top(rest, sensor_rows);
     if chart.height > 0 {
         aggregate(frame, chart, app, color);
@@ -234,6 +237,9 @@ pub(super) fn render(
                     .sum::<Option<u64>>()?;
                 Some((sum / indices.len() as u64) as u32)
             });
+            if y > list.y {
+                y += group_gap;
+            }
             if framed && y > list.y {
                 // Reuse the second heading as a divider instead of taking
                 // a row from either group's histories.
