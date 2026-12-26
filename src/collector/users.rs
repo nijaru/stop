@@ -19,6 +19,7 @@ impl UserNames {
             Self {
                 names: sysinfo::Users::new_with_refreshed_list()
                     .iter()
+                    .flatten()
                     .map(|user| (user.id().clone(), Some(user.name().into())))
                     .collect(),
             }

@@ -11,8 +11,9 @@ pub(super) struct CpuInfo {
 impl CpuInfo {
     pub fn new(brand: &str, logical: usize) -> Self {
         let topology = || {
-            let cores =
-                sysinfo::System::physical_core_count().filter(|&n| n > 0 && n <= logical)?;
+            let cores = sysinfo::System::physical_core_count()
+                .ok()
+                .filter(|&n| n > 0 && n <= logical)?;
             Some(if cores == logical {
                 format!("{cores} cores")
             } else {

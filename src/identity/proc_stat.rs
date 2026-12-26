@@ -33,9 +33,9 @@ impl<'a> Stat<'a> {
             .ok()
     }
 
-    pub fn state(&self) -> Option<char> {
+    pub fn state(&self) -> Option<u8> {
         let bytes = self.fields[0]?;
-        (bytes.len() == 1).then(|| char::from(bytes[0]))
+        (bytes.len() == 1).then(|| bytes[0])
     }
 }
 
@@ -82,7 +82,7 @@ mod tests {
             assert_eq!(
                 read_record(reader, |s| {
                     assert_eq!(s.name, name);
-                    assert_eq!(s.state(), Some('S'));
+                    assert_eq!(s.state(), Some(b'S'));
                     assert_eq!(s.number::<u32>(4), Some(1));
                     assert_eq!(s.number::<u64>(14), Some(11));
                     assert_eq!(s.number::<u64>(15), Some(12));

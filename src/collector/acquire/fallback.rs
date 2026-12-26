@@ -27,7 +27,7 @@ pub(super) fn acquire(request: &Request, users: &mut UserNames) -> Result<Acquis
             .with_cmd(UpdateKind::Always);
     }
     // Never retain process records: sysinfo caches names across exec.
-    let mut system = System::new();
+    let mut system = System::new()?;
     system.refresh_processes_specifics(ProcessesToUpdate::Some(&selected), true, kind);
     let total_processes = preliminary_total.unwrap_or_else(|| system.processes().len());
     let cpu_at = std::time::Instant::now();
@@ -93,7 +93,7 @@ fn candidates(
         return Ok((vec![Pid::from_u32(pid)], None));
     }
     // Preliminary records only choose candidates; they are never emitted.
-    let mut inventory = System::new();
+    let mut inventory = System::new()?;
     inventory.refresh_processes_specifics(ProcessesToUpdate::All, true, selectors);
     let total = inventory.processes().len();
     let selected = inventory

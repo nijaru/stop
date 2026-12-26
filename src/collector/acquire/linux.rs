@@ -329,7 +329,7 @@ mod tests {
         assert_eq!(facts.ppid, Some(pid));
         assert!(facts.threads.is_some_and(|n| n >= 2));
         assert_eq!(facts.birth_before, facts.birth_after);
-        let mut reference = sysinfo::System::new();
+        let mut reference = sysinfo::System::new().unwrap();
         let sys_pid = sysinfo::Pid::from_u32(tid);
         reference.refresh_processes_specifics(
             sysinfo::ProcessesToUpdate::Some(&[sys_pid]),

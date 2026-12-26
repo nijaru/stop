@@ -85,7 +85,7 @@ pub fn run(
     let period = args.period();
     let interval_ms = collector::millis(period);
     let started_at = now_utc();
-    let mut sampler = Sampler::new(Request::query(&args.query, true));
+    let mut sampler = Sampler::new(Request::query(&args.query, true))?;
     let mut pin = PinnedTarget::default();
     let mut failure = {
         let mut baseline = sampler.sample()?;

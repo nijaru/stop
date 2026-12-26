@@ -132,7 +132,8 @@ mod tests {
     fn live_temperatures() {
         let system = sysinfo::System::new_with_specifics(
             sysinfo::RefreshKind::nothing().with_cpu(sysinfo::CpuRefreshKind::everything()),
-        );
+        )
+        .unwrap();
         let model = system.cpus()[0].brand();
         let cpu = hottest(model, Domain::Cpu);
         let gpu = hottest(model, Domain::Gpu);

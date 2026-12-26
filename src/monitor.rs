@@ -106,7 +106,7 @@ fn collect(
         // The dashboard never reads unavailable annotations.
         report_unavailable: false,
         ..Request::default()
-    });
+    })?;
     let mut traffic = activity::Sampler::default();
     let mut capacity = Filesystems::Unavailable;
     let mut refresh_capacity = clock::now();
@@ -118,7 +118,9 @@ fn collect(
     let mut sensors = cpu_sensors::Sampler::default();
     let mut timeline = History::default();
     let mut swap = storage::SwapSampler::default();
-    let hostname = sysinfo::System::host_name().filter(|name| !name.is_empty());
+    let hostname = sysinfo::System::host_name()
+        .ok()
+        .filter(|name| !name.is_empty());
     let mut next = Instant::now();
     loop {
         let at = clock::now();
@@ -132,7 +134,7 @@ fn collect(
         // CPU refresh already updates these counters with the aggregate. Copy
         // the current values so a resize can render them without a new sample.
         let load = |cpu: &sysinfo::Cpu| {
-            let usage = cpu.cpu_usage();
+            let usage = cpu.usage();
             (data.system.cpu_percent.is_some() && (0.0..=100.0).contains(&usage)).then_some(usage)
         };
         let cpus: CpuReadings = sampler

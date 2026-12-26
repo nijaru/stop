@@ -3,6 +3,12 @@
 use std::io;
 use thiserror::Error;
 
+impl From<sysinfo::Error> for StopError {
+    fn from(error: sysinfo::Error) -> Self {
+        Self::Operational(format!("cannot initialize system collector: {error}"))
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum StopError {
     #[error("interrupted")]

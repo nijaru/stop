@@ -117,15 +117,15 @@ pub struct Sampler {
 }
 
 impl Sampler {
-    pub fn new(request: Request) -> Self {
-        Self {
-            sys: System::new(),
+    pub fn new(request: Request) -> Result<Self, StopError> {
+        Ok(Self {
+            sys: System::new()?,
             request,
             users: UserNames::new(),
             baselines: HashMap::new(),
             system_baseline: None,
             scope_id: identity::scope_id(),
-        }
+        })
     }
 
     /// Earliest acquisition that can produce fresh counters for this sampler.
@@ -416,7 +416,7 @@ pub fn collect(
     window: Option<Duration>,
     cancel: &Cancellation,
 ) -> Result<Collection, StopError> {
-    let mut sampler = Sampler::new(request);
+    let mut sampler = Sampler::new(request)?;
     if let Some(window) = window {
         sampler.sample()?;
         if !cancel.wait_until(Instant::now() + window)? {
@@ -457,7 +457,7 @@ mod tests {
     #[test]
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn system_reports_reject_missing_memory() {
-        let mut data = Sampler::new(Request::default()).sample().unwrap();
+        let mut data = Sampler::new(Request::default()).unwrap().sample().unwrap();
         data.system.memory_total_bytes = 0;
         assert!(matches!(
             data.require_system(),
@@ -471,7 +471,8 @@ mod tests {
             pid: Some(std::process::id()),
             cpu: true,
             ..Request::default()
-        });
+        })
+        .unwrap();
         sampler.scope_id = None;
         let data = sampler.sample().unwrap();
         assert!(data.processes[0].birth_id.is_some());
@@ -488,7 +489,8 @@ mod tests {
                 pid: Some(std::process::id()),
                 disk_counters,
                 ..Request::default()
-            });
+            })
+            .unwrap();
             let data = sampler.sample().unwrap();
             let p = &data.processes[0];
             assert_eq!(p.io_read_bytes.is_some(), disk_counters);
@@ -505,7 +507,8 @@ mod tests {
         let mut sampler = Sampler::new(Request {
             report_unavailable: false,
             ..Request::default()
-        });
+        })
+        .unwrap();
         let collection = sampler.sample().unwrap();
         assert!(!collection.processes.is_empty());
         assert!(
@@ -515,7 +518,7 @@ mod tests {
                 .all(|p| p.unavailable.is_empty())
         );
 
-        let mut sampler = Sampler::new(Request::default());
+        let mut sampler = Sampler::new(Request::default()).unwrap();
         let collection = sampler.sample().unwrap();
         assert!(
             collection

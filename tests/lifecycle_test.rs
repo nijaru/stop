@@ -373,7 +373,8 @@ fn sampling_refreshes_exec_names_before_filtering() {
         pid: Some(child.0.id()),
         name: Some("sleep".into()),
         ..Request::default()
-    });
+    })
+    .unwrap();
     let first = sampler.sample().unwrap();
     assert!(first.processes.is_empty());
     assert!(
