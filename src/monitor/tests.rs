@@ -1742,17 +1742,6 @@ fn cpu_groups_follow_native_slots_and_keep_unknowns() {
     ] {
         assert!(screen.contains(field), "{screen}");
     }
-    for (width, height) in [(45, 37), (112, 48)] {
-        let rows = draw(&app, width, height);
-        for (heading, cpu, value) in [
-            ("Performance", "cpu1", "30.0%"),
-            ("Efficiency", "cpu0", "—"),
-        ] {
-            let title = rows.iter().position(|row| row.contains(heading)).unwrap();
-            let first = &rows[title + 1];
-            assert!(first.contains(cpu) && first.contains(value), "{first}");
-        }
-    }
     assert!(screen.find("cpu2").unwrap() < screen.find("cpu0").unwrap());
     assert!(screen.contains("├─Efficiency") && !screen.contains("1–2/2"));
     let (_, end) = draw_with_scroll(&app, 24, 9);

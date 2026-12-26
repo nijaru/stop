@@ -187,26 +187,21 @@ pub(super) fn render(
             Some(Metric::LogicalCpu(index, name)),
             CPU.gradient(color),
         );
-        // Start each group immediately below its heading, even on tall plots.
-        let label_y = if groups.is_some() {
-            plot.y
-        } else {
-            plot.bottom() - 1
-        };
+        let baseline = plot.bottom() - 1;
         let text = value.map_or_else(|| "     —".into(), |n| format!("{n:>5.1}%"));
         let name = cpu_name(name);
         let buf = frame.buffer_mut();
-        buf.set_string(x, label_y, fit(&name, name_width), Style::new());
+        buf.set_string(x, baseline, fit(&name, name_width), Style::new());
         let mut current = plot.right() + 1;
         if clocks {
             let clock = temps.mhz[index].map_or_else(|| "      —".into(), |n| format!("{n:>4}MHz"));
-            buf.set_string(current, label_y, clock, MUTED);
+            buf.set_string(current, baseline, clock, MUTED);
             current += 8;
         }
-        buf.set_string(current, label_y, text, BOLD);
+        buf.set_string(current, baseline, text, BOLD);
         if heat {
             let temp = temps.cores[index].map_or_else(|| "    —".into(), |n| format!("{n:>3}°C"));
-            buf.set_string(current + 7, label_y, temp, Style::new());
+            buf.set_string(current + 7, baseline, temp, Style::new());
         }
     };
     if let Some(groups) = groups {
