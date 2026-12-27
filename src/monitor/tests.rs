@@ -1761,7 +1761,7 @@ fn thermal_pressure_does_not_move_load_or_emphasize_other_fields() {
     let mut load_row = None;
     for (state, label) in [
         ("nominal", ""),
-        ("fair", "Thermal fair"),
+        ("fair", ""),
         ("serious", "! Thermal serious"),
         ("critical", "! Thermal critical"),
     ] {
@@ -1782,13 +1782,10 @@ fn thermal_pressure_does_not_move_load_or_emphasize_other_fields() {
             .unwrap();
         assert_eq!(*load_row.get_or_insert(y), y);
         let line: String = row.iter().map(|cell| cell.symbol()).collect();
-        assert!(line.starts_with("Load 10.72 8.84 7.63"), "{line}");
-        assert!(line.ends_with(label) && !line.contains("nominal"));
+        let suffix = line.strip_prefix("Load 10.72 8.84 7.63").unwrap();
+        assert_eq!(suffix.trim(), label);
         assert!(!row[0].modifier.contains(Modifier::BOLD));
-        assert_eq!(
-            row[44].modifier.contains(Modifier::BOLD),
-            label.starts_with('!')
-        );
+        assert_eq!(row[44].modifier.contains(Modifier::BOLD), !label.is_empty());
     }
 }
 

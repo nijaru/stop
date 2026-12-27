@@ -339,11 +339,10 @@ fn summary(
     fields.extend(s.power_policy.clone());
     fields.extend(load);
     // Anchor thermal pressure at the end so it never reorders the readings.
-    let (thermal, style) = match s.thermal {
-        Some("fair") => ("Thermal fair", Style::new()),
-        Some("serious") => ("! Thermal serious", BOLD),
-        Some("critical") => ("! Thermal critical", BOLD),
-        _ => ("", Style::new()),
+    let thermal = match s.thermal {
+        Some("serious") => "! Thermal serious",
+        Some("critical") => "! Thermal critical",
+        _ => "",
     };
     let last = area.bottom() - 1;
     let right = area.right() - thermal.width() as u16;
@@ -363,6 +362,6 @@ fn summary(
     }
     if !thermal.is_empty() {
         let row = (y + u16::from(x > right)).min(last);
-        buf.set_string(right, row, thermal, style);
+        buf.set_string(right, row, thermal, BOLD);
     }
 }
