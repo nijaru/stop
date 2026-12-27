@@ -1398,6 +1398,58 @@ fn editing_an_applied_filter_keeps_the_inspector_and_its_scroll_position() {
 }
 
 #[test]
+fn explicitly_replacing_a_filter_keeps_shortcuts_as_text() {
+    for edit in ['/', 'f'] {
+        let mut app = App::default();
+        for c in "/stop".chars() {
+            key(&mut app, KeyCode::Char(c));
+        }
+        key(&mut app, KeyCode::Enter);
+        key(&mut app, KeyCode::Char(edit));
+        for _ in 0..4 {
+            key(&mut app, KeyCode::Backspace);
+        }
+        assert!(app.searching() && app.filter.is_empty());
+        for c in "quick".chars() {
+            key(&mut app, KeyCode::Char(c));
+        }
+        assert_eq!(app.filter, "quick");
+        key(&mut app, KeyCode::Esc);
+        assert_eq!(app.filter, "stop");
+    }
+}
+
+#[test]
+fn filtered_footer_keeps_the_same_prefix_when_opening_details() {
+    for query in ["stop", "long-process-name-for-clipping"] {
+        let mut app = App::default();
+        app.observe(reading(Instant::now(), None, vec![process(1, query, 1.0)]));
+        key(&mut app, KeyCode::Char('/'));
+        for c in query.chars() {
+            key(&mut app, KeyCode::Char(c));
+        }
+        key(&mut app, KeyCode::Enter);
+        let prefixes = |app: &App| {
+            (24..=45)
+                .map(|width| {
+                    let rows = draw(app, width, 9);
+                    rows.last()
+                        .unwrap()
+                        .split_once("⌫ edit")
+                        .unwrap()
+                        .0
+                        .to_owned()
+                })
+                .collect::<Vec<_>>()
+        };
+        let list = prefixes(&app);
+        key(&mut app, KeyCode::Enter);
+        assert!(app.detail().is_some());
+        assert_eq!(prefixes(&app), list);
+    }
+}
+
+#[test]
 fn erasing_or_clearing_a_list_filter_keeps_the_selected_match() {
     for clear in [KeyCode::Esc, KeyCode::Backspace] {
         let mut app = App::default();
@@ -1410,6 +1462,14 @@ fn erasing_or_clearing_a_list_filter_keeps_the_selected_match() {
                 process(3, "ab", 10.0),
             ],
         ));
+        key(&mut app, KeyCode::Char('/'));
+        key(&mut app, KeyCode::Char('a'));
+        key(&mut app, KeyCode::Enter);
+        // The first match is highlighted without an explicit cursor movement.
+        assert_eq!(focused_pid(&app), 2);
+        key(&mut app, clear);
+        assert!(!app.searching() && app.filter.is_empty());
+        assert_eq!(focused_pid(&app), 2);
         key(&mut app, KeyCode::Char('/'));
         key(&mut app, KeyCode::Char('a'));
         key(&mut app, KeyCode::Enter);

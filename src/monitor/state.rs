@@ -551,6 +551,7 @@ impl ActivityFocus {
 }
 
 struct Search {
+    finish_on_empty: bool,
     filter: String,
     selection: Option<Identity>,
     following: Option<Identity>,
@@ -824,7 +825,7 @@ impl App {
 
     fn selection(&self) -> Option<Identity> {
         let data = self.inventory()?;
-        let row = self.visible.get(self.cursor?)?;
+        let row = self.visible.get(self.highlighted_row()?)?;
         Identity::new(data, &data.processes[row.index])
     }
 
@@ -1030,13 +1031,18 @@ impl App {
         self.cursor = self.visible.len().checked_sub(1).map(|last| last.min(row));
     }
 
-    fn start_search(&mut self) -> bool {
+    fn start_search(&mut self, key: KeyCode) -> bool {
+        let erase = key == KeyCode::Backspace;
         self.before_search = Some(Search {
+            finish_on_empty: erase,
             filter: self.filter.clone(),
             selection: self.selection(),
             following: self.following.clone(),
             cursor: self.cursor,
         });
+        if erase {
+            return self.edit_filter(key);
+        }
         true
     }
 
@@ -1044,12 +1050,12 @@ impl App {
         let selection = self.command_target().cloned().or_else(|| self.selection());
         self.filter.truncate(end);
         self.project(selection);
-        // Finish erasing an applied query, but keep a fresh / prompt editable.
+        // Only direct Backspace finishes on empty. An explicit editor can replace the query.
         if end == 0
             && self
                 .before_search
                 .as_ref()
-                .is_some_and(|s| !s.filter.is_empty())
+                .is_some_and(|s| s.finish_on_empty)
         {
             self.before_search = None;
         }
@@ -1183,10 +1189,9 @@ impl App {
         }
         if matches!(self.focus, Focus::Overview | Focus::Process(_)) {
             match key.code {
-                KeyCode::Char('/' | 'f') => return self.start_search(),
+                KeyCode::Char('/' | 'f') => return self.start_search(key.code),
                 KeyCode::Backspace if !self.filter.is_empty() => {
-                    self.start_search();
-                    return self.edit_filter(key.code);
+                    return self.start_search(key.code);
                 }
                 _ => {}
             }

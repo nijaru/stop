@@ -725,16 +725,18 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, scrollable: bool, color: b
     let mut line = Line::default();
     if filtered {
         let query = format!("/{}", safe(&app.filter));
-        let (full, short) = if app.at_overview() {
-            ("Esc clear · ? keys", "Esc clear")
-        } else {
-            ("? keys · q back", "q back")
-        };
-        // Keep the query and edit action in the same place across both views.
+        // Reserve the longer suffix in both views so neither clipping nor spacing shifts.
+        let full = "Esc clear · ? keys";
+        let short = "Esc clear";
         let compact = width < query.width().min(12) + " · ⌫ edit ".width() + full.width();
-        end = if compact { short } else { full };
+        let reserved = if compact { short } else { full };
+        if app.at_overview() {
+            end = reserved;
+        } else if compact {
+            end = "q back";
+        }
         let separator = if compact { " " } else { " · " };
-        let room = width - end.width() - 1 - separator.width() - "⌫ edit".width();
+        let room = width - reserved.width() - 1 - separator.width() - "⌫ edit".width();
         line.push_span(Span::styled(
             fit_name(&query, room).trim_end().to_owned(),
             BOLD,
