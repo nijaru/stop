@@ -1724,6 +1724,9 @@ fn cpu_page_separates_chip_power_from_system_power_and_shows_topology() {
     app.observe(sample);
     assert!(draw(&app, 140, 40)[1].contains("0.48W"));
     key(&mut app, KeyCode::Char('c'));
+    let narrow = draw(&app, 24, 9);
+    assert!(narrow[0].starts_with("M3 Max · 60s"));
+    assert!(narrow[8].starts_with("↑↓ more"));
     for width in [45, 110] {
         let rows = draw(&app, width, 37);
         assert!(rows[0].contains("Apple M3 Max · 12P + 4E · 60s"));
@@ -1732,6 +1735,60 @@ fn cpu_page_separates_chip_power_from_system_power_and_shows_topology() {
         if width == 110 {
             assert!(screen.contains("Load 1.00 2.00 3.00"));
         }
+    }
+}
+
+#[test]
+fn thermal_pressure_does_not_move_load_or_emphasize_other_fields() {
+    use ratatui::style::Modifier;
+
+    let mut app = App::default();
+    let mut sample = reading(Instant::now(), Some(25.), vec![]);
+    sample.history.set_cpus(vec![("cpu0".into(), Some(25.))]);
+    sample.host.load = Some([10.72, 8.84, 7.63]);
+    let s = &mut sample.cpu_sensors;
+    s.user_system = Some((57.4, 19.2));
+    s.die_c = Some(94);
+    s.cpu_mw = Some(32300);
+    s.system_w = Some(76.6);
+    s.battery = Some(super::cpu_sensors::Battery {
+        percent: Some(80),
+        status: Some("plugged"),
+    });
+    app.observe(sample);
+    key(&mut app, KeyCode::Char('c'));
+    let mut term = Terminal::new(TestBackend::new(45, 37)).unwrap();
+    let mut load_row = None;
+    for (state, label) in [
+        ("nominal", ""),
+        ("fair", "Thermal fair"),
+        ("serious", "! Thermal serious"),
+        ("critical", "! Thermal critical"),
+    ] {
+        app.reading.as_mut().unwrap().cpu_sensors.thermal = Some(state);
+        term.draw(|frame| {
+            view::render(frame, &app, false);
+        })
+        .unwrap();
+        let (y, row) = term
+            .backend()
+            .buffer()
+            .content()
+            .as_chunks::<45>()
+            .0
+            .iter()
+            .enumerate()
+            .find(|(_, row)| row[0].symbol() == "L")
+            .unwrap();
+        assert_eq!(*load_row.get_or_insert(y), y);
+        let line: String = row.iter().map(|cell| cell.symbol()).collect();
+        assert!(line.starts_with("Load 10.72 8.84 7.63"), "{line}");
+        assert!(line.ends_with(label) && !line.contains("nominal"));
+        assert!(!row[0].modifier.contains(Modifier::BOLD));
+        assert_eq!(
+            row[44].modifier.contains(Modifier::BOLD),
+            label.starts_with('!')
+        );
     }
 }
 

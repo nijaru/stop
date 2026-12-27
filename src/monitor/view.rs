@@ -161,10 +161,13 @@ fn render_header(frame: &mut Frame, header: Rect, app: &App, wide: bool, color: 
             .map(|s| format!(" · {s}"))
             .filter(|s| room >= s.width() + window.width() + 12)
             .unwrap_or_default();
-        let model = fit_name(
-            &model,
-            room.saturating_sub(window.width() + topology.width()),
-        );
+        let width = room.saturating_sub(window.width() + topology.width());
+        let model = if model.width() > width {
+            model.strip_prefix("Apple ").unwrap_or(&model)
+        } else {
+            &model
+        };
+        let model = fit_name(model, width);
         format!("{}{topology}{window}", model.trim_end())
     } else if mode == "GPU" || mode == "CPU" {
         format!("{mode} · {}s", app.window_secs())
@@ -722,6 +725,11 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, scrollable: bool) {
         },
         _ => "",
     };
+    let scroll = if room < "↑↓ scroll".width() {
+        "more"
+    } else {
+        "scroll"
+    };
     let mut hints = Vec::new();
     let mut hint = |key: &'static str, action: &'static str| {
         let separator = if line.spans.is_empty() && hints.is_empty() {
@@ -775,7 +783,7 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, scrollable: bool) {
             }
             hint("↑↓", "select");
         }
-        _ if scrollable => hint("↑↓", "scroll"),
+        _ if scrollable => hint("↑↓", scroll),
         _ => {}
     }
     let views = [

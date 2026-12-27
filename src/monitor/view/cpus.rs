@@ -3,6 +3,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::widgets::Paragraph;
 use stop::output::safe;
+use unicode_width::UnicodeWidthStr;
 
 use super::super::state::{App, Metric};
 use super::{BOLD, MUTED, fit, graph, palette::CPU, title, top};
@@ -303,15 +304,9 @@ fn summary(
     frame: &mut Frame,
     area: Rect,
     s: &super::super::cpu_sensors::Sensors,
-    mut load: Option<String>,
+    load: Option<String>,
 ) {
     let mut fields = vec![];
-    if let Some(state) = s.thermal.filter(|&state| state != "nominal") {
-        fields.push(format!("! Thermal {state}"));
-        if area.width >= 42 {
-            fields.extend(load.take());
-        }
-    }
     if let Some((user, system)) = s.user_system {
         fields.push(format!("User {user:.1}%"));
         fields.push(format!("Sys {system:.1}%"));
@@ -343,19 +338,31 @@ fn summary(
     }
     fields.extend(s.power_policy.clone());
     fields.extend(load);
-    for (i, line) in super::field_rows(fields, area.width.into())
-        .into_iter()
-        .take(area.height.into())
-        .enumerate()
-    {
-        let style = if line.starts_with('!') {
-            BOLD
-        } else {
-            Style::new()
-        };
-        frame.render_widget(
-            Paragraph::new(line).style(style),
-            Rect::new(area.x, area.y + i as u16, area.width, 1),
-        );
+    // Anchor thermal pressure at the end so it never reorders the readings.
+    let (thermal, style) = match s.thermal {
+        Some("fair") => ("Thermal fair", Style::new()),
+        Some("serious") => ("! Thermal serious", BOLD),
+        Some("critical") => ("! Thermal critical", BOLD),
+        _ => ("", Style::new()),
+    };
+    let last = area.bottom() - 1;
+    let right = area.right() - thermal.width() as u16;
+    let buf = frame.buffer_mut();
+    let (mut x, mut y) = (area.x, area.y);
+    for field in fields {
+        let width = field.width() as u16;
+        if x > area.x && x + width > area.right() {
+            x = area.x;
+            y += 1;
+        }
+        if y > last || (y == last && !thermal.is_empty() && x + width + 2 > right) {
+            break;
+        }
+        buf.set_stringn(x, y, field, area.width.into(), Style::new());
+        x += width + 2;
+    }
+    if !thermal.is_empty() {
+        let row = (y + u16::from(x > right)).min(last);
+        buf.set_string(right, row, thermal, style);
     }
 }
