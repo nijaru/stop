@@ -55,7 +55,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
         frame.render_widget(Paragraph::new(message).wrap(Wrap { trim: true }), notice);
         // A phone's keyboard can temporarily push the overview off-screen.
         if searching {
-            controls(frame, input, app, false);
+            controls(frame, input, app, false, color);
         }
         return 0;
     }
@@ -81,13 +81,13 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
         Focus::Overview | Focus::Process(_) if wide => {
             desktop(frame, body, app, app.detail(), color)
         }
-        Focus::Process(detail) => detail::render(frame, body, detail, app),
+        Focus::Process(detail) => detail::render(frame, body, detail, app, color),
         Focus::Overview if short || (app.searching() && body.height < 12) => {
             processes::render(frame, body, app, false)
         }
         Focus::Overview => stacked(frame, body, app, color),
     };
-    controls(frame, footer, app, end > 0);
+    controls(frame, footer, app, end > 0, color);
     end
 }
 
@@ -196,10 +196,10 @@ fn desktop(
     if let Some(detail) = detail {
         if inventory.height < 11 {
             let area = desktop_panel(frame, inventory);
-            return detail::render(frame, area, detail, app);
+            return detail::render(frame, area, detail, app, color);
         }
         let (cap, _) = top(inventory, (inventory.height / 2).clamp(7, 14));
-        let (end, used) = detail::panel(frame, cap, detail, app);
+        let (end, used) = detail::panel(frame, cap, detail, app, color);
         let (_, table) = top(inventory, used);
         let table = desktop_panel(frame, table);
         processes::render(frame, table, app, color);
@@ -586,6 +586,7 @@ fn key_guide(frame: &mut Frame, area: Rect, offset: usize) -> usize {
         ("/ or f", "Filter by name"),
         ("/pid:", "Exact PID"),
         ("/user:", "User or UID"),
+        ("⌫", "Erase one char"),
         ("Esc", "Clear filter"),
         ("", "While typing a filter"),
         ("↑↓", "Select match"),
@@ -603,6 +604,7 @@ fn key_guide(frame: &mut Frame, area: Rect, offset: usize) -> usize {
         ("↑↓ / jk", "Select device"),
         ("a", "All devices"),
         ("↑↓ / jk", "Scroll details"),
+        ("/ or ⌫", "Edit in details"),
         ("Esc / b", "Go back"),
         ("CPU%", "100% = one core"),
         ("", "Anywhere outside filter"),
@@ -660,15 +662,31 @@ fn key_guide(frame: &mut Frame, area: Rect, offset: usize) -> usize {
     end
 }
 
-fn controls(frame: &mut Frame, area: Rect, app: &App, scrollable: bool) {
+fn controls(frame: &mut Frame, area: Rect, app: &App, scrollable: bool, color: bool) {
+    let accent = if color {
+        BOLD.fg(Color::LightCyan)
+    } else {
+        BOLD
+    };
     let width = usize::from(area.width);
     if app.searching() {
-        let hint = if width >= 30 {
-            "↑↓ ↵ apply · Esc"
+        let input = safe(&app.filter);
+        let context = if app.detail().is_some() {
+            match app.visible.len() {
+                1 => "1 row".into(),
+                count => format!("{count} rows"),
+            }
+        } else {
+            "↑↓ select".into()
+        };
+        let full = format!("{context} · ↵ apply · Esc cancel");
+        let hint = if width >= full.width() + 3 + input.width().min(12) {
+            full.as_str()
+        } else if width >= 3 + input.width().min(10) + "↵ apply · Esc cancel".width() {
+            "↵ apply · Esc cancel"
         } else {
             "↵ apply · Esc"
         };
-        let input = safe(&app.filter);
         let space = width - hint.width() - 3;
         let clipped = input.width() > space;
         let tail: String = input
@@ -687,7 +705,7 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, scrollable: bool) {
         } else {
             format!("/{tail}▏")
         };
-        title(frame, area, &label, hint, BOLD);
+        title(frame, area, &label, hint, accent);
         return;
     }
 
@@ -698,22 +716,34 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, scrollable: bool) {
 
     // Help lists every binding. Here, spend space on complete, actionable
     // hints in priority order, never on a row of unexplained keys.
-    let filtered = app.at_overview() && !app.filter.is_empty();
-    let end = if filtered {
-        "? keys"
-    } else if app.at_overview() {
+    let filtered = (app.at_overview() || app.detail().is_some()) && !app.filter.is_empty();
+    let mut end = if app.at_overview() {
         "? keys · q quit"
     } else {
         "? keys · q back"
     };
-    let mut room = width - end.width() - 1;
     let mut line = Line::default();
     if filtered {
         let query = format!("/{}", safe(&app.filter));
-        let label = fit_name(&query, room).trim_end().to_owned();
-        room -= label.width();
-        line.push_span(Span::styled(label, BOLD));
+        let (full, short) = if app.at_overview() {
+            ("Esc clear · ? keys", "Esc clear")
+        } else {
+            ("? keys · q back", "q back")
+        };
+        // Keep the query and edit action in the same place across both views.
+        let compact = width < query.width().min(12) + " · ⌫ edit ".width() + full.width();
+        end = if compact { short } else { full };
+        let separator = if compact { " " } else { " · " };
+        let room = width - end.width() - 1 - separator.width() - "⌫ edit".width();
+        line.push_span(Span::styled(
+            fit_name(&query, room).trim_end().to_owned(),
+            BOLD,
+        ));
+        line.push_span(Span::styled(separator, MUTED));
+        line.push_span(Span::styled("⌫", accent));
+        line.push_span(Span::styled(" edit", MUTED));
     }
+    let mut room = width - end.width() - 1 - line.width();
     let active = match &app.focus {
         Focus::Graphs => "g",
         Focus::Cpus { .. } => "c",
@@ -745,10 +775,9 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, scrollable: bool) {
     };
     match &app.focus {
         Focus::Overview => {
-            if filtered {
-                hint("Esc", "clear");
+            if !filtered {
+                hint("/", "find");
             }
-            hint("/", "find");
             hint("↵", "info");
             if app.tree.enabled {
                 hint("←→", "fold");
@@ -783,6 +812,14 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, scrollable: bool) {
             }
             hint("↑↓", "select");
         }
+        Focus::Process(_) => {
+            if !filtered {
+                hint("/", "find");
+            }
+            if scrollable {
+                hint("↑↓", scroll);
+            }
+        }
         _ if scrollable => hint("↑↓", scroll),
         _ => {}
     }
@@ -812,9 +849,9 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, scrollable: bool) {
             line.push_span(Span::styled(" · ", MUTED));
         }
         let style = if key == active {
-            BOLD.add_modifier(Modifier::REVERSED)
+            accent.add_modifier(Modifier::REVERSED)
         } else {
-            BOLD
+            accent
         };
         line.push_span(Span::styled(key, style));
         line.push_span(Span::styled(format!(" {action}"), MUTED));

@@ -33,6 +33,12 @@ show activity by CPU core, GPU, disk and network interface.
 In narrow terminals, the graphs move above the process list. Resizing
 preserves the graph history, filter and selection.
 
+Press `/` to filter and `Enter` to apply. Press `Enter` again to inspect
+the selected process. In either view, `/` edits the filter and `Backspace`
+erases one character at a time. The inspector stays on the same process.
+`Esc` cancels an edit, closes the inspector or clears the filter from the
+process list.
+
 Press `?` for keyboard shortcuts or `q` to quit from the dashboard.
 
 ## Shell commands

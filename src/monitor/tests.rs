@@ -1326,10 +1326,145 @@ fn filtered_overview_keeps_query_at_keyboard_height() {
         let rows = draw(&app, width, 4);
         let footer = rows.last().unwrap();
         assert!(
-            footer.starts_with("/worker") && footer.ends_with("? keys"),
+            footer.starts_with("/worker")
+                && footer.contains("⌫ edit")
+                && footer.contains("Esc clear"),
             "{footer}"
         );
-        assert_eq!(footer.contains(" · Esc clear"), width >= 26, "{footer}");
+        if width >= 45 {
+            assert!(
+                footer.contains("↵ info") && footer.ends_with("? keys"),
+                "{footer}"
+            );
+        }
+    }
+}
+
+#[test]
+fn editing_an_applied_filter_keeps_the_inspector_and_its_scroll_position() {
+    let mut app = App::default();
+    app.observe(reading(
+        Instant::now(),
+        None,
+        vec![
+            process(1, "other", 30.0),
+            process(2, "store", 20.0),
+            process(3, "stop", 10.0),
+        ],
+    ));
+    for c in "/stop".chars() {
+        key(&mut app, KeyCode::Char(c));
+    }
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Enter);
+    let target = app.command_target().unwrap().clone();
+    app.detail_offset = 1;
+    for (width, height) in [(24, 4), (45, 37), (110, 30)] {
+        let rows = draw(&app, width, height);
+        let footer = rows.last().unwrap();
+        assert!(
+            footer.starts_with("/stop") && footer.contains("⌫ edit") && footer.ends_with("q back"),
+            "{footer}"
+        );
+    }
+    key(&mut app, KeyCode::Backspace);
+    assert_eq!(app.filter, "sto");
+    assert!(app.searching());
+    assert_eq!(focused_pid(&app), 3);
+    assert!(draw(&app, 45, 37).last().unwrap().contains("2 rows"));
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.filter, "stop");
+    key(&mut app, KeyCode::Char('/'));
+    for c in ['j', 'k'] {
+        let event = KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        assert!(!app.scroll(event, 10));
+        assert!(app.key(event));
+    }
+    assert_eq!(app.filter, "stopjk");
+    assert!(app.visible.is_empty());
+    key(&mut app, KeyCode::Enter);
+    for query in ["stopj", "stop", "sto", "st", "s", ""] {
+        key(&mut app, KeyCode::Backspace);
+        assert_eq!(app.filter, query);
+        assert_eq!(app.searching(), !query.is_empty());
+        assert!(app.command_target() == Some(&target));
+        assert_eq!(app.detail_offset, 1);
+    }
+    assert_eq!(app.visible.len(), 3);
+    assert_eq!(app.highlighted_row(), Some(2));
+    key(&mut app, KeyCode::Esc);
+    assert!(app.at_overview());
+    assert_eq!(focused_pid(&app), 3);
+}
+
+#[test]
+fn erasing_or_clearing_a_list_filter_keeps_the_selected_match() {
+    for clear in [KeyCode::Esc, KeyCode::Backspace] {
+        let mut app = App::default();
+        app.observe(reading(
+            Instant::now(),
+            None,
+            vec![
+                process(1, "other", 30.0),
+                process(2, "a", 20.0),
+                process(3, "ab", 10.0),
+            ],
+        ));
+        key(&mut app, KeyCode::Char('/'));
+        key(&mut app, KeyCode::Char('a'));
+        key(&mut app, KeyCode::Enter);
+        key(&mut app, KeyCode::Down);
+        key(&mut app, clear);
+        assert!(!app.searching() && app.filter.is_empty());
+        assert_eq!(focused_pid(&app), 3);
+        assert!(!app.key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE)));
+    }
+}
+
+#[test]
+fn process_detail_signals_share_dashboard_colors_and_respect_monochrome() {
+    let mut app = App::default();
+    app.observe(reading(
+        Instant::now(),
+        None,
+        vec![process(1, "stop", 30.0)],
+    ));
+    key(&mut app, KeyCode::Enter);
+    for (width, height) in [(45, 37), (110, 30)] {
+        for color in [true, false] {
+            let mut term = Terminal::new(TestBackend::new(width, height)).unwrap();
+            term.draw(|frame| {
+                view::render(frame, &app, color);
+            })
+            .unwrap();
+            let buffer = term.backend().buffer();
+            let mut cpu = vec![];
+            let mut ram = vec![];
+            let mut left = None;
+            for row in buffer.content().chunks_exact(width as usize) {
+                let text: String = row.iter().map(|c| c.symbol()).collect();
+                if let Some((prefix, _)) = text.split_once("Process 1") {
+                    left = Some(prefix.chars().count());
+                }
+                let Some(left) = left else { continue };
+                if text.contains("Command") {
+                    break;
+                }
+                for cells in row[left..].windows(4) {
+                    let label: String = cells.iter().map(|cell| cell.symbol()).collect();
+                    match label.as_str() {
+                        "CPU " => cpu.push(cells[0].fg),
+                        "RAM " => ram.push(cells[0].fg),
+                        _ => {}
+                    }
+                }
+            }
+            assert_eq!(cpu.len(), 2);
+            assert_eq!(ram.len(), 2);
+            assert_eq!(cpu[0], cpu[1]);
+            assert_eq!(ram[0], ram[1]);
+            assert_eq!(cpu != ram, color);
+        }
     }
 }
 

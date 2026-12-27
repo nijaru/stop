@@ -1,6 +1,7 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::text::Line;
+use ratatui::style::{Color, Style};
+use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use stop::model::format_bytes_parts;
 use stop::output::{command_lines, safe};
@@ -8,7 +9,19 @@ use unicode_width::UnicodeWidthStr;
 
 use super::super::state::{App, Command, Detail, Status};
 use super::graph::sparkline_values;
-use super::{BOLD, MUTED, compact_bytes, cpu_value, fit, title, top};
+use super::{BOLD, MUTED, compact_bytes, cpu_value, fit, palette, title_line, top};
+
+fn field(label: &'static str, value: String, style: Style) -> Line<'static> {
+    let value_style = if value == "—" {
+        MUTED
+    } else {
+        Style::default()
+    };
+    Line::from(vec![
+        Span::styled(label, style),
+        Span::styled(value, value_style),
+    ])
+}
 
 #[derive(Clone, Copy)]
 enum Layout {
@@ -42,57 +55,92 @@ impl Detail {
         }
     }
 
-    fn heading(&self, width: usize, layout: Layout) -> String {
-        let pid = self.record.pid;
-        if matches!(layout, Layout::Panel) {
-            let prefix = self.label().map_or(String::new(), |s| format!("{s} · "));
-            let label = format!("{prefix}Process {pid} · {}", safe(&self.record.name));
-            return super::clip(&label, width.saturating_sub(1)).0.into_owned();
-        }
+    fn heading(&self, width: usize, layout: Layout, color: bool) -> Line<'static> {
+        let mut line = Line::default();
         if let Some(status) = self.label() {
-            let full = format!("{status} · PID {pid}");
-            return if full.width() <= width {
-                full
+            let warning = if color {
+                BOLD.fg(Color::LightYellow)
             } else {
-                format!("{status} · {pid}")
+                BOLD
             };
+            line.push_span(Span::styled(status, warning));
+            line.push_span(Span::styled(" · ", MUTED));
         }
-        let full = format!("Process {pid}");
-        if full.len() < width {
-            full
-        } else {
-            format!("PID {pid}")
+        let pid = self.record.pid.to_string();
+        let prefix = match layout {
+            Layout::Panel => "Process ",
+            Layout::Page if self.label().is_some() => {
+                if line.width() + 4 + pid.len() <= width {
+                    "PID "
+                } else {
+                    ""
+                }
+            }
+            Layout::Page if 8 + pid.len() < width => "Process ",
+            Layout::Page => "PID ",
+        };
+        line.push_span(Span::styled(format!("{prefix}{pid}"), MUTED));
+        if matches!(layout, Layout::Panel) {
+            let room = width.saturating_sub(line.width() + 1);
+            let name = format!(" · {}", safe(&self.record.name));
+            line.push_span(Span::styled(super::clip(&name, room).0.into_owned(), BOLD));
         }
+        line
     }
 
-    fn facts(&self, layout: Layout) -> Vec<String> {
+    fn facts(&self, layout: Layout, color: bool) -> Vec<Line<'static>> {
         let p = &self.record;
         let user = safe(p.user.as_deref().or(p.uid.as_deref()).unwrap_or("—"));
         let state = self.label().map_or_else(|| safe(&p.state), String::from);
         let parent = p.ppid.map_or("—".into(), |p| p.to_string());
+        let state_style = if !color {
+            Style::default()
+        } else if self.label().is_some() {
+            BOLD.fg(Color::LightYellow)
+        } else if matches!(state.as_str(), "running" | "run") {
+            Style::default().fg(Color::LightGreen)
+        } else {
+            Style::default()
+        };
         let mut facts = vec![
-            format!("User: {user}"),
-            format!("State: {state}"),
-            format!("Parent PID: {parent}"),
-            format!("Virtual: {}", layout.bytes(p.virtual_bytes)),
+            field("User: ", user, MUTED),
+            Line::from(vec![
+                Span::styled("State: ", MUTED),
+                Span::styled(state, state_style),
+            ]),
+            field("Parent PID: ", parent, MUTED),
+            field("Virtual: ", layout.bytes(p.virtual_bytes), MUTED),
         ];
         if self.verified() {
             let runtime = self
                 .runtime
                 .map(|secs| format!("{}h {:02}m {:02}s", secs / 3600, secs / 60 % 60, secs % 60));
             let threads = self.threads().map_or_else(|| "—".into(), |n| n.to_string());
-            facts.push(format!("Runtime: {}", runtime.as_deref().unwrap_or("—")));
-            facts.push(format!("Threads: {threads}"));
+            facts.push(field("Runtime: ", runtime.unwrap_or("—".into()), MUTED));
+            facts.push(field("Threads: ", threads, MUTED));
         }
         facts
     }
 }
 
-pub(super) fn render(frame: &mut Frame, area: Rect, detail: &Detail, app: &App) -> usize {
+pub(super) fn render(
+    frame: &mut Frame,
+    area: Rect,
+    detail: &Detail,
+    app: &App,
+    color: bool,
+) -> usize {
     let (heading, rest) = top(area, 1);
     let (summary, body) = top(rest, if rest.height >= 4 { 2 } else { 1 });
-    page_summary(frame, summary, detail);
-    let lines = compose(detail, app, Layout::Page, body.width.into(), body.height);
+    page_summary(frame, summary, detail, color);
+    let lines = compose(
+        detail,
+        app,
+        Layout::Page,
+        body.width.into(),
+        body.height,
+        color,
+    );
     scroll(
         frame,
         (heading, body),
@@ -100,10 +148,17 @@ pub(super) fn render(frame: &mut Frame, area: Rect, detail: &Detail, app: &App) 
         app.detail_offset,
         Layout::Page,
         lines,
+        color,
     )
 }
 
-pub(super) fn panel(frame: &mut Frame, cap: Rect, detail: &Detail, app: &App) -> (usize, u16) {
+pub(super) fn panel(
+    frame: &mut Frame,
+    cap: Rect,
+    detail: &Detail,
+    app: &App,
+    color: bool,
+) -> (usize, u16) {
     let height = cap.height - 2;
     let lines = compose(
         detail,
@@ -111,6 +166,7 @@ pub(super) fn panel(frame: &mut Frame, cap: Rect, detail: &Detail, app: &App) ->
         Layout::Panel,
         usize::from(cap.width - 4),
         height,
+        color,
     );
     let used = lines.len().min(usize::from(height)) as u16 + 2;
     let area = super::desktop_panel(frame, top(cap, used).0);
@@ -121,6 +177,7 @@ pub(super) fn panel(frame: &mut Frame, cap: Rect, detail: &Detail, app: &App) ->
         app.detail_offset,
         Layout::Panel,
         lines,
+        color,
     );
     (end, used)
 }
@@ -132,6 +189,7 @@ fn scroll(
     offset: usize,
     layout: Layout,
     lines: Vec<Line<'static>>,
+    color: bool,
 ) -> usize {
     let width = usize::from(body.width);
     let height = usize::from(body.height);
@@ -143,11 +201,11 @@ fn scroll(
         String::new()
     };
     let available = width.saturating_sub(suffix.width());
-    let label = detail.heading(available, layout);
+    let label = detail.heading(available, layout, color);
     if end > 0 && label.width() >= available {
         suffix = format!("{}/{}", offset + height, lines.len());
     }
-    title(frame, heading, &label, &suffix, BOLD);
+    title_line(frame, heading, label, &suffix);
     frame.render_widget(
         Paragraph::new(
             lines
@@ -161,21 +219,26 @@ fn scroll(
     end
 }
 
-fn page_summary(frame: &mut Frame, area: Rect, detail: &Detail) {
+fn page_summary(frame: &mut Frame, area: Rect, detail: &Detail, color: bool) {
     let record = &detail.record;
     let width = usize::from(area.width);
     let cpu = cpu_value(record.cpu_percent);
     let cpu = if cpu == "—" { cpu } else { format!("{cpu}%") };
-    let metrics = format!("CPU {cpu} · RAM {}", Layout::Page.bytes(record.rss_bytes));
-    let metrics = if metrics.width() <= width {
-        metrics
+    let ram = Layout::Page.bytes(record.rss_bytes);
+    let (separator, ram) = if "CPU  · RAM ".width() + cpu.width() + ram.width() <= width {
+        (" · ", ram)
     } else {
-        format!("CPU {cpu} RAM {}", Layout::Panel.bytes(record.rss_bytes))
+        (" ", Layout::Panel.bytes(record.rss_bytes))
     };
+    let mut metrics = field("CPU ", cpu, palette::CPU.style(color));
+    metrics.push_span(Span::styled(separator, MUTED));
+    metrics
+        .spans
+        .extend(field("RAM ", ram, palette::RAM.style(color)).spans);
     frame.render_widget(
         Paragraph::new(vec![
             Line::styled(fit(&safe(&record.name), width), BOLD),
-            Line::raw(fit(&metrics, width)),
+            metrics,
         ]),
         area,
     );
@@ -187,6 +250,7 @@ fn compose(
     layout: Layout,
     width: usize,
     height: u16,
+    color: bool,
 ) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     let io =
@@ -203,14 +267,21 @@ fn compose(
                 .cpu_percent
                 .map_or("—".into(), |v| format!("{v:.1}%"));
             let mut fields = vec![
-                format!("CPU {cpu}"),
-                format!("RAM {}", layout.bytes(detail.record.rss_bytes)),
+                field("CPU ", cpu, palette::CPU.style(color)),
+                field(
+                    "RAM ",
+                    layout.bytes(detail.record.rss_bytes),
+                    palette::RAM.style(color),
+                ),
             ];
             if let Some([read, write]) = io {
-                fields.extend([format!("Read {read}"), format!("Write {write}")]);
+                fields.extend([
+                    field("Read ", read, palette::READ.style(color)),
+                    field("Write ", write, palette::WRITE.style(color)),
+                ]);
             }
             if !detail.verified() {
-                fields.push("Identity unverified".into());
+                fields.push(Line::styled("Identity unverified", MUTED));
             }
             pack(&mut lines, fields, width);
         }
@@ -219,12 +290,16 @@ fn compose(
                 lines.push(Line::styled("Identity unverified", MUTED));
             }
             if let Some([read, write]) = io {
-                let full = format!("Read {read} · Write {write}");
-                let line = Line::raw(if full.width() <= width {
-                    full
-                } else {
-                    format!("R {read}  W {write}")
-                });
+                let (r, sep, w) =
+                    if "Read  · Write ".width() + read.width() + write.width() <= width {
+                        ("Read ", " · ", "Write ")
+                    } else {
+                        ("R ", "  ", "W ")
+                    };
+                let mut line = field(r, read, palette::READ.style(color));
+                line.push_span(Span::styled(sep, MUTED));
+                line.spans
+                    .extend(field(w, write, palette::WRITE.style(color)).spans);
                 // Reserve the command heading and an argument at keyboard height.
                 if height >= 3 {
                     lines.push(line);
@@ -235,19 +310,25 @@ fn compose(
         }
     }
     if detail.verified() {
-        let graph = |cells, cpu| process_sparkline(detail, app, cells, cpu);
+        let graph = |cells, cpu| {
+            let accent = if cpu { palette::CPU } else { palette::RAM };
+            Span::styled(
+                process_sparkline(detail, app, cells, cpu),
+                accent.style(color),
+            )
+        };
         match layout {
             Layout::Panel => {
                 let half = (width - 2) / 2;
-                lines.push(Line::raw(format!(
-                    "{}  {}",
+                lines.push(Line::from(vec![
                     graph(half, true),
-                    graph(half, false)
-                )));
+                    Span::raw("  "),
+                    graph(half, false),
+                ]));
             }
             Layout::Page if height >= 10 => {
-                lines.push(Line::raw(graph(width, true)));
-                lines.push(Line::raw(graph(width, false)));
+                lines.push(Line::from(graph(width, true)));
+                lines.push(Line::from(graph(width, false)));
                 lines.push(Line::default());
             }
             Layout::Page => {}
@@ -265,31 +346,31 @@ fn compose(
                 .map(|line| Line::raw(line.to_owned())),
         ),
     }
-    let facts = detail.facts(layout);
+    let facts = detail.facts(layout, color);
     match layout {
         Layout::Panel => pack(&mut lines, facts, width),
         Layout::Page => {
             lines.push(Line::default());
             lines.extend(deferred);
-            lines.extend(facts.into_iter().map(|fact| Line::raw(fit(&fact, width))));
+            lines.extend(facts);
         }
     }
     lines
 }
 
-fn pack(lines: &mut Vec<Line<'static>>, fields: Vec<String>, width: usize) {
-    let mut row = String::new();
+fn pack(lines: &mut Vec<Line<'static>>, fields: Vec<Line<'static>>, width: usize) {
+    let mut row = Line::default();
     for value in fields {
-        if !row.is_empty() {
+        if !row.spans.is_empty() {
             if row.width() + 3 + value.width() > width {
-                lines.push(Line::raw(std::mem::take(&mut row)));
+                lines.push(std::mem::take(&mut row));
             } else {
-                row.push_str(" · ");
+                row.push_span(Span::styled(" · ", MUTED));
             }
         }
-        row.push_str(&super::clip(&value, width).0);
+        row.spans.extend(value.spans);
     }
-    lines.push(Line::raw(row));
+    lines.push(row);
 }
 
 fn display_args<'a>(args: &'a [String], name: &str) -> &'a [String] {

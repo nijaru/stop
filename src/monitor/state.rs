@@ -956,6 +956,10 @@ impl App {
         {
             return false;
         }
+        // Scroll runs before key dispatch. The editor owns j/k in details.
+        if self.searching() && self.detail().is_some() {
+            return false;
+        }
         if self.at_overview() {
             if max == 0 {
                 return false;
@@ -1026,10 +1030,29 @@ impl App {
         self.cursor = self.visible.len().checked_sub(1).map(|last| last.min(row));
     }
 
-    fn filter_changed(&mut self) {
-        self.following = None;
-        self.cursor = None;
-        self.project(None);
+    fn start_search(&mut self) -> bool {
+        self.before_search = Some(Search {
+            filter: self.filter.clone(),
+            selection: self.selection(),
+            following: self.following.clone(),
+            cursor: self.cursor,
+        });
+        true
+    }
+
+    fn shorten_filter(&mut self, end: usize) {
+        let selection = self.command_target().cloned().or_else(|| self.selection());
+        self.filter.truncate(end);
+        self.project(selection);
+        // Finish erasing an applied query, but keep a fresh / prompt editable.
+        if end == 0
+            && self
+                .before_search
+                .as_ref()
+                .is_some_and(|s| !s.filter.is_empty())
+        {
+            self.before_search = None;
+        }
     }
 
     fn tree_key(&mut self, key: KeyCode) -> bool {
@@ -1069,6 +1092,35 @@ impl App {
         true
     }
 
+    fn edit_filter(&mut self, code: KeyCode) -> bool {
+        match code {
+            KeyCode::Enter => self.before_search = None,
+            KeyCode::Esc => {
+                if let Some(before) = self.before_search.take() {
+                    self.filter = before.filter;
+                    self.following = before.following;
+                    self.cursor = before.cursor;
+                    self.project(before.selection);
+                }
+            }
+            KeyCode::Up if self.at_overview() => self.move_to(self.cursor().saturating_sub(1)),
+            KeyCode::Down if self.at_overview() => self.move_to(self.cursor().saturating_add(1)),
+            KeyCode::Backspace => {
+                if let Some((start, _)) = self.filter.grapheme_indices(true).next_back() {
+                    self.shorten_filter(start);
+                }
+            }
+            KeyCode::Char(c) if !c.is_control() && self.filter.len() + c.len_utf8() <= 256 => {
+                self.filter.push(c);
+                self.following = None;
+                self.cursor = None;
+                self.project(None);
+            }
+            _ => return false,
+        }
+        true
+    }
+
     pub fn at_overview(&self) -> bool {
         self.help_offset.is_none() && matches!(self.focus, Focus::Overview)
     }
@@ -1082,31 +1134,7 @@ impl App {
         }
         self.follow_failed_at = None;
         if self.searching() {
-            match key.code {
-                KeyCode::Enter => self.before_search = None,
-                KeyCode::Esc => {
-                    if let Some(before) = self.before_search.take() {
-                        self.filter = before.filter;
-                        self.following = before.following;
-                        self.cursor = before.cursor;
-                        self.project(before.selection);
-                    }
-                }
-                KeyCode::Up => self.move_to(self.cursor().saturating_sub(1)),
-                KeyCode::Down => self.move_to(self.cursor().saturating_add(1)),
-                KeyCode::Backspace => {
-                    if let Some((start, _)) = self.filter.grapheme_indices(true).next_back() {
-                        self.filter.truncate(start);
-                        self.filter_changed();
-                    }
-                }
-                KeyCode::Char(c) if !c.is_control() && self.filter.len() + c.len_utf8() <= 256 => {
-                    self.filter.push(c);
-                    self.filter_changed();
-                }
-                _ => return false,
-            }
-            return true;
+            return self.edit_filter(key.code);
         }
         if key.code == KeyCode::Char('q') && key.modifiers.is_empty() {
             key.code = KeyCode::Char('b');
@@ -1153,6 +1181,16 @@ impl App {
         if self.move_device(key.code) {
             return true;
         }
+        if matches!(self.focus, Focus::Overview | Focus::Process(_)) {
+            match key.code {
+                KeyCode::Char('/' | 'f') => return self.start_search(),
+                KeyCode::Backspace if !self.filter.is_empty() => {
+                    self.start_search();
+                    return self.edit_filter(key.code);
+                }
+                _ => {}
+            }
+        }
         if !matches!(self.focus, Focus::Overview) {
             if matches!(key.code, KeyCode::Esc | KeyCode::Char('b')) {
                 self.switch_view('b');
@@ -1161,18 +1199,7 @@ impl App {
             return false;
         }
         match key.code {
-            KeyCode::Char('/' | 'f') => {
-                self.before_search = Some(Search {
-                    filter: self.filter.clone(),
-                    selection: self.selection(),
-                    following: self.following.clone(),
-                    cursor: self.cursor,
-                });
-            }
-            KeyCode::Esc if !self.filter.is_empty() => {
-                self.filter.clear();
-                self.filter_changed();
-            }
+            KeyCode::Esc if !self.filter.is_empty() => self.shorten_filter(0),
             KeyCode::Char('F') => {
                 if self.following.take().is_none() && !self.visible.is_empty() {
                     self.move_to(self.cursor());
