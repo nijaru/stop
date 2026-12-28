@@ -133,10 +133,11 @@ struct Point {
 /// correlate later readings against, so they stay absent rather than guess.
 struct ProcPoint {
     pid: u32,
-    // Native IDs usually fit inline. Longer tokens stay exact, never hashed or truncated.
-    birth_id: compact_str::CompactString,
+    // Share the exact token, not an unchecked PID or a hash of the birth ID.
+    birth_id: Arc<compact_str::CompactString>,
     cpu: Option<f32>,
-    rss: Option<u64>,
+    // Only graphs use historical RSS. The inventory keeps exact byte counts.
+    rss: Option<f32>,
 }
 
 impl Point {
@@ -157,7 +158,7 @@ impl Point {
             _ => self.procs.binary_search_by_key(&pid, |p| p.pid).ok()?,
         };
         let process = &self.procs[index];
-        (process.birth_id == birth).then_some(index)
+        (process.birth_id.as_str() == birth).then_some(index)
     }
 }
 
@@ -244,15 +245,27 @@ impl History {
             .filter_map(|p| Some((p, p.birth_id.as_deref()?)))
             .collect();
         rows.sort_unstable_by_key(|(p, _)| p.pid);
+        // Merge the two PID-sorted samples to share unchanged birth strings.
+        let mut previous = self
+            .points
+            .back()
+            .filter(|point| point.scope.is_some() && point.scope == data.metadata.scope_id)
+            .into_iter()
+            .flat_map(|point| &point.procs)
+            .peekable();
         let (procs, io): (Vec<_>, Vec<_>) = rows
             .into_iter()
             .map(|(p, birth)| {
+                while previous.next_if(|old| old.pid < p.pid).is_some() {}
+                let birth_id = previous
+                    .next_if(|old| old.pid == p.pid && old.birth_id.as_str() == birth)
+                    .map_or_else(|| Arc::new(birth.into()), |old| old.birth_id.clone());
                 (
                     ProcPoint {
                         pid: p.pid,
-                        birth_id: birth.into(),
+                        birth_id,
                         cpu: p.cpu_percent,
-                        rss: p.rss_bytes,
+                        rss: p.rss_bytes.map(|bytes| bytes as f32),
                     },
                     DiskCounters {
                         read: p.io_read_bytes,
@@ -327,7 +340,7 @@ impl History {
                     .outgoing
                     .map(|rate| rate as f32),
                 Metric::ProcessCpu(id) => point.process(id, &mut hint)?.cpu,
-                Metric::ProcessRam(id) => point.process(id, &mut hint)?.rss.map(|v| v as f32),
+                Metric::ProcessRam(id) => point.process(id, &mut hint)?.rss,
             },
         )
     }
@@ -446,7 +459,7 @@ impl Detail {
                 .map(|point| {
                     let values = point
                         .process(id, &mut hint)
-                        .map_or([None; 2], |p| [p.cpu, p.rss.map(|n| n as f32)]);
+                        .map_or([None; 2], |p| [p.cpu, p.rss]);
                     (point.at, values)
                 })
                 .collect();

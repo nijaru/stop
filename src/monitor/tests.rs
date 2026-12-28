@@ -1295,20 +1295,30 @@ fn process_peaks_join_only_the_same_birth_and_keep_missing_samples() {
 
     use super::state::Identity;
 
-    let mut timeline = Timeline::default();
-    let mut app = App::default();
+    let mut history = History::default();
     let now = Instant::now();
-    for (seconds, cpu, rss, birth) in [
-        (0, 10.0, 100, "7:1"),
-        (1, 50.0, 200, "7:1"),
-        (2, 99.0, 300, "7:2"),
+    for (seconds, cpu, rss, birth, scope) in [
+        (0, 10.0, Some(100), "7:1", "scope"),
+        (1, 50.0, Some(200), "7:1", "scope"),
+        (2, 99.0, Some(300), "7:2", "scope"),
+        (3, 80.0, Some(400), "7:1", "other"),
+        (4, 30.0, None, "7:1", "scope"),
     ] {
         let mut p = process(7, "worker", cpu);
-        p.rss_bytes = Some(rss);
+        p.rss_bytes = rss;
         p.birth_id = Some(birth.into());
-        timeline.observe(
-            &mut app,
-            reading(now + Duration::from_secs(seconds), None, vec![p]),
+        let mut data = reading(now, None, vec![p]).data;
+        data.metadata.scope_id = Some(scope.into());
+        if seconds == 1 {
+            data.processes.push(process(2, "neighbor", 20.));
+        }
+        history.push(
+            now + Duration::from_secs(seconds),
+            &data,
+            &Default::default(),
+            Activity::default(),
+            super::gpu::Reading::Unavailable,
+            vec![],
         );
     }
     let id = Identity {
@@ -1319,12 +1329,12 @@ fn process_peaks_join_only_the_same_birth_and_keep_missing_samples() {
         },
     };
     assert_eq!(
-        &app.peaks(Metric::ProcessCpu(&id), 60)[57..],
-        &[Some(10.0), Some(50.0), None]
+        &history.peaks(Metric::ProcessCpu(&id), 60, 60)[55..],
+        &[Some(10.0), Some(50.0), None, None, Some(30.)]
     );
     assert_eq!(
-        &app.peaks(Metric::ProcessRam(&id), 60)[57..],
-        &[Some(100.0), Some(200.0), None]
+        &history.peaks(Metric::ProcessRam(&id), 60, 60)[55..],
+        &[Some(100.0), Some(200.0), None, None, None]
     );
 }
 
