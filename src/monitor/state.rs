@@ -606,6 +606,23 @@ impl<'a> ProcessFilter<'a> {
     }
 }
 
+/// Geometry of the last frame, in logical rows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Scroll {
+    pub max: usize,
+    pub page: usize,
+}
+
+impl Scroll {
+    pub fn lines(max: usize) -> Self {
+        Self { max, page: 0 }
+    }
+
+    pub fn list(page: usize) -> Self {
+        Self { max: 0, page }
+    }
+}
+
 pub(super) struct App {
     window_secs: usize,
     pub reading: Option<Reading>,
@@ -968,7 +985,7 @@ impl App {
         self.detail()?.target()
     }
 
-    pub fn scroll(&mut self, key: KeyEvent, max: usize) -> bool {
+    pub fn scroll(&mut self, key: KeyEvent, Scroll { max, page }: Scroll) -> bool {
         if key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
@@ -980,10 +997,9 @@ impl App {
             return false;
         }
         if self.at_overview() {
-            if max == 0 {
+            if page == 0 {
                 return false;
             }
-            let page = max;
             let row = match key.code {
                 KeyCode::PageUp => self.cursor().saturating_sub(page),
                 KeyCode::PageDown => self.cursor().saturating_add(page),
@@ -996,6 +1012,9 @@ impl App {
             offset
         } else {
             match &mut self.focus {
+                Focus::Process(_) if matches!(key.code, KeyCode::Up | KeyCode::Down) => {
+                    return false;
+                }
                 Focus::Process(_) => &mut self.detail_offset,
                 Focus::Filesystems { cursor, .. } => cursor,
                 Focus::Cpus { offset, .. } | Focus::Gpu { offset, .. } => offset,
@@ -1006,6 +1025,8 @@ impl App {
         *offset = match key.code {
             KeyCode::Up | KeyCode::Char('k') => current.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => current.saturating_add(1).min(max),
+            KeyCode::PageUp if page > 0 => current.saturating_sub(page),
+            KeyCode::PageDown if page > 0 => current.saturating_add(page).min(max),
             KeyCode::Home => 0,
             KeyCode::End => max,
             _ => return false,
@@ -1047,6 +1068,23 @@ impl App {
         self.follow_failed_at = None;
         self.following = None;
         self.cursor = self.visible.len().checked_sub(1).map(|last| last.min(row));
+    }
+
+    fn inspect(&mut self, rank: usize) -> bool {
+        let Some((data, history)) = self.table() else {
+            return false;
+        };
+        let Some(row) = self.visible.get(rank) else {
+            return false;
+        };
+        let mut detail = Detail::new(&data.processes[row.index], data, history);
+        if let (Some((_, paused)), Some(current)) = (&self.paused, &mut self.reading) {
+            detail.observe(current, paused);
+        }
+        self.cursor = Some(rank);
+        self.detail_offset = 0;
+        self.focus = Focus::Process(Box::new(detail));
+        true
     }
 
     fn start_search(&mut self, key: KeyCode) -> bool {
@@ -1214,6 +1252,19 @@ impl App {
                 _ => {}
             }
         }
+        if self.detail().is_some() && matches!(key.code, KeyCode::Up | KeyCode::Down) {
+            let rank = match (self.cursor, key.code) {
+                (Some(row), KeyCode::Up) => row.checked_sub(1),
+                (Some(row), _) => Some(row + 1),
+                (None, KeyCode::Up) => self.visible.len().checked_sub(1),
+                (None, _) => Some(0),
+            };
+            if rank.is_some_and(|row| self.inspect(row)) {
+                self.following = None;
+                return true;
+            }
+            return false;
+        }
         if !matches!(self.focus, Focus::Overview) {
             if matches!(key.code, KeyCode::Esc | KeyCode::Char('b')) {
                 self.switch_view('b');
@@ -1270,21 +1321,7 @@ impl App {
             KeyCode::Down | KeyCode::Char('j') => self.move_to(self.cursor().saturating_add(1)),
             KeyCode::Home => self.move_to(0),
             KeyCode::End => self.move_to(usize::MAX),
-            KeyCode::Enter => {
-                let Some((data, history)) = self.table() else {
-                    return false;
-                };
-                let Some(row) = self.visible.get(self.cursor()) else {
-                    return false;
-                };
-                let mut detail = Detail::new(&data.processes[row.index], data, history);
-                if let (Some((_, paused)), Some(current)) = (&self.paused, &mut self.reading) {
-                    detail.observe(current, paused);
-                }
-                self.cursor = Some(self.cursor());
-                self.detail_offset = 0;
-                self.focus = Focus::Process(Box::new(detail));
-            }
+            KeyCode::Enter => return self.inspect(self.cursor()),
             _ => return false,
         }
         true

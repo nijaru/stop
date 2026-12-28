@@ -9,7 +9,7 @@ use stop::model::format_bytes_parts;
 use stop::output::{command_lines, safe};
 use unicode_width::UnicodeWidthStr;
 
-use super::super::state::{App, Command, Detail, Status, WrappedCommand};
+use super::super::state::{App, Command, Detail, Scroll, Status, WrappedCommand};
 use super::graph::sparkline_values;
 use super::{BOLD, MUTED, compact_bytes, cpu_value, fit, palette, title_line, top};
 
@@ -131,7 +131,7 @@ pub(super) fn render(
     detail: &Detail,
     app: &App,
     color: bool,
-) -> usize {
+) -> Scroll {
     let (heading, rest) = top(area, 1);
     let (summary, body) = top(rest, if rest.height >= 4 { 2 } else { 1 });
     page_summary(frame, summary, detail, color);
@@ -160,7 +160,7 @@ pub(super) fn panel(
     detail: &Detail,
     app: &App,
     color: bool,
-) -> (usize, u16) {
+) -> (Scroll, u16) {
     let height = cap.height - 2;
     let lines = compose(
         detail,
@@ -205,7 +205,7 @@ fn scroll(
     layout: Layout,
     lines: Content<'_>,
     color: bool,
-) -> usize {
+) -> Scroll {
     let width = usize::from(body.width);
     let height = usize::from(body.height);
     let end = lines.len().saturating_sub(height);
@@ -234,7 +234,10 @@ fn scroll(
         ),
         body,
     );
-    end
+    Scroll {
+        max: end,
+        page: height,
+    }
 }
 
 fn page_summary(frame: &mut Frame, area: Rect, detail: &Detail, color: bool) {

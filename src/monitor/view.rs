@@ -10,7 +10,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use super::activity::Resource;
-use super::state::{ActivitySeries, App, Detail, Focus, Metric};
+use super::state::{ActivitySeries, App, Detail, Focus, Metric, Scroll};
 
 mod activity;
 mod cpus;
@@ -31,15 +31,14 @@ const BOLD: Style = Style::new()
     .remove_modifier(Modifier::DIM)
     .add_modifier(Modifier::BOLD);
 
-/// Return the process page size on the overview or the maximum scroll
-/// offset in a focused view. The app owns the cursor and scroll position.
-pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
+/// Return the viewport geometry. The app owns the cursor and scroll position.
+pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> Scroll {
     let area = frame.area();
     if let Some(offset) = app.help_offset
         && area.width >= MIN_WIDTH
         && area.height >= 3
     {
-        return key_guide(frame, area, offset);
+        return Scroll::lines(key_guide(frame, area, offset));
     }
     let short_view = area.height >= 4 && !matches!(app.focus, Focus::Graphs | Focus::Activity(_));
     if area.width < MIN_WIDTH || (area.height < MIN_HEIGHT && !short_view) {
@@ -57,7 +56,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
         if searching {
             controls(frame, input, app, false, color);
         }
-        return 0;
+        return Scroll::default();
     }
     let short = area.height < MIN_HEIGHT;
     let (header, body) = top(area, u16::from(!short));
@@ -66,29 +65,31 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> usize {
     if !short {
         render_header(frame, header, app, wide, color);
     }
-    let end = match &app.focus {
-        Focus::Filesystems { cursor, .. } => filesystems::render(frame, body, app, *cursor),
-        Focus::Cpus { offset, .. } => cpus::render(frame, body, app, *offset, color),
-        Focus::Gpu { offset, .. } => gpu::render(frame, body, app, *offset, color),
+    let scroll = match &app.focus {
+        Focus::Filesystems { cursor, .. } => {
+            Scroll::lines(filesystems::render(frame, body, app, *cursor))
+        }
+        Focus::Cpus { offset, .. } => Scroll::lines(cpus::render(frame, body, app, *offset, color)),
+        Focus::Gpu { offset, .. } => Scroll::lines(gpu::render(frame, body, app, *offset, color)),
         Focus::Activity(focus) => {
             activity::focused(frame, body, app, focus.series(), color);
-            0
+            Scroll::default()
         }
         Focus::Graphs => {
             graph::expanded(frame, body, app, color);
-            0
+            Scroll::default()
         }
         Focus::Overview | Focus::Process(_) if wide => {
             desktop(frame, body, app, app.detail(), color)
         }
         Focus::Process(detail) => detail::render(frame, body, detail, app, color),
         Focus::Overview if short || (app.searching() && body.height < 12) => {
-            processes::render(frame, body, app, false)
+            Scroll::list(processes::render(frame, body, app, false))
         }
-        Focus::Overview => stacked(frame, body, app, color),
+        Focus::Overview => Scroll::list(stacked(frame, body, app, color)),
     };
-    controls(frame, footer, app, end > 0, color);
-    end
+    controls(frame, footer, app, scroll.max > 0, color);
+    scroll
 }
 
 fn render_header(frame: &mut Frame, header: Rect, app: &App, wide: bool, color: bool) {
@@ -189,7 +190,7 @@ fn desktop(
     app: &App,
     detail: Option<&Detail>,
     color: bool,
-) -> usize {
+) -> Scroll {
     let rail_width = (u32::from(body.width) * 3 / 8) as u16;
     let (rail, _, inventory) = across(body, rail_width, 1);
     monitoring(frame, rail, app, color);
@@ -206,7 +207,7 @@ fn desktop(
         end
     } else {
         let inventory = desktop_panel(frame, inventory);
-        processes::render(frame, inventory, app, color)
+        Scroll::list(processes::render(frame, inventory, app, color))
     }
 }
 
@@ -603,8 +604,13 @@ fn key_guide(frame: &mut Frame, area: Rect, offset: usize) -> usize {
         ("f", "Disk: capacity"),
         ("↑↓ / jk", "Select device"),
         ("a", "All devices"),
-        ("↑↓ / jk", "Scroll details"),
-        ("/ or ⌫", "Edit in details"),
+        ("↑↓ / jk", "Scroll CPU/GPU"),
+        ("", "Process details"),
+        ("↑↓", "Switch process"),
+        ("j / k", "Scroll down/up"),
+        ("PgUp/Dn", "Page details"),
+        ("Home/End", "Top/bottom"),
+        ("/ or ⌫", "Edit filter"),
         ("Esc / b", "Go back"),
         ("CPU%", "100% = one core"),
         ("", "Anywhere outside filter"),
@@ -717,8 +723,13 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, scrollable: bool, color: b
     // Help lists every binding. Here, spend space on complete, actionable
     // hints in priority order, never on a row of unexplained keys.
     let filtered = (app.at_overview() || app.detail().is_some()) && !app.filter.is_empty();
+    let compact_detail = app.detail().is_some()
+        && !filtered
+        && width < "↑↓ select · jk scroll ? keys · q back".width();
     let mut end = if app.at_overview() {
         "? keys · q quit"
+    } else if compact_detail {
+        "q back"
     } else {
         "? keys · q back"
     };
@@ -815,11 +826,12 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, scrollable: bool, color: b
             hint("↑↓", "select");
         }
         Focus::Process(_) => {
+            hint("↑↓", if compact_detail { "pick" } else { "select" });
+            if scrollable {
+                hint("jk", if compact_detail { "more" } else { "scroll" });
+            }
             if !filtered {
                 hint("/", "find");
-            }
-            if scrollable {
-                hint("↑↓", scroll);
             }
         }
         _ if scrollable => hint("↑↓", scroll),

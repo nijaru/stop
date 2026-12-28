@@ -7,7 +7,7 @@ use stop::model::{CollectionMetadata, ProcessInfo, SCHEMA_VERSION, SystemMetrics
 
 use super::activity::{Activity, Device, DeviceKey, Observation, Rates, Resource};
 use super::state::{
-    ActivitySeries, App, Command, CommandReading, History, Metric, Reading, SortKey, Status,
+    ActivitySeries, App, Command, CommandReading, History, Metric, Reading, Scroll, SortKey, Status,
 };
 use super::storage::{Filesystem, Filesystems, Space, Swap};
 use super::view;
@@ -313,11 +313,11 @@ fn paging_tracks_layout_and_reverse_sort_keeps_unknowns_last() {
     assert_eq!(focused_pid(&app), 1);
     assert!(draw(&app, 24, 9).join("\n").contains("CPU ↑"));
     let page = draw_with_scroll(&app, 24, 9).1;
-    assert_eq!(page, 3);
+    assert_eq!(page.page, 3);
     assert!(app.scroll(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE), page));
     assert_eq!(app.cursor(), 3);
     let bigger = draw_with_scroll(&app, 45, 37).1;
-    assert!(bigger > page);
+    assert!(bigger.page > page.page);
     assert!(app.scroll(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE), bigger));
     assert_eq!(app.cursor(), 0);
     key(&mut app, KeyCode::End);
@@ -972,6 +972,51 @@ fn detail_rewraps_when_the_executable_or_arguments_change() {
 }
 
 #[test]
+fn inspector_arrows_browse_filtered_paused_rows_without_wrapping() {
+    let mut app = App::default();
+    let now = Instant::now();
+    app.observe(reading(
+        now,
+        None,
+        vec![
+            process(1, "worker", 30.),
+            process(2, "other", 20.),
+            process(3, "worker", 10.),
+        ],
+    ));
+    for c in "/worker".chars() {
+        key(&mut app, KeyCode::Char(c));
+    }
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Char('F'));
+    key(&mut app, KeyCode::Char('p'));
+    key(&mut app, KeyCode::Enter);
+    let mut replacement = process(3, "replacement", 50.);
+    replacement.birth_id = Some("new".into());
+    app.observe(reading(
+        now + Duration::from_secs(1),
+        None,
+        vec![replacement, process(1, "worker", 5.)],
+    ));
+    for (width, height) in [(24, 9), (45, 37), (110, 30)] {
+        let (_, scroll) = draw_with_scroll(&app, width, height);
+        let down = KeyEvent::new(KeyCode::Down, KeyModifiers::NONE);
+        assert!(!app.scroll(down, scroll));
+        assert!(app.key(down));
+        assert!(app.following.is_none());
+        let detail = app.detail().unwrap();
+        assert_eq!(detail.record.pid, 3);
+        assert!(matches!(detail.status, Status::Exited));
+        assert!(!app.key(down));
+        key(&mut app, KeyCode::Up);
+        assert_eq!(app.detail().unwrap().record.pid, 1);
+    }
+    key(&mut app, KeyCode::Down);
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(focused_pid(&app), 3);
+}
+
+#[test]
 fn process_command_wraps_and_scrolls_and_old_results_do_not_cross_selections() {
     let mut app = App::default();
     let now = Instant::now();
@@ -989,13 +1034,20 @@ fn process_command_wraps_and_scrolls_and_old_results_do_not_cross_selections() {
             "/srv/api/worker.py".into(),
             "".into(),
             "\u{1b}[31m".into(),
-            "nonbreaking-".repeat(20),
+            "nonbreaking-".repeat(40),
             "last-argument".into(),
         ]),
     });
     app.observe(updated);
+    let phone = draw(&app, 24, 9);
+    assert_eq!(phone[8], "↑↓ pick · jk more q back");
     let (first, end) = draw_with_scroll(&app, 32, 16);
-    assert!(end > 0);
+    assert!(end.max > 0);
+    assert_eq!(end.page, 11);
+    assert!(app.scroll(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE), end));
+    assert_eq!(app.detail_offset, end.page.min(end.max));
+    assert!(app.scroll(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE), end));
+    assert_eq!(app.detail_offset, 0);
     let screen = first.join("\n");
     assert!(screen.contains("/srv/api/worker.py") && screen.contains(r#""""#));
     assert!(screen.contains("RAM 17.0 MiB"));
@@ -1004,19 +1056,21 @@ fn process_command_wraps_and_scrolls_and_old_results_do_not_cross_selections() {
         keyboard_detail.contains("Process 17") && keyboard_detail.contains("/srv/api/worker.py")
     );
     assert!(!screen.contains('\u{1b}'));
-    for _ in 0..end {
-        assert!(app.scroll(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE), end));
+    for _ in 0..end.max {
+        assert!(app.scroll(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE), end));
         let screen = draw(&app, 32, 16).join("\n");
         assert!(screen.contains("Process 17"));
     }
-    assert_eq!(app.detail_offset, end);
-    assert!(!app.scroll(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE), end));
-    let wide = draw(&app, 110, 30).join("\n");
+    assert_eq!(app.detail_offset, end.max);
+    assert!(!app.scroll(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE), end));
+    let (wide, panel) = draw_with_scroll(&app, 110, 30);
+    let wide = wide.join("\n");
+    assert_eq!(panel.page, 12);
     assert!(wide.contains("last-argument") && wide.contains("Virtual:"));
     assert!(wide.contains("Threads: 7") && wide.contains("Runtime: —"));
-    key(&mut app, KeyCode::Esc);
-    key(&mut app, KeyCode::Down);
-    key(&mut app, KeyCode::Enter);
+    let down = KeyEvent::new(KeyCode::Down, KeyModifiers::NONE);
+    assert!(!app.scroll(down, panel));
+    assert!(app.key(down));
     assert!(matches!(app.detail().unwrap().command(), Command::Loading));
     assert_eq!(app.detail_offset, 0);
     let fresh = draw(&app, 32, 16).join("\n");
@@ -1070,7 +1124,10 @@ fn key_guide_scrolls_at_keyboard_height_without_replacing_the_current_view() {
     key(&mut app, KeyCode::Enter);
     let target = app.command_target().unwrap().clone();
     let (_, detail_end) = draw_with_scroll(&app, 24, 6);
-    assert!(app.scroll(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE), detail_end));
+    assert!(app.scroll(
+        KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE),
+        detail_end
+    ));
     assert_eq!(app.detail_offset, 1);
 
     key(&mut app, KeyCode::Char('?'));
@@ -1079,8 +1136,14 @@ fn key_guide_scrolls_at_keyboard_height_without_replacing_the_current_view() {
     assert!(first.iter().any(|row| row.ends_with("Inspect process")));
     assert!(first[5].contains("Esc/b back"));
     for width in [24, 52] {
-        let guide = draw(&app, width, 40).join("\n");
-        for action in ["Cycle sort key", "15/30/60s span", "Back or quit"] {
+        let guide = draw(&app, width, 44).join("\n");
+        for action in [
+            "Cycle sort key",
+            "15/30/60s span",
+            "Switch process",
+            "Scroll down/up",
+            "Back or quit",
+        ] {
             assert!(guide.contains(action), "{guide}");
         }
     }
@@ -1088,7 +1151,7 @@ fn key_guide_scrolls_at_keyboard_height_without_replacing_the_current_view() {
     let last = draw(&app, 24, 6).join("\n");
     assert!(last.contains("Toggle help") && last.contains("Quit"));
     let (wide, wide_end) = draw_with_scroll(&app, 110, 30);
-    assert_eq!(wide_end, 0);
+    assert_eq!(wide_end.max, 0);
     assert!(wide.iter().any(|row| row.contains("Disk / network")));
     assert!(!app.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE)));
     app.observe(reading(now + Duration::from_secs(1), None, procs()));
@@ -1411,7 +1474,7 @@ fn editing_an_applied_filter_keeps_the_inspector_and_its_scroll_position() {
     key(&mut app, KeyCode::Char('/'));
     for c in ['j', 'k'] {
         let event = KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
-        assert!(!app.scroll(event, 10));
+        assert!(!app.scroll(event, Scroll::lines(10)));
         assert!(app.key(event));
     }
     assert_eq!(app.filter, "stopjk");
@@ -1677,7 +1740,7 @@ fn grouped_cpu_scroll_range_survives_phone_resize() {
         assert!(rows[7].starts_with("cpu3"), "{rows:?}");
     }
     let end = draw_with_scroll(&app, 24, 9).1;
-    for offset in 1..=end {
+    for offset in 1..=end.max {
         assert!(app.scroll(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE), end));
         let rows = draw(&app, 24, 9);
         let names: Vec<_> = rows
@@ -1718,7 +1781,7 @@ fn long_command_keeps_pid_and_scroll_position_at_phone_width() {
     assert!(app.scroll(KeyEvent::new(KeyCode::End, KeyModifiers::NONE), end));
     let rows = draw(&app, 24, 9);
     assert!(
-        rows[1].contains("1234567") && rows[1].ends_with(&format!("/{}", end + 4)),
+        rows[1].contains("1234567") && rows[1].ends_with(&format!("/{}", end.max + 4)),
         "{}",
         rows[1]
     );
@@ -1728,9 +1791,9 @@ fn draw(app: &App, width: u16, height: u16) -> Vec<String> {
     draw_with_scroll(app, width, height).0
 }
 
-fn draw_with_scroll(app: &App, width: u16, height: u16) -> (Vec<String>, usize) {
+fn draw_with_scroll(app: &App, width: u16, height: u16) -> (Vec<String>, Scroll) {
     let mut term = Terminal::new(TestBackend::new(width, height)).unwrap();
-    let mut scroll_end = 0;
+    let mut scroll_end = Scroll::default();
     term.draw(|frame| scroll_end = view::render(frame, app, false))
         .unwrap();
     let rows = term
@@ -2055,7 +2118,7 @@ fn cpu_groups_follow_native_slots_and_keep_unknowns() {
     let (_, end) = draw_with_scroll(&app, 24, 9);
     assert_eq!(
         app.scroll(KeyEvent::new(KeyCode::End, KeyModifiers::NONE), end),
-        end > 0
+        end.max > 0
     );
     assert!(draw(&app, 24, 9).join("\n").contains("cpu0"));
 }
@@ -2227,7 +2290,7 @@ fn host_summary_and_cpu_page_work_without_changing_the_phone_overview() {
             .iter()
             .any(|row| row.starts_with("cpu15") && row.contains("100.0%"))
     );
-    assert_eq!(draw_with_scroll(&app, 110, 30).1, 0);
+    assert_eq!(draw_with_scroll(&app, 110, 30).1.max, 0);
     key(&mut app, KeyCode::Esc);
     assert!(app.graphs());
 }
@@ -3023,7 +3086,7 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
         );
     }
     let (_, end) = draw_with_scroll(&app, 24, 4);
-    assert!(end > 0);
+    assert!(end.max > 0);
     assert!(app.scroll(KeyEvent::new(KeyCode::End, KeyModifiers::NONE), end));
     assert!(
         draw(&app, 24, 4)

@@ -24,7 +24,9 @@ look up keys without leaving the current view.
 | `p` | Pause or resume the process table and its sparklines |
 | `F` | Toggle following the highlighted process as its rank changes |
 | `t` | Toggle the process tree; ← folds a branch or goes to its parent, → opens it or goes to its first child |
-| Enter | Inspect the selected process, command, runtime, and thread count; ↑ / ↓ scrolls |
+| Enter | Inspect the selected process, command, runtime, and thread count |
+| ↑ / ↓ in process details | Inspect the previous or next process in the list |
+| `j` / `k` in process details | Scroll down or up; Page Down / Page Up moves a page, Home / End jumps to the top or bottom |
 | `h` | Cycle graph history: 60 seconds (default) → 15 → 30 → 60 |
 | `g` | Expand CPU and RAM history; roomy terminals also show disk, network and the busiest GPU |
 | `c` | Show logical CPU histories, usage, clocks, thermals, power and battery where available; ↑ / ↓ scrolls |
@@ -137,7 +139,9 @@ Use `p` to freeze the whole table before picking a row in a busy list.
 On wide screens, Enter opens details above the table. While inspecting a
 process, the table highlights only a verified match. If the process exits
 or its identity becomes unavailable, the highlight disappears. Use ↑ / ↓
-to scroll through long commands and Esc to return to the list.
+to switch processes without closing details. This respects filtering and
+the current list order. Use `j` / `k` to scroll long commands and Esc to
+return to the list with the new selection.
 
 While the table is paused, graphs keep updating. You can still filter,
 sort, and inspect the paused rows. Details follow the live process only
