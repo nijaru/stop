@@ -140,16 +140,22 @@ struct ProcPoint {
 }
 
 impl Point {
-    fn process(&self, id: &Identity) -> Option<&ProcPoint> {
-        let index = self.lookup(&id.scope, id.process.pid, &id.process.birth_id)?;
+    fn process(&self, id: &Identity, hint: &mut Option<usize>) -> Option<&ProcPoint> {
+        let index = self.lookup(&id.scope, id.process.pid, &id.process.birth_id, *hint)?;
+        *hint = Some(index);
         self.procs.get(index)
     }
 
-    fn lookup(&self, scope: &str, pid: u32, birth: &str) -> Option<usize> {
+    fn lookup(&self, scope: &str, pid: u32, birth: &str, hint: Option<usize>) -> Option<usize> {
         if self.scope.as_deref() != Some(scope) {
             return None;
         }
-        let index = self.procs.binary_search_by_key(&pid, |p| p.pid).ok()?;
+        // Adjacent samples often have the same PID order. A position is
+        // only a search hint; scope, PID and birth must still all match.
+        let index = match hint {
+            Some(i) if self.procs.get(i).is_some_and(|p| p.pid == pid) => i,
+            _ => self.procs.binary_search_by_key(&pid, |p| p.pid).ok()?,
+        };
         let process = &self.procs[index];
         (process.birth_id == birth).then_some(index)
     }
@@ -197,7 +203,7 @@ impl History {
             return None;
         }
         let counter = |point: &Point, io: &[DiskCounters]| {
-            let index = point.lookup(scope?, process.pid, process.birth_id.as_deref()?)?;
+            let index = point.lookup(scope?, process.pid, process.birth_id.as_deref()?, None)?;
             let p = io.get(index)?;
             match key {
                 SortKey::Read => p.read,
@@ -295,6 +301,7 @@ impl History {
         count: usize,
         window_secs: usize,
     ) -> Vec<Option<f32>> {
+        let mut hint = None;
         Self::bin(
             self.points.iter().map(|point| (point.at, point)),
             count,
@@ -319,8 +326,8 @@ impl History {
                     .rates(&point.activity)
                     .outgoing
                     .map(|rate| rate as f32),
-                Metric::ProcessCpu(id) => point.process(id).and_then(|p| p.cpu),
-                Metric::ProcessRam(id) => point.process(id).and_then(|p| p.rss.map(|v| v as f32)),
+                Metric::ProcessCpu(id) => point.process(id, &mut hint)?.cpu,
+                Metric::ProcessRam(id) => point.process(id, &mut hint)?.rss.map(|v| v as f32),
             },
         )
     }
@@ -329,7 +336,7 @@ impl History {
         points: impl DoubleEndedIterator<Item = (Instant, T)>,
         count: usize,
         window_secs: usize,
-        value: impl Fn(T) -> Option<f32>,
+        mut value: impl FnMut(T) -> Option<f32>,
     ) -> Vec<Option<f32>> {
         let count = count.min(window_secs);
         let window = Duration::from_secs(window_secs as u64);
@@ -432,12 +439,13 @@ impl Detail {
 
     fn freeze(&mut self, history: &History, exited: bool) {
         if let Status::Live(id) = &self.status {
+            let mut hint = None;
             self.trace = history
                 .points
                 .iter()
                 .map(|point| {
                     let values = point
-                        .process(id)
+                        .process(id, &mut hint)
                         .map_or([None; 2], |p| [p.cpu, p.rss.map(|n| n as f32)]);
                     (point.at, values)
                 })

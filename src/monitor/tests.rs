@@ -1260,6 +1260,36 @@ fn peaks_come_from_the_readings_timeline_not_from_observe_calls() {
 }
 
 #[test]
+fn process_peaks_follow_pid_across_shifting_history_rows() {
+    let mut timeline = Timeline::default();
+    let mut app = App::default();
+    let start = Instant::now();
+    let mut neighbor = process(8, "neighbor", 90.);
+    // Birth tokens need only distinguish generations of the same PID.
+    neighbor.birth_id = Some("7:1".into());
+    for (second, rows) in [
+        vec![process(7, "worker", 10.)],
+        vec![process(3, "other", 0.), process(7, "worker", 20.)],
+        vec![process(7, "worker", 30.), neighbor],
+        vec![process(3, "other", 0.), process(7, "worker", 40.)],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        timeline.observe(
+            &mut app,
+            reading(start + Duration::from_secs(second as u64), None, rows),
+        );
+    }
+    key(&mut app, KeyCode::Enter);
+    let target = app.command_target().unwrap();
+    assert_eq!(
+        &app.peaks(Metric::ProcessCpu(target), 60)[56..],
+        &[Some(10.), Some(20.), Some(30.), Some(40.)]
+    );
+}
+
+#[test]
 fn process_peaks_join_only_the_same_birth_and_keep_missing_samples() {
     use stop::model::ProcessIdentity;
 
