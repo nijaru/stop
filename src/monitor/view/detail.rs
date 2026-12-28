@@ -1,3 +1,5 @@
+use std::cell::Ref;
+
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
@@ -7,7 +9,7 @@ use stop::model::format_bytes_parts;
 use stop::output::{command_lines, safe};
 use unicode_width::UnicodeWidthStr;
 
-use super::super::state::{App, Command, Detail, Status};
+use super::super::state::{App, Command, Detail, Status, WrappedCommand};
 use super::graph::sparkline_values;
 use super::{BOLD, MUTED, compact_bytes, cpu_value, fit, palette, title_line, top};
 
@@ -182,13 +184,26 @@ pub(super) fn panel(
     (end, used)
 }
 
+// Keep the wrapped text contiguous. Only visible command rows need spans.
+struct Content<'a> {
+    head: Vec<Line<'static>>,
+    command: Ref<'a, WrappedCommand>,
+    tail: Vec<Line<'static>>,
+}
+
+impl Content<'_> {
+    fn len(&self) -> usize {
+        self.head.len() + self.command.rows + self.tail.len()
+    }
+}
+
 fn scroll(
     frame: &mut Frame,
     (heading, body): (Rect, Rect),
     detail: &Detail,
     offset: usize,
     layout: Layout,
-    lines: Vec<Line<'static>>,
+    lines: Content<'_>,
     color: bool,
 ) -> usize {
     let width = usize::from(body.width);
@@ -209,7 +224,10 @@ fn scroll(
     frame.render_widget(
         Paragraph::new(
             lines
+                .head
                 .into_iter()
+                .chain(lines.command.text.lines().map(Line::raw))
+                .chain(lines.tail)
                 .skip(offset)
                 .take(height)
                 .collect::<Vec<_>>(),
@@ -244,14 +262,14 @@ fn page_summary(frame: &mut Frame, area: Rect, detail: &Detail, color: bool) {
     );
 }
 
-fn compose(
-    detail: &Detail,
+fn compose<'a>(
+    detail: &'a Detail,
     app: &App,
     layout: Layout,
     width: usize,
     height: u16,
     color: bool,
-) -> Vec<Line<'static>> {
+) -> Content<'a> {
     let mut lines = Vec::new();
     let io =
         (detail.verified() && cfg!(any(target_os = "linux", target_os = "macos"))).then(|| {
@@ -340,22 +358,33 @@ fn compose(
     match detail.command() {
         Command::Loading => lines.push(Line::styled("Reading arguments…", MUTED)),
         Command::Unavailable => lines.push(Line::styled("Arguments unavailable", MUTED)),
-        Command::Ready(args) => lines.extend(
-            command_lines(display_args(args, &detail.record.name), width)
-                .lines()
-                .map(|line| Line::raw(line.to_owned())),
-        ),
-    }
-    let facts = detail.facts(layout, color);
-    match layout {
-        Layout::Panel => pack(&mut lines, facts, width),
-        Layout::Page => {
-            lines.push(Line::default());
-            lines.extend(deferred);
-            lines.extend(facts);
+        Command::Ready(args) => {
+            let mut wrapped = detail.wrapped_command.borrow_mut();
+            if wrapped.width != width {
+                let text = command_lines(display_args(args, &detail.record.name), width);
+                *wrapped = WrappedCommand {
+                    width,
+                    rows: text.lines().count(),
+                    text,
+                };
+            }
         }
     }
-    lines
+    let facts = detail.facts(layout, color);
+    let mut tail = Vec::new();
+    match layout {
+        Layout::Panel => pack(&mut tail, facts, width),
+        Layout::Page => {
+            tail.push(Line::default());
+            tail.extend(deferred);
+            tail.extend(facts);
+        }
+    }
+    Content {
+        head: lines,
+        command: detail.wrapped_command.borrow(),
+        tail,
+    }
 }
 
 fn pack(lines: &mut Vec<Line<'static>>, fields: Vec<Line<'static>>, width: usize) {

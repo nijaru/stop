@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -387,12 +388,20 @@ pub(super) enum Status {
     Frozen,
 }
 
+#[derive(Default)]
+pub(super) struct WrappedCommand {
+    pub width: usize,
+    pub text: String,
+    pub rows: usize,
+}
+
 pub(super) struct Detail {
     pub record: ProcessInfo,
     pub status: Status,
     pub rates: [Option<f64>; 2],
     pub runtime: Option<u64>,
     command: Option<CommandReading>,
+    pub wrapped_command: RefCell<WrappedCommand>,
     // Retain only this process's trace when the live timeline moves on.
     trace: Vec<(Instant, [Option<f32>; 2])>,
 }
@@ -409,6 +418,7 @@ impl Detail {
                 u64::try_from(sampled.as_second()).ok()?.checked_sub(start)
             }),
             command: None,
+            wrapped_command: RefCell::default(),
             trace: Vec::new(),
         }
     }
@@ -472,6 +482,14 @@ impl Detail {
                 }
             }
             next.freeze(&reading.history, true);
+        }
+        // A verified process can exec or rewrite its title between samples.
+        // Reuse presentation only, never the previous command observation.
+        if self.record.name == next.record.name
+            && let (Command::Ready(old), Command::Ready(new)) = (self.command(), next.command())
+            && old == new
+        {
+            next.wrapped_command = std::mem::take(&mut self.wrapped_command);
         }
         *self = next;
     }
@@ -992,7 +1010,7 @@ impl App {
             KeyCode::End => max,
             _ => return false,
         };
-        true
+        *offset != current
     }
 
     pub fn detail(&self) -> Option<&Detail> {

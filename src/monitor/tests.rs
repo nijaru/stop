@@ -939,6 +939,39 @@ fn rewritten_process_title_is_clean_at_every_detail_size() {
 }
 
 #[test]
+fn detail_rewraps_when_the_executable_or_arguments_change() {
+    let mut app = App::default();
+    let now = Instant::now();
+    app.observe(reading(now, None, vec![process(17, "node", 30.0)]));
+    key(&mut app, KeyCode::Enter);
+    for (i, (name, arg, expected)) in [
+        ("node", "pi", "pi"),
+        ("node", "pi", "pi"),
+        ("pi", "pi", r#"pi """#),
+        ("pi", "worker", "worker"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut sample = reading(
+            now + Duration::from_secs(i as u64 + 1),
+            None,
+            vec![process(17, name, 30.0)],
+        );
+        sample.command = Some(CommandReading {
+            index: 0,
+            threads: Some(7),
+            target: app.command_target().unwrap().clone(),
+            args: Some(vec![arg.into(), String::new()]),
+        });
+        app.observe(sample);
+        let rows = draw(&app, 45, 37);
+        let heading = rows.iter().position(|row| row.trim() == "Command").unwrap();
+        assert_eq!(rows[heading + 1].trim(), expected);
+    }
+}
+
+#[test]
 fn process_command_wraps_and_scrolls_and_old_results_do_not_cross_selections() {
     let mut app = App::default();
     let now = Instant::now();
@@ -971,12 +1004,13 @@ fn process_command_wraps_and_scrolls_and_old_results_do_not_cross_selections() {
         keyboard_detail.contains("Process 17") && keyboard_detail.contains("/srv/api/worker.py")
     );
     assert!(!screen.contains('\u{1b}'));
-    for _ in 0..=end {
+    for _ in 0..end {
         assert!(app.scroll(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE), end));
         let screen = draw(&app, 32, 16).join("\n");
         assert!(screen.contains("Process 17"));
     }
     assert_eq!(app.detail_offset, end);
+    assert!(!app.scroll(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE), end));
     let wide = draw(&app, 110, 30).join("\n");
     assert!(wide.contains("last-argument") && wide.contains("Virtual:"));
     assert!(wide.contains("Threads: 7") && wide.contains("Runtime: —"));
@@ -2019,7 +2053,10 @@ fn cpu_groups_follow_native_slots_and_keep_unknowns() {
     assert!(screen.find("cpu2").unwrap() < screen.find("cpu0").unwrap());
     assert!(screen.contains("├─Efficiency") && !screen.contains("1–2/2"));
     let (_, end) = draw_with_scroll(&app, 24, 9);
-    assert!(app.scroll(KeyEvent::new(KeyCode::End, KeyModifiers::NONE), end));
+    assert_eq!(
+        app.scroll(KeyEvent::new(KeyCode::End, KeyModifiers::NONE), end),
+        end > 0
+    );
     assert!(draw(&app, 24, 9).join("\n").contains("cpu0"));
 }
 
