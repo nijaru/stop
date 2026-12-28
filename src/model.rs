@@ -80,24 +80,29 @@ pub enum SortKey {
 
 impl SortKey {
     pub fn sort_processes(self, processes: &mut [ProcessInfo]) {
-        if self == Self::Name {
-            processes.sort_by_cached_key(|p| (p.name.to_lowercase(), p.pid));
-            return;
+        use std::cmp::Reverse;
+
+        // PID-ordered inventories (including idle CPU ties) need no scratch space.
+        // Otherwise sort compact keys and permute the large records just once.
+        fn numeric<K: Ord>(rows: &mut [ProcessInfo], key: impl Fn(&ProcessInfo) -> K) {
+            if !rows.is_sorted_by_key(&key) {
+                rows.sort_by_cached_key(key);
+            }
         }
-        processes.sort_by(|a, b| {
-            let rank = match self {
-                SortKey::Cpu => match (a.cpu_percent, b.cpu_percent) {
-                    (Some(a), Some(b)) => b.total_cmp(&a),
-                    (Some(_), None) => std::cmp::Ordering::Less,
-                    (None, Some(_)) => std::cmp::Ordering::Greater,
-                    (None, None) => std::cmp::Ordering::Equal,
-                },
-                SortKey::Mem => b.rss_bytes.cmp(&a.rss_bytes),
-                SortKey::Pid => a.pid.cmp(&b.pid),
-                SortKey::Name => unreachable!("name sorting uses cached keys"),
-            };
-            rank.then_with(|| a.pid.cmp(&b.pid))
-        });
+
+        match self {
+            Self::Cpu => numeric(processes, |p| {
+                // Match f32::total_cmp, including negative zero and NaNs.
+                let cpu = p.cpu_percent.map(|v| {
+                    let bits = v.to_bits() as i32;
+                    if bits < 0 { bits ^ i32::MAX } else { bits }
+                });
+                (Reverse(cpu), p.pid)
+            }),
+            Self::Mem => numeric(processes, |p| (Reverse(p.rss_bytes), p.pid)),
+            Self::Pid => numeric(processes, |p| p.pid),
+            Self::Name => processes.sort_by_cached_key(|p| (p.name.to_lowercase(), p.pid)),
+        }
     }
 }
 
@@ -269,6 +274,22 @@ mod tests {
             assert_eq!(rows.iter().map(|p| p.pid).collect::<Vec<_>>(), expected);
         }
     }
+    #[test]
+    fn cpu_sort_matches_total_order_even_for_signed_zero_and_nan() {
+        let values = [0.0, -0.0, f32::NAN, -f32::NAN, -1., 3., f32::INFINITY];
+        let mut rows: Vec<_> = values
+            .into_iter()
+            .enumerate()
+            .map(|(i, v)| process(i as u32, "p", Some(v), 0))
+            .collect();
+        SortKey::Cpu.sort_processes(&mut rows);
+        assert!(
+            rows.iter()
+                .map(|p| p.cpu_percent.unwrap())
+                .is_sorted_by(|a, b| a.total_cmp(b).is_ge())
+        );
+    }
+
     #[test]
     fn name_sort_uses_whole_string_unicode_lowercase_then_pid() {
         let rows: Vec<_> = [
