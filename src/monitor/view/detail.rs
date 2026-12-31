@@ -94,11 +94,13 @@ impl Detail {
     fn facts(&self, layout: Layout, color: bool) -> Vec<Line<'static>> {
         let p = &self.record;
         let user = safe(p.user.as_deref().or(p.uid.as_deref()).unwrap_or("—"));
-        let state = self.label().map_or_else(|| safe(&p.state), String::from);
+        // A snapshot still has an observed state, just no verified identity.
+        let status = self.label().filter(|_| self.verified());
+        let state = status.map_or_else(|| safe(&p.state), String::from);
         let parent = p.ppid.map_or("—".into(), |p| p.to_string());
         let state_style = if !color {
             Style::default()
-        } else if self.label().is_some() {
+        } else if status.is_some() {
             BOLD.fg(Color::LightYellow)
         } else if matches!(state.as_str(), "running" | "run") {
             Style::default().fg(Color::LightGreen)

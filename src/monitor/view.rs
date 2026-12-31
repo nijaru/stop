@@ -25,6 +25,12 @@ use graph::{INLINE_LABEL_WIDTH, SystemChart, desktop_system, system};
 
 const MIN_WIDTH: u16 = 24;
 const MIN_HEIGHT: u16 = 9;
+// SSH may not forward the background color. Reverse the terminal's own pair.
+const SELECTION: Style = Style::new()
+    .fg(Color::Reset)
+    .bg(Color::Reset)
+    .remove_modifier(Modifier::DIM)
+    .add_modifier(Modifier::REVERSED);
 const MUTED: Style = Style::new().add_modifier(Modifier::DIM);
 // Headings occupy a dim panel border. Explicitly clear its inherited dimness.
 const BOLD: Style = Style::new()
@@ -67,7 +73,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> Scroll {
     }
     let scroll = match &app.focus {
         Focus::Filesystems { cursor, .. } => {
-            Scroll::lines(filesystems::render(frame, body, app, *cursor, color))
+            Scroll::lines(filesystems::render(frame, body, app, *cursor))
         }
         Focus::Cpus { offset, .. } => Scroll::lines(cpus::render(frame, body, app, *offset, color)),
         Focus::Gpu { offset, .. } => Scroll::lines(gpu::render(frame, body, app, *offset, color)),
@@ -118,6 +124,11 @@ fn render_header(frame: &mut Frame, header: Rect, app: &App, wide: bool, color: 
     };
     let host = app.reading.as_ref().map(|reading| &reading.host);
     let caption_width = usize::from(header.width).saturating_sub(status.width() + 1);
+    let with_span = |name: &str| {
+        let span = format!(" · {}s", app.window_secs());
+        let name = fit_name(&safe(name), caption_width.saturating_sub(span.width()));
+        format!("{}{span}", name.trim_end())
+    };
     let caption = if mode == "overview"
         && wide
         && let Some(host) = host
@@ -131,17 +142,9 @@ fn render_header(frame: &mut Frame, header: Rect, app: &App, wide: bool, color: 
         && header.width >= 40
         && let Some(name) = host.and_then(|host| host.name.as_deref())
     {
-        let span = format!(" · {}s", app.window_secs());
-        let host = fit_name(&safe(name), caption_width.saturating_sub(span.width()));
-        format!("{}{span}", host.trim_end())
+        with_span(name)
     } else if activity::inline_heading(app, frame.area()) {
-        let name = safe(app.activity_name().unwrap_or(mode));
-        let span = format!(" · {}s", app.window_secs());
-        if name.width() + span.width() <= caption_width {
-            format!("{name}{span}")
-        } else {
-            fit_name(&name, caption_width).trim_end().to_owned()
-        }
+        with_span(app.activity_name().unwrap_or(mode))
     } else if let Some(name) = app.activity_name() {
         let name = safe(name);
         let heading = format!("{mode} / {name}");
@@ -801,7 +804,7 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, scrollable: bool, color: b
             line.push_span(Span::styled(" · ", MUTED));
         }
         let style = if key == active {
-            accent.add_modifier(Modifier::REVERSED)
+            SELECTION.patch(BOLD)
         } else {
             accent
         };

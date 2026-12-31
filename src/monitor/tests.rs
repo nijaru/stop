@@ -1348,7 +1348,9 @@ fn unavailable_scope_keeps_only_the_selected_reading() {
     assert!(
         matches!(app.detail(), Some(d) if matches!(d.status, Status::Frozen) && d.record.name == "first")
     );
-    assert!(draw(&app, 45, 37).join("\n").contains("Snapshot"));
+    let screen = draw(&app, 45, 37).join("\n");
+    assert!(screen.contains("Snapshot · PID 1"), "{screen}");
+    assert!(screen.contains("State: running"), "{screen}");
 }
 
 #[test]
@@ -3949,7 +3951,7 @@ fn narrow_activity_view_keeps_port_suffixes_and_the_selected_name() {
     let mut timeline = Timeline::default();
     let mut sample = reading(Instant::now(), None, vec![]);
     sample.history.activity_mut().network = Some(Observation::new(
-        ["enp3s0f0", "enp3s0f1"]
+        ["enp3s0f0", "enp3s0f1.42"]
             .into_iter()
             .enumerate()
             .map(|(index, name)| Device {
@@ -3972,15 +3974,18 @@ fn narrow_activity_view_keeps_port_suffixes_and_the_selected_name() {
     app.stale = true;
     let header = &draw(&app, 24, 9)[0];
     assert!(
-        header.contains("enp3s0f0") && header.ends_with("data delayed"),
+        header.contains("en…f0 · 60s") && header.ends_with("data delayed"),
         "{header}"
     );
     app.stale = false;
     assert!(first.iter().any(|row| row.starts_with("›enp…0f0")));
-    assert!(first.iter().any(|row| row.starts_with(" enp…0f1")));
+    assert!(first.iter().any(|row| row.starts_with(" enp….42")));
     key(&mut app, KeyCode::Down);
-    assert!(draw(&app, 24, 9)[0].contains("enp3s0f1"));
-    assert!(draw(&app, 110, 30)[0].contains("enp3s0f1"));
+    assert!(draw(&app, 24, 9)[0].contains("enp3….42 · 60s"));
+    assert!(draw(&app, 110, 30)[0].contains("enp3s0f1.42"));
+    key(&mut app, KeyCode::Char('h'));
+    let header = &draw(&app, 24, 9)[0];
+    assert!(header.contains("enp3….42 · 15s"), "{header}");
 }
 
 #[test]
@@ -4268,13 +4273,10 @@ fn process_styles_mark_the_sort_and_selection_without_relying_on_color() {
                 .unwrap()
             - 1;
         assert!(!chosen[gap].modifier.contains(Modifier::REVERSED));
-        let selection = chosen[marker].fg;
-        if !color {
-            assert_eq!(selection, Color::Reset);
-        }
+
         assert!(chosen[marker..gap].iter().all(|cell| {
             cell.modifier.contains(Modifier::REVERSED)
-                && cell.fg == selection
+                && cell.fg == Color::Reset
                 && cell.bg == Color::Reset
         }));
     }

@@ -140,20 +140,12 @@ fn rgb(depth: Depth, [r, g, b]: Rgb) -> Color {
     Color::Indexed(16 + 36 * r + 6 * g + b)
 }
 
-// Controls and focus share a quieter ink than the live data. Reverse the
-// foreground for selection so the terminal still supplies the text color.
 pub(super) fn focus(color: bool) -> Style {
     if !color || matches!(*DEPTH, Depth::Ansi) {
         Style::new()
     } else {
         Style::new().fg(rgb(*DEPTH, [151, 184, 217]))
     }
-}
-
-pub(super) fn selection(color: bool) -> Style {
-    focus(color)
-        .remove_modifier(ratatui::style::Modifier::DIM)
-        .add_modifier(ratatui::style::Modifier::REVERSED)
 }
 
 pub(super) fn cpu_levels(enabled: bool) -> &'static [Style; 6] {

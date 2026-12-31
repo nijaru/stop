@@ -1,6 +1,5 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use stop::model::format_bytes_parts;
@@ -42,19 +41,8 @@ pub(super) fn summary(frame: &mut Frame, area: Rect, (mount, space): Primary<'_>
     frame.render_widget(Paragraph::new(line), area);
 }
 
-pub(super) fn render(
-    frame: &mut Frame,
-    area: Rect,
-    app: &App,
-    cursor: usize,
-    color: bool,
-) -> usize {
-    table(
-        frame,
-        area,
-        app,
-        Some((cursor, super::palette::selection(color))),
-    )
+pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, cursor: usize) -> usize {
+    table(frame, area, app, Some(cursor))
 }
 
 pub(super) fn preview_height(app: &App) -> u16 {
@@ -68,7 +56,7 @@ pub(super) fn preview(frame: &mut Frame, area: Rect, app: &App) {
     table(frame, area, app, None);
 }
 
-fn table(frame: &mut Frame, area: Rect, app: &App, selection: Option<(usize, Style)>) -> usize {
+fn table(frame: &mut Frame, area: Rect, app: &App, selection: Option<usize>) -> usize {
     let rows = match app.reading.as_ref().map(|r| &r.filesystems) {
         Some(Filesystems::Ready(rows)) if !rows.is_empty() => rows,
         result => {
@@ -82,8 +70,7 @@ fn table(frame: &mut Frame, area: Rect, app: &App, selection: Option<(usize, Sty
         }
     };
     let max = rows.len() - 1;
-    let (cursor, highlight) = selection.unwrap_or_default();
-    let cursor = cursor.min(max);
+    let cursor = selection.unwrap_or_default().min(max);
     let (heading, area) = top(area, 1);
     let (labels, area) = top(area, 1);
     let height = usize::from(area.height);
@@ -160,7 +147,7 @@ fn table(frame: &mut Frame, area: Rect, app: &App, selection: Option<(usize, Sty
             let marker = if selected { '›' } else { ' ' };
             let line = Line::raw(format!("{marker}{path}{stats}"));
             if selected {
-                line.style(highlight)
+                line.style(super::SELECTION)
             } else {
                 line
             }

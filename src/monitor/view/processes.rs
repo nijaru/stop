@@ -10,7 +10,7 @@ use unicode_width::UnicodeWidthStr;
 use super::super::state::{App, Identity, Metric, SortKey};
 use super::super::tree::{Branch, Row};
 use super::graph::sparkline;
-use super::palette::{self, CPU, RAM};
+use super::palette::{CPU, RAM};
 use super::{BOLD, MUTED, clip, compact_bytes, compact_rate, cpu_value, fit_name, title, top};
 
 // Keep selection and sort cues at every width. Reserve per-cell color
@@ -172,7 +172,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) -> u
             // Apply last, including the trailing cells of multi-cell glyphs.
             buf.set_style(
                 Rect::new(origin.x, origin.y, area.width, 1),
-                palette::selection(color),
+                super::SELECTION,
             );
         }
     }

@@ -395,7 +395,7 @@ fn devices(frame: &mut Frame, area: Rect, app: &App, series: ActivitySeries, col
                 "{marker}{name} {incoming:>number$} {outgoing:>number$}"
             ));
             if selected == Some(index) {
-                line.style(palette::selection(color))
+                line.style(super::SELECTION)
             } else {
                 line
             }

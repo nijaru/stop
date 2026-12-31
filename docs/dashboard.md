@@ -188,10 +188,10 @@ while keeping the two traces in each pair distinct. Process sparklines use
 the same shading as their graphs, relative to each sparkline’s own scale.
 stop uses smooth gradients on truecolor terminals, approximates them with
 256 colors where available, and otherwise uses your terminal’s ANSI palette.
-The dashboard keeps your terminal background. A blue-gray highlight marks
-the selected row and shortcut keys. On ANSI terminals and when `COLORFGBG`
-reports a white background, selection uses native reverse video and RAM
-uses the terminal’s blue. Set `NO_COLOR=1` for monochrome.
+Selected rows and active shortcuts reverse the terminal’s own foreground
+and background colors, even over SSH. On ANSI terminals and when
+`COLORFGBG` reports a white background, RAM uses the terminal’s blue.
+Set `NO_COLOR=1` for monochrome.
 
 The process tree uses parent relationships from the current snapshot.
 Fold a branch with ← to see its combined CPU and RAM marked `Σ`. Where
