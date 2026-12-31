@@ -129,7 +129,10 @@ map reliably to individual cores, so core rows omit temperatures.
 
 On macOS, `Thermal` warns about serious or critical thermal pressure. On Apple
 silicon laptops that expose `SystemLoad` through the battery controller,
-`System` shows whole-machine watts, not CPU package power or charger input.
+`System` shows whole-machine watts and the age of the controller update at
+collection. The controller can refresh only once a minute, so this value
+can lag behind a change in CPU load. Undated readings and updates older
+than two minutes are omitted.
 On Apple silicon, `CPU` watts come from the separate IOReport CPU energy
 counter, averaged over the sampling interval. On supported chips, stop also
 samples performance and efficiency cluster clocks. These are averages over

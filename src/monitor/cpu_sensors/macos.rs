@@ -137,22 +137,35 @@ pub(super) fn read() -> Sensors {
     }
     // Apple silicon exposes the whole machine's load in mW. SystemPowerIn
     // is adapter input and can include charging; neither is CPU power.
-    result.system_w = pack
+    // The controller can publish only once a minute, independently of
+    // IOReport. Never present an undated snapshot as an interval average.
+    let updated = number("UpdateTime");
+    result.system_power = pack
         .property("PowerTelemetryData")
         .and_then(|data| dictionary_number(data.downcast_ref::<CFDictionary>()?, "SystemLoad"))
-        .and_then(system_watts);
+        .and_then(|mw| {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?
+                .as_secs();
+            system_power(mw, updated?, now)
+        });
     result
 }
 
-fn system_watts(mw: i64) -> Option<f64> {
-    (1..=1_000_000).contains(&mw).then_some(mw as f64 / 1000.0)
+fn system_power(mw: i64, updated: i64, now: u64) -> Option<(f64, u64)> {
+    let age = now.checked_sub(u64::try_from(updated).ok()?)?;
+    // Drop snapshots older than two normal controller updates.
+    (age <= 120 && (1..=1_000_000).contains(&mw)).then_some((mw as f64 / 1000.0, age))
 }
 
 #[test]
 fn system_load_is_milliwatts() {
-    assert_eq!(system_watts(46179), Some(46.179));
-    assert_eq!(system_watts(0), None);
-    assert_eq!(system_watts(-1), None);
+    assert_eq!(system_power(46179, 200, 247), Some((46.179, 47)));
+    assert_eq!(system_power(0, 200, 200), None);
+    assert_eq!(system_power(-1, 200, 200), None);
+    assert_eq!(system_power(46179, 200, 199), None);
+    assert_eq!(system_power(46179, 200, 321), None);
 }
 
 fn percent(now: i64, max: i64) -> Option<u8> {

@@ -341,8 +341,8 @@ fn summary(
     if let Some(w) = s.package_w {
         fields.push(format!("CPU packages {w:.1}W"));
     }
-    if let Some(w) = s.system_w {
-        fields.push(format!("System {w:.1}W"));
+    if let Some((w, age)) = s.system_power {
+        fields.push(format!("System {w:.1}W {age}s ago"));
     }
     // Align three columns on portrait terminals.
     if area.width >= 40 {
@@ -350,14 +350,16 @@ fn summary(
             *field = format!("{field:<11}");
         }
     }
+    // Keep load ahead of battery status when a dated system reading
+    // takes the rest of the power row. Thermal warnings still win.
+    fields.extend(s.power_policy.clone());
+    fields.extend(load);
     if let Some(battery) = &s.battery {
         let percent = battery
             .percent
             .map_or_else(|| "—".into(), |p| format!("{p}%"));
         fields.push(format!("Bat {percent}  {}", battery.status.unwrap_or("—")));
     }
-    fields.extend(s.power_policy.clone());
-    fields.extend(load);
     // Anchor thermal pressure at the end so it never reorders the readings.
     let thermal = match s.thermal {
         Some("serious") => "! Thermal serious",

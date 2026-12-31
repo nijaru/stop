@@ -346,7 +346,20 @@ fn devices(frame: &mut Frame, area: Rect, app: &App, series: ActivitySeries, col
         (Resource::Network, false) => "Iface",
     };
     let name_width = usize::from(rows.width) - 1 - 2 * (number + 1);
-    let name = fit(label, name_width + 1);
+    // Show how much of the list is off screen without displacing rates.
+    let column = name_width + 1;
+    let name = if selected.is_some() && count > height && height > 0 {
+        let range = format!("{}–{end}/{count}", offset + 1);
+        if label.width() + range.width() < column {
+            format!("{label} {range:>rest$}", rest = column - label.width() - 1)
+        } else if range.width() <= column {
+            fit(&range, column)
+        } else {
+            fit(label, column)
+        }
+    } else {
+        fit(label, column)
+    };
     frame.render_widget(
         Paragraph::new(Line::from(vec![
             Span::styled(name, MUTED),

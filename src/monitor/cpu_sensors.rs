@@ -47,7 +47,8 @@ pub(super) struct Sensors {
     pub performance_c: Option<i32>,
     pub efficiency_c: Option<i32>,
     pub package_w: Option<f64>,
-    pub system_w: Option<f64>,
+    /// Battery controller snapshot: watts and age in seconds at collection.
+    pub system_power: Option<(f64, u64)>,
     pub power_policy: Option<String>,
     pub thermal: Option<&'static str>,
     pub battery: Option<Battery>,

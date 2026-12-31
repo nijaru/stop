@@ -138,16 +138,16 @@ fn sensor_lines(
     memory: Option<String>,
     width: usize,
 ) -> Vec<String> {
-    let mut fields: Vec<_> = memory.into_iter().collect();
+    let mut fields = Vec::new();
     let mut add = |label: &str, value: String| fields.push(format!("{label} {value}"));
+    if let Some(v) = s.temp_c {
+        add("Temp", format!("{v}°C"));
+    }
     if let Some(v) = s.power_mw {
         add("Power", watts(v));
     }
     if let Some(v) = s.limit_mw {
         add("Limit", watts(v));
-    }
-    if let Some(v) = s.temp_c {
-        add("Temp", format!("{v}°C"));
     }
     if let Some(v) = s.fan0_percent {
         add("Fan", format!("{v}%"));
@@ -158,6 +158,7 @@ fn sensor_lines(
     if let Some(v) = s.memory_mhz {
         add("Mem", format!("{v}MHz"));
     }
+    fields.extend(memory);
     super::field_rows(fields, width)
 }
 

@@ -374,7 +374,23 @@ fn compose<'a>(
         Layout::Page => {
             tail.push(Line::default());
             tail.extend(deferred);
-            tail.extend(facts);
+            // Pair related facts on portrait screens, but never truncate
+            // a long account name or runtime to make the pair fit.
+            let column = width / 2;
+            let mut facts = facts.into_iter();
+            while let Some(mut left) = facts.next() {
+                let Some(right) = facts.next() else {
+                    tail.push(left);
+                    break;
+                };
+                if left.width() + 2 <= column && column + right.width() <= width {
+                    left.push_span(" ".repeat(column - left.width()));
+                    left.spans.extend(right.spans);
+                    tail.push(left);
+                } else {
+                    tail.extend([left, right]);
+                }
+            }
         }
     }
     Content {

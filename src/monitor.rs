@@ -348,7 +348,10 @@ fn interact(
             terminal.draw(|frame| scroll = view::render(frame, &app, color))?;
         }
         changed = false;
-        if event::poll(Duration::from_millis(50))? {
+        // Keys and resizes wake poll immediately. The timeout only bounds
+        // how long a published reading or an external signal waits for us.
+        let wait = if app.reading.is_some() { 200 } else { 50 };
+        if event::poll(Duration::from_millis(wait))? {
             match event::read()? {
                 Event::Resize(_, _) => changed = true,
                 Event::Key(key) if key.kind != KeyEventKind::Release => {
