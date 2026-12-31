@@ -288,8 +288,8 @@ fn charts(frame: &mut Frame, cpu: Rect, ram: Rect, app: &App, color: bool) {
     );
 }
 
-/// Reserve a heading or an inline label, leaving the rest for the plot.
-pub(super) fn labeled_plot(
+/// A single row always reserves the same number of cells for history.
+pub(super) fn inline_plot(
     frame: &mut Frame,
     area: Rect,
     name: &str,
@@ -297,24 +297,68 @@ pub(super) fn labeled_plot(
     style: Style,
     inline_label_width: u16,
 ) -> Rect {
-    if area.height == 1 {
-        let (label, _, plot) = across(area, inline_label_width, 0);
-        title_line(
-            frame,
-            label,
-            measurement(&format!("{name} "), value, style),
-            "",
-        );
-        plot
+    let (label, _, plot) = across(area, inline_label_width, 0);
+    title_line(
+        frame,
+        label,
+        measurement(&format!("{name} "), value, style),
+        "",
+    );
+    plot
+}
+
+pub(super) fn sensors(
+    label: &mut Line<'_>,
+    room: usize,
+    temperature: Option<i64>,
+    power: Option<String>,
+) {
+    // Reserve up to "CPU  100.0%  100°C  125.0W". On narrower
+    // headings reclaim the padding before dropping a reading.
+    let mut field = |value: String, column: usize| {
+        let used = label.width();
+        let gap = if room >= 26 {
+            column.saturating_sub(used).max(2)
+        } else {
+            2
+        };
+        if used + gap + value.width() <= room {
+            label.push_span(Span::styled(
+                format!("{:gap$}{value}", ""),
+                Style::new().remove_modifier(ratatui::style::Modifier::DIM),
+            ));
+        }
+    };
+    if let Some(t) = temperature {
+        field(format!("{t}°C"), 13);
+    }
+    if let Some(power) = power {
+        field(power, if temperature.is_some() { 20 } else { 13 });
+    }
+}
+
+fn cpu_title(frame: &mut Frame, heading: Rect, label: Line<'_>, suffix: &str, overview: bool) {
+    let gap = if suffix.is_empty() { "" } else { "  " };
+    if overview && label.width() + suffix.width() + gap.len() + 3 < usize::from(heading.width) {
+        title_line(frame, heading, label, &format!("{suffix}{gap}[c]"));
     } else {
-        let (heading, plot) = top(area, 1);
-        title_line(
-            frame,
-            heading,
-            measurement(&format!("{name}  "), value, style),
-            "",
-        );
-        plot
+        title_line(frame, heading, label, suffix);
+    }
+}
+
+fn cpu_sensors(label: &mut Line<'_>, room: usize, app: &App) {
+    if app.cpu_offset().is_none()
+        && let Some(s) = app.reading.as_ref().map(|r| &r.cpu_sensors)
+    {
+        let temperature = s
+            .die
+            .map(|t| i64::from(t.average_c))
+            .or_else(|| s.package.map(i64::from));
+        let power = s
+            .cpu_mw
+            .map(super::watts)
+            .or_else(|| s.package_w.map(|n| format!("{n:.1}W")));
+        sensors(label, room, temperature, power);
     }
 }
 
@@ -350,15 +394,10 @@ pub(super) fn desktop_system(
     let mut label = measurement(&name, &now, style);
     match kind {
         SystemChart::Cpu => {
-            if let Some(mw) = app.reading.as_ref().and_then(|r| r.cpu_sensors.cpu_mw) {
-                label.push_span(format!("  {}", super::watts(mw)));
-            }
-            title_line(
-                frame,
-                heading,
-                label,
-                &format!("{}s → now", app.window_secs()),
-            );
+            let timeline = format!("{}s → now", app.window_secs());
+            let room = usize::from(heading.width).saturating_sub(timeline.width() + 1);
+            cpu_sensors(&mut label, room, app);
+            cpu_title(frame, heading, label, &timeline, app.at_overview());
             cpu_footer(frame, stats, app, peak, color);
         }
         SystemChart::Ram => {
@@ -451,7 +490,7 @@ pub(super) fn system(
     } = gauge;
     let now = now.filter(|v| v.is_finite());
     if area.height == 1 {
-        let plot = labeled_plot(frame, area, name, &percent(now), style, inline_label_width);
+        let plot = inline_plot(frame, area, name, &percent(now), style, inline_label_width);
         percent_plot(frame, plot, app, Some(metric), gauge.accent.gradient(color));
         return;
     }
@@ -476,51 +515,35 @@ pub(super) fn system(
         Some(metric),
         gauge.accent.gradient(color),
     );
-    let mut value = ram.map_or_else(
-        || percent(now),
-        |ram| usage(ram.memory_used_bytes, ram.memory_total_bytes),
-    );
-    let label = format!("{name}  ");
-    let room = usize::from(heading.width).saturating_sub(label.width() + timeline.width());
-    if matches!(kind, SystemChart::Cpu)
-        && app.cpu_offset().is_none()
-        && let Some(s) = app.reading.as_ref().map(|r| &r.cpu_sensors)
-    {
-        let power = s
-            .cpu_mw
-            .map(super::watts)
-            .or_else(|| s.package_w.map(|n| format!("{n:.1}W")));
-        let temperature = s
-            .die
-            .map(|t| t.average_c as i32)
-            .or(s.package)
-            .map(|n| format!("{n}°C"));
-        for item in [power, temperature].into_iter().flatten() {
-            if value.width() + 2 + item.width() < room {
-                value.push_str("  ");
-                value.push_str(&item);
+    let name = format!("{name}  ");
+    let room = usize::from(heading.width)
+        .saturating_sub(timeline.width() + usize::from(!timeline.is_empty()));
+    let value = percent(now);
+    let mut label = measurement(&name, &value, style);
+    if matches!(kind, SystemChart::Ram) {
+        if let Some(ram) = ram {
+            let bytes = usage(ram.memory_used_bytes, ram.memory_total_bytes);
+            if label.width() + 2 + bytes.width() <= room {
+                label.push_span(format!("  {bytes}"));
+            } else {
+                title_line(frame, heading, measurement(&name, &bytes, style), "");
+                return;
             }
         }
+        title_line(frame, heading, label, "");
+        return;
     }
-    if ram.is_some()
-        && let Some(now) = now
-    {
-        let utilization = format!("  {now:.0}%");
-        if value.width() + utilization.width() < room {
-            value.push_str(&utilization);
-        }
-    }
+    cpu_sensors(&mut label, room, app);
     let peak = peaks.into_iter().flatten().reduce(f32::max);
     let with_peak = format!("Peak {}  {timeline}", percent(peak));
-    let suffix = if matches!(kind, SystemChart::Cpu)
-        && peak > now
-        && label.width() + value.width() + with_peak.trim_end().width() < usize::from(heading.width)
+    let suffix = if peak > now
+        && label.width() + with_peak.trim_end().width() < usize::from(heading.width)
     {
         with_peak.trim_end()
     } else {
         &timeline
     };
-    title_line(frame, heading, measurement(&label, &value, style), suffix);
+    cpu_title(frame, heading, label, suffix, app.at_overview());
 }
 
 pub(super) fn percent_plot(

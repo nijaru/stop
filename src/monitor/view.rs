@@ -251,7 +251,7 @@ fn monitoring(frame: &mut Frame, rail: Rect, app: &App, color: bool) {
         let gpu = desktop_panel(frame, gpu);
         let (chart, memory) = top(gpu, gpu.height - 1);
         gpu::overview(frame, chart, app, summary, color, INLINE_LABEL_WIDTH);
-        gpu::memory(frame, memory, summary, color);
+        gpu::memory(frame, memory, summary, color, false);
         rest
     } else {
         rest
@@ -364,7 +364,7 @@ fn compact_charts(frame: &mut Frame, body: Rect, app: &App, color: bool, minimum
         area = rest;
         if area.height > reserved + rows {
             let (memory, rest) = top(area, 1);
-            gpu::memory(frame, memory, summary, color);
+            gpu::memory(frame, memory, summary, color, rows == 1);
             area = rest;
         }
     }

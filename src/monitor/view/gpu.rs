@@ -11,7 +11,7 @@ use super::super::gpu::{Counter, Memory, Reading};
 use super::super::state::{App, Metric};
 use super::{
     BOLD, MUTED, fit_name,
-    graph::{INLINE_LABEL_WIDTH, history_plot, labeled_plot, percent_plot},
+    graph::{INLINE_LABEL_WIDTH, history_plot, inline_plot, percent_plot, sensors},
     palette::GPU,
     watts,
 };
@@ -82,11 +82,26 @@ pub(super) fn overview(
     let style = GPU.style(color);
     let metric = gpu.id.map(|id| Metric::Gpu(id, Counter::Busy));
     let value = usage(gpu.busy);
-    let plot = labeled_plot(frame, area, &device, &value, style, inline_label_width);
+    let plot = if area.height == 1 {
+        inline_plot(frame, area, &device, &value, style, inline_label_width)
+    } else {
+        let (heading, plot) = super::top(area, 1);
+        let name = format!("{device}  ");
+        let mut label = super::measurement(&name, &value, style);
+        sensors(
+            &mut label,
+            usize::from(heading.width),
+            gpu.temp_c.map(i64::from),
+            gpu.power_mw.map(watts),
+        );
+        let hint = if app.at_overview() { "[v]" } else { "" };
+        super::title_line(frame, heading, label, hint);
+        plot
+    };
     percent_plot(frame, plot, app, metric, GPU.gradient(color));
 }
 
-pub(super) fn memory(frame: &mut Frame, area: Rect, gpu: Summary<'_>, color: bool) {
+pub(super) fn memory(frame: &mut Frame, area: Rect, gpu: Summary<'_>, color: bool, inline: bool) {
     let width = usize::from(area.width);
     let Some(memory) = gpu.memory else {
         frame.render_widget(Paragraph::new(Span::styled("GPU unavailable", MUTED)), area);
@@ -104,7 +119,7 @@ pub(super) fn memory(frame: &mut Frame, area: Rect, gpu: Summary<'_>, color: boo
         }
         label = label.style(MUTED);
     }
-    if let Some(mw) = gpu.power_mw {
+    if inline && let Some(mw) = gpu.power_mw {
         let power = format!("  {}", watts(mw));
         if label.width() + power.len() <= width {
             label.push_span(Span::styled(power, BOLD));
@@ -166,8 +181,8 @@ pub(super) fn dashboard(frame: &mut Frame, area: Rect, app: &App, gpu: Summary<'
     super::title(frame, heading, fit_name(&name, width).trim_end(), "", BOLD);
     let mut label = format!("GPU usage {}", usage(gpu.busy));
     for field in [
-        gpu.power_mw.map(watts),
         gpu.temp_c.map(|n| format!("{n}°C")),
+        gpu.power_mw.map(watts),
         gpu.clock.map(|n| format!("{n}MHz")),
     ]
     .into_iter()

@@ -111,8 +111,11 @@ The `c` header shows the processor model and core layout when space allows.
 `P` and `E` count performance and efficiency cores; `C` and `T` count
 physical cores and hardware threads. Load averages cover 1, 5 and 15 minutes.
 
-On macOS, `Temp` shows die temperature when available. `Thermal` warns
-when the system’s thermal state rises above nominal. On Apple
+On M3 Max, the CPU and GPU headings show the average of the available
+temperature sensors for each component, followed by power when space allows.
+On `c` and `v`, `Avg` is that same average and `Hotspot` is the hottest sensor
+in the current sample. Neither is a historical peak or a per-core reading.
+On macOS, `Thermal` warns about serious or critical thermal pressure. On Apple
 silicon laptops that expose `SystemLoad` through the battery controller,
 `System` shows whole-machine watts, not CPU package power or charger input.
 On Apple silicon, `CPU` watts come from the separate IOReport CPU energy
@@ -161,7 +164,7 @@ or the process’s peak, whichever is higher. A dash means stop couldn’t
 verify the process’s identity. On desktop, CPU values match the CPU chart.
 RAM values use one consistent violet to distinguish them from process names.
 
-CPU, GPU, and RAM graphs use brighter colors higher up and dim older
+CPU, GPU, and RAM graphs shift hue and brighten as usage rises, and dim older
 samples toward the left. Swap, cache, and I/O use one hue per trace.
 stop uses smooth gradients on truecolor terminals, approximates them with
 256 colors where available, and otherwise uses your terminal’s ANSI palette.
@@ -213,11 +216,9 @@ states. The first sample sets a baseline. The page charts the
 counters each driver exposes, not individual GPU cores. Missing device
 readings show as a dash.
 
-On M3 Max, stop reads the hottest available sensor in a verified set for
-each of the CPU and GPU (°C). The GPU page shows this temperature for a
-single GPU. CPU temperature is collected on the CPU page but not displayed.
-These read-only AppleSMC keys are model-specific. Other chips and failed
-reads leave temperatures unknown; `Thermal` is never converted to degrees.
+On M3 Max, stop reads model-specific AppleSMC sensors for the CPU and,
+when there is a single GPU, the GPU. Other chips and failed reads leave
+temperatures unknown. `Thermal` is never converted to degrees.
 
 ## Disk and network
 

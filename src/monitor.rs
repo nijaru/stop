@@ -49,6 +49,7 @@ const CAPACITY_PERIOD: Duration = Duration::from_secs(5);
 #[derive(Clone, Default)]
 enum ViewRequest {
     #[default]
+    Overview,
     None,
     Command(Identity),
     Graphs,
@@ -181,6 +182,8 @@ fn collect(
         let gpu_details = matches!(view, ViewRequest::Gpu);
         let mut exited = None;
         let mut command = None;
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        let overview = matches!(view, ViewRequest::Overview | ViewRequest::Command(_));
         if let ViewRequest::Command(target) = view
             && data.metadata.scope_id.as_ref() == Some(&target.scope)
         {
@@ -223,7 +226,9 @@ fn collect(
                 cpu_sensors.performance_mhz = power.performance_mhz;
                 cpu_sensors.efficiency_mhz = power.efficiency_mhz;
             }
-            if cpu_details && let Some(info) = &cpu_sensors.info {
+            if (overview || cpu_details)
+                && let Some(info) = &cpu_sensors.info
+            {
                 cpu_sensors.die = sample(&info.model, Domain::Cpu);
             }
             // IOReport and AppleSMC describe the whole chip, not an adapter.
@@ -234,7 +239,7 @@ fn collect(
                     device.sensors.power_mw = power.gpu_mw;
                     device.sensors.graphics_mhz = power.graphics_mhz;
                 }
-                if (graphs || gpu_details)
+                if (overview || graphs || gpu_details)
                     && let Some(info) = &cpu_sensors.info
                 {
                     device.sensors.die = sample(&info.model, Domain::Gpu);
@@ -324,6 +329,8 @@ fn interact(
                     ViewRequest::Gpu
                 } else if app.graphs() {
                     ViewRequest::Graphs
+                } else if app.at_overview() || app.detail().is_some() {
+                    ViewRequest::Overview
                 } else {
                     ViewRequest::None
                 };

@@ -1860,7 +1860,7 @@ fn both_graphs_and_process_rows_fit_on_a_phone_sized_terminal() {
         "{screen:?}"
     );
     assert!(
-        screen[3].starts_with("RAM  12.0 / 16.0 GiB") && screen[4].ends_with(braille),
+        screen[3].starts_with("RAM  75.0%  12.0 / 16.0 GiB") && screen[4].ends_with(braille),
         "{screen:?}"
     );
     let rows = |screen: &[String]| {
@@ -2536,10 +2536,11 @@ fn gpu_sparkline_keeps_its_columns_when_usage_changes() {
         }
     }
     let desktop = draw(&app, 110, 30);
+    assert!(desktop.iter().any(|row| row.contains("GPU  —       0.23W")));
     assert!(
         desktop
             .iter()
-            .any(|row| row.contains("Shared RAM 1.0G  0.23W") && row.contains("Apple M3 Max"))
+            .any(|row| row.contains("Shared RAM 1.0G  Apple M3 Max"))
     );
     key(&mut app, KeyCode::Char('v'));
     let detail = draw(&app, 45, 37);
@@ -2870,6 +2871,7 @@ fn graphs_use_sensor_averages_and_details_show_current_hotspots() {
     let mut app = App::default();
     let mut sample = reading(Instant::now(), Some(25.), vec![]);
     sample.history.set_cpus(vec![("cpu0".into(), Some(25.))]);
+    sample.cpu_sensors.cpu_mw = Some(12_400);
     sample.cpu_sensors.die = Some(super::DieTemperature {
         average_c: 71,
         hotspot_c: 89,
@@ -2880,6 +2882,7 @@ fn graphs_use_sensor_averages_and_details_show_current_hotspots() {
         busy: Some(40),
         memory: Memory::Shared { used: None },
         sensors: Sensors {
+            power_mw: Some(4_200),
             die: Some(super::DieTemperature {
                 average_c: 54,
                 hotspot_c: 61,
@@ -2890,6 +2893,18 @@ fn graphs_use_sensor_averages_and_details_show_current_hotspots() {
         clients: vec![],
     }]);
     Timeline::default().observe(&mut app, sample);
+    for width in [45, 140] {
+        let screen = draw(&app, width, 37);
+        let cpu = screen
+            .iter()
+            .find(|row| row.contains("CPU  25.0%"))
+            .unwrap();
+        let gpu = screen.iter().find(|row| row.contains("GPU  40%")).unwrap();
+        assert!(cpu.contains("[c]") && gpu.contains("[v]"), "{screen:?}");
+        let position = |line: &str, value: &str| line[..line.find(value).unwrap()].chars().count();
+        assert_eq!(position(cpu, "71°C"), position(gpu, "54°C"));
+        assert_eq!(position(cpu, "12.4W"), position(gpu, "4.2W"));
+    }
     key(&mut app, KeyCode::Char('g'));
     let graphs = draw(&app, 110, 50).join("\n");
     assert!(
@@ -2942,7 +2957,7 @@ fn gpu_sensors_wrap_without_replacing_charts_or_inventing_missing_values() {
     timeline.observe(&mut app, sample);
     key(&mut app, KeyCode::Char('g'));
     let dashboard = draw(&app, 110, 50).join("\n");
-    assert!(dashboard.contains("GPU usage 87%  157.5W  72°C  2130MHz"));
+    assert!(dashboard.contains("GPU usage 87%  72°C  157.5W  2130MHz"));
     assert!(!dashboard.contains("Encoder") && !dashboard.contains("job"));
     key(&mut app, KeyCode::Char('v'));
     for width in [24, 45, 110] {
@@ -3324,7 +3339,7 @@ fn expanded_charts_fill_from_baseline_and_show_current_and_peak_readings() {
     assert!(tall[1].starts_with("╭─CPU  0.0%") && tall[1].contains("Peak 100.0%"));
     assert!(
         tall.iter()
-            .any(|row| row.starts_with("╭─RAM  12.0 / 16.0 GiB"))
+            .any(|row| row.starts_with("╭─RAM  75.0%  12.0 / 16.0 GiB"))
     );
     assert!(
         tall.iter()
@@ -3336,7 +3351,7 @@ fn expanded_charts_fill_from_baseline_and_show_current_and_peak_readings() {
     assert!(wide[1].contains("CPU  0.0%") && wide[1].contains("╭─Disk"));
     assert!(
         wide.iter()
-            .any(|row| row.starts_with("╭─RAM  12.0 / 16.0 GiB"))
+            .any(|row| row.starts_with("╭─RAM  75.0%  12.0 / 16.0 GiB"))
     );
     assert_eq!(wide[1].matches("60s → now").count(), 1);
 
