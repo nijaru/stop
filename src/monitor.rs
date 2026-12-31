@@ -229,20 +229,22 @@ fn collect(
                 cpu_sensors.performance_mhz = power.performance_mhz;
                 cpu_sensors.efficiency_mhz = power.efficiency_mhz;
             }
-            let temps = cpu_info
+            let smc = cpu_info
                 .as_ref()
                 .map(|info| {
-                    io_kit::temperature::sample(
+                    io_kit::smc::sample(
                         &info.model,
                         overview || cpu_details,
                         (overview || graphs || gpu_details)
                             && matches!(&graphics, gpu::Reading::Devices(rows) if rows.len() == 1),
+                        cpu_page,
                     )
                 })
                 .unwrap_or_default();
-            cpu_sensors.temp_c = temps.cpu;
-            cpu_sensors.performance_c = temps.performance;
-            cpu_sensors.efficiency_c = temps.efficiency;
+            cpu_sensors.system_mw = smc.system_mw;
+            cpu_sensors.temp_c = smc.cpu;
+            cpu_sensors.performance_c = smc.performance;
+            cpu_sensors.efficiency_c = smc.efficiency;
             // IOReport and AppleSMC describe the whole chip, not an adapter.
             if let gpu::Reading::Devices(rows) = &mut graphics
                 && let [device] = rows.as_mut_slice()
@@ -251,7 +253,7 @@ fn collect(
                     device.sensors.power_mw = power.gpu_mw;
                     device.sensors.graphics_mhz = power.graphics_mhz;
                 }
-                device.sensors.temp_c = temps.gpu;
+                device.sensors.temp_c = smc.gpu;
             }
             graphics
         };

@@ -1,7 +1,7 @@
 //! Owned I/O Registry handles used by the macOS monitor backends.
 
 #[cfg(target_arch = "aarch64")]
-pub(super) mod temperature;
+pub(super) mod smc;
 
 use std::ffi::CStr;
 

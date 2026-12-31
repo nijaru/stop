@@ -127,12 +127,11 @@ component, counting each sensor group once. The Performance and Efficiency
 headings on `c` show separate averages for those groups. Their probes don't
 map reliably to individual cores, so core rows omit temperatures.
 
-On macOS, `Thermal` warns about serious or critical thermal pressure. On Apple
-silicon laptops that expose `SystemLoad` through the battery controller,
-`System` shows whole-machine watts and the age of the controller update at
-collection. The controller can refresh only once a minute, so this value
-can lag behind a change in CPU load. Undated readings and updates older
-than two minutes are omitted.
+On macOS, `Thermal` warns about serious or critical thermal pressure.
+On Apple silicon, `System` shows the latest whole-machine power reading
+from AppleSMC (`PSTR`) when available. It updates independently of the CPU
+and GPU averages, so it can lag a sudden change in load. stop doesn't
+substitute charger input or add up component estimates.
 On Apple silicon, `CPU` watts come from the separate IOReport CPU energy
 counter, averaged over the sampling interval. On supported chips, stop also
 samples performance and efficiency cluster clocks. These are averages over

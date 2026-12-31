@@ -2065,7 +2065,7 @@ fn cpu_sensor_arrival_does_not_reflow_either_graph() {
     let opening = positions(&app);
     let mut live = sample();
     live.cpu_sensors.thermal = Some("nominal");
-    live.cpu_sensors.system_power = Some((14.25, 42));
+    live.cpu_sensors.system_mw = Some(14250);
     live.cpu_sensors.battery = Some(super::cpu_sensors::Battery {
         percent: Some(75),
         status: Some("discharging"),
@@ -2088,7 +2088,7 @@ fn cpu_page_separates_chip_power_from_system_power_and_shows_topology() {
         topology: Some("12P + 4E".into()),
     });
     sample.cpu_sensors.cpu_mw = Some(479);
-    sample.cpu_sensors.system_power = Some((25.2, 42));
+    sample.cpu_sensors.system_mw = Some(25200);
     sample.host.load = Some([1., 2., 3.]);
     app.observe(sample);
     assert!(draw(&app, 140, 40)[1].contains("0.48W"));
@@ -2100,7 +2100,11 @@ fn cpu_page_separates_chip_power_from_system_power_and_shows_topology() {
         let rows = draw(&app, width, 37);
         assert!(rows[0].contains("Apple M3 Max · 12P + 4E · 60s"));
         let screen = rows.join("\n");
-        assert!(screen.contains("CPU 0.48W") && screen.contains("System 25.2W 42s ago"));
+        assert!(
+            screen.contains("CPU 0.48W")
+                && screen.contains("System 25.2W")
+                && !screen.contains("s ago")
+        );
         if width == 110 {
             assert!(screen.contains("Load 1.00 2.00 3.00"));
         }
@@ -2119,7 +2123,7 @@ fn thermal_pressure_does_not_move_load_or_emphasize_other_fields() {
     s.user_system = Some((57.4, 19.2));
     s.temp_c = Some(78);
     s.cpu_mw = Some(32300);
-    s.system_power = Some((76.6, 42));
+    s.system_mw = Some(76600);
     s.battery = Some(super::cpu_sensors::Battery {
         percent: Some(80),
         status: Some("plugged"),
@@ -2152,14 +2156,7 @@ fn thermal_pressure_does_not_move_load_or_emphasize_other_fields() {
         assert_eq!(*load_row.get_or_insert(y), y);
         let line: String = row.iter().map(|cell| cell.symbol()).collect();
         let suffix = line.strip_prefix("Load 10.72 8.84 7.63").unwrap();
-        assert_eq!(
-            suffix.trim(),
-            if label.is_empty() {
-                "Bat 80%  plugged"
-            } else {
-                label
-            }
-        );
+        assert_eq!(suffix.trim(), label);
         assert!(!row[0].modifier.contains(Modifier::BOLD));
         assert_eq!(row[44].modifier.contains(Modifier::BOLD), !label.is_empty());
     }
@@ -2214,7 +2211,7 @@ fn cpu_detail_distinguishes_system_power_and_keeps_a_core_visible() {
     let mut app = App::default();
     let mut sample = reading(Instant::now(), Some(25.0), vec![]);
     sample.history.set_cpus(vec![("cpu0".into(), Some(50.0))]);
-    sample.cpu_sensors.system_power = Some((14.25, 42));
+    sample.cpu_sensors.system_mw = Some(14250);
     sample.cpu_sensors.thermal = Some("nominal");
     sample.cpu_sensors.battery = Some(super::cpu_sensors::Battery {
         percent: None,

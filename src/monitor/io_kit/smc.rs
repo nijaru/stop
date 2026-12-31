@@ -20,48 +20,65 @@ const E: [&[u8; 4]; 2] = [b"Te04", b"Te0K"];
 const GPU: [&[u8; 4]; 3] = [b"Tg04", b"Tg0C", b"Tg0K"];
 
 #[derive(Default, Debug)]
-pub(in crate::monitor) struct Temperatures {
+pub(in crate::monitor) struct Readings {
+    pub system_mw: Option<u32>,
     pub cpu: Option<i32>,
     pub performance: Option<i32>,
     pub efficiency: Option<i32>,
     pub gpu: Option<u32>,
 }
 
-pub(in crate::monitor) fn sample(model: &str, cpu: bool, gpu: bool) -> Temperatures {
-    if model != "Apple M3 Max" || !(cpu || gpu) {
-        return Temperatures::default();
+pub(in crate::monitor) fn sample(model: &str, cpu: bool, gpu: bool, system: bool) -> Readings {
+    let temperatures = model == "Apple M3 Max";
+    if !system && !(temperatures && (cpu || gpu)) {
+        return Readings::default();
     }
     let Some(smc) = Connection::open() else {
-        return Temperatures::default();
+        return Readings::default();
     };
-    let mut result = if cpu {
+    let mut result = if temperatures && cpu {
         cpu_temperatures(|key| smc.celsius(key))
     } else {
-        Temperatures::default()
+        Readings::default()
     };
-    if gpu {
+    if temperatures && gpu {
         result.gpu = summarize(GPU.iter().filter_map(|key| smc.celsius(key)))
             .and_then(|c| u32::try_from(c).ok());
+    }
+    // PSTR is a system-wide watt reading, independent of the model-specific
+    // temperature banks. PDTR measures adapter input, including charging.
+    if system {
+        result.system_mw = smc.float(b"PSTR").and_then(system_milliwatts);
     }
     result
 }
 
-fn cpu_temperatures(mut read: impl FnMut(&[u8; 4]) -> Option<f32>) -> Temperatures {
+fn temperature(c: f32) -> Option<f32> {
+    (1.0..=125.0).contains(&c).then_some(c)
+}
+
+fn system_milliwatts(watts: f32) -> Option<u32> {
+    (0.001..=1000.)
+        .contains(&watts)
+        .then(|| (watts * 1000.).round() as u32)
+}
+
+fn cpu_temperatures(mut read: impl FnMut(&[u8; 4]) -> Option<f32>) -> Readings {
     let first = P0.map(&mut read);
     let mut second = P1.map(&mut read);
     let efficiency = E.map(read);
-    // The inactive second bank returns -4 (rejected by decode) or a
+    // The inactive second bank returns -4 (rejected by temperature) or a
     // uniform 40.0. A single 40°C among real readings is valid.
     if second.iter().flatten().all(|&c| c == 40.) {
         second.fill(None);
     }
     let p = first.into_iter().chain(second).flatten();
     let e = efficiency.into_iter().flatten();
-    Temperatures {
+    Readings {
         performance: summarize(p.clone()),
         efficiency: summarize(e.clone()),
         cpu: summarize(p.chain(e)),
-        gpu: None,
+        ..Default::default()
     }
 }
 
@@ -121,6 +138,10 @@ impl Connection {
     }
 
     fn celsius(&self, key: &[u8; 4]) -> Option<f32> {
+        self.float(key).and_then(temperature)
+    }
+
+    fn float(&self, key: &[u8; 4]) -> Option<f32> {
         let mut request = [0; 80];
         request[..4].copy_from_slice(&u32::from_be_bytes(*key).to_ne_bytes());
         request[42] = KEY_INFO;
@@ -130,7 +151,8 @@ impl Connection {
         }
         request[28..32].copy_from_slice(&4_u32.to_ne_bytes());
         request[42] = READ_BYTES;
-        decode(&self.call(&request)?)
+        let reply = self.call(&request)?;
+        Some(f32::from_ne_bytes(reply[48..52].try_into().ok()?))
     }
 }
 
@@ -139,19 +161,14 @@ fn is_float(info: &Message) -> bool {
         && info[32..36] == u32::from_be_bytes(*b"flt ").to_ne_bytes()
 }
 
-fn decode(reply: &Message) -> Option<f32> {
-    let c = f32::from_ne_bytes(reply[48..52].try_into().ok()?);
-    (1.0..=125.0).contains(&c).then_some(c)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn no_family_or_prefix_fallback() {
-        assert!(sample("Apple M3", true, true).cpu.is_none());
-        assert!(sample("Apple M3 Max Pro", true, true).gpu.is_none());
+        assert!(sample("Apple M3", true, true, false).cpu.is_none());
+        assert!(sample("Apple M3 Max Pro", true, true, false).gpu.is_none());
     }
 
     #[test]
@@ -186,11 +203,18 @@ mod tests {
         msg[28] = 8;
         assert!(!is_float(&msg));
         for bad in [0., -1., f32::NAN, f32::INFINITY, 126.] {
-            msg[48..52].copy_from_slice(&bad.to_ne_bytes());
-            assert_eq!(decode(&msg), None);
+            assert_eq!(temperature(bad), None);
         }
-        msg[48..52].copy_from_slice(&73.6_f32.to_ne_bytes());
-        assert_eq!(decode(&msg), Some(73.6));
+        assert_eq!(temperature(73.6), Some(73.6));
+    }
+
+    #[test]
+    fn system_power_is_watts_not_a_temperature() {
+        assert_eq!(system_milliwatts(152.375), Some(152375));
+        assert_eq!(system_milliwatts(0.125), Some(125));
+        for bad in [0., -1., f32::NAN, f32::INFINITY, 1001.] {
+            assert_eq!(system_milliwatts(bad), None);
+        }
     }
 
     #[test]
@@ -208,8 +232,8 @@ mod tests {
         )
         .unwrap();
         let model = system.cpus()[0].brand();
-        let t = sample(model, true, true);
-        eprintln!("{model}: {t:?} °C");
+        let t = sample(model, true, true, true);
+        eprintln!("{model}: {t:?}");
         assert!(t.cpu.is_some() && t.gpu.is_some());
         assert!(t.performance.is_some() && t.efficiency.is_some());
     }
