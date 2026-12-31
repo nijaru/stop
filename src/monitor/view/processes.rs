@@ -93,7 +93,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) -> u
     };
     if count == 0 {
         frame.render_widget(Paragraph::new("No matching processes"), rows);
-        return 0;
+        return usize::from(rows.height);
     }
     let selected = app.highlighted_row();
     let height = usize::from(rows.height);

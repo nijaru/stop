@@ -354,7 +354,7 @@ async fn interact(
         // The history clock includes suspend. Convert only the remaining
         // duration to a runtime timer, and only after any blocking draw.
         let remaining = stale_at.saturating_duration_since(clock::now());
-        let event = tokio::select! {
+        let mut event = tokio::select! {
             _ = cancel.cancelled() => return Err(StopError::Interrupted),
             next = readings.recv() => {
                 // The worker owns the only sender. Join reports its error or panic.
@@ -366,25 +366,49 @@ async fn interact(
             _ = tokio::time::sleep(remaining), if !stale => continue,
             event = events.next() => event,
         };
-        let Some(event) = event else { return Ok(()) };
-        match event? {
-            Event::Resize(_, _) => changed = true,
-            Event::Key(key) if key.kind != KeyEventKind::Release => {
-                if key.modifiers.contains(KeyModifiers::CONTROL)
-                    && matches!(key.code, KeyCode::Char('c' | 'C'))
-                {
-                    return Err(StopError::Interrupted);
+        // Drain ready keys without delaying a lone key. Bound each burst
+        // so readings and cancellation get a turn even during a long paste.
+        let mut budget = 64;
+        loop {
+            let Some(input) = event else { return Ok(()) };
+            match input? {
+                Event::Resize(_, _) => {
+                    changed = true;
+                    break;
                 }
-                if key.code == KeyCode::Char('q')
-                    && key.modifiers.is_empty()
-                    && !app.searching()
-                    && app.at_overview()
-                {
-                    return Ok(());
+                Event::Key(key) if key.kind != KeyEventKind::Release => {
+                    if key.modifiers.contains(KeyModifiers::CONTROL)
+                        && matches!(key.code, KeyCode::Char('c' | 'C'))
+                    {
+                        return Err(StopError::Interrupted);
+                    }
+                    if key.code == KeyCode::Char('q')
+                        && key.modifiers.is_empty()
+                        && !app.searching()
+                        && app.at_overview()
+                    {
+                        return Ok(());
+                    }
+                    // Only reuse scroll geometry within the same overview
+                    // layout. Opening the editor can change the page size.
+                    let overview = app.at_overview();
+                    let searching = app.searching();
+                    changed |= app.scroll(key, scroll) || app.key(key);
+                    if !overview || !app.at_overview() || searching != app.searching() {
+                        break;
+                    }
                 }
-                changed = app.scroll(key, scroll) || app.key(key);
+                _ => {}
             }
-            _ => {}
+            budget -= 1;
+            if budget == 0 {
+                break;
+            }
+            event = tokio::select! {
+                biased;
+                next = events.next() => next,
+                _ = std::future::ready(()) => break,
+            };
         }
     }
 }

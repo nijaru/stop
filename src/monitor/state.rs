@@ -1018,7 +1018,7 @@ impl App {
             return false;
         }
         if self.at_overview() {
-            if page == 0 {
+            if page == 0 || self.visible.is_empty() {
                 return false;
             }
             let row = match key.code {

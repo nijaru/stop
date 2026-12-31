@@ -35,10 +35,9 @@ fn stalled_ui_skips_superseded_readings_and_wakes_for_staleness_and_close() {
                 frames.push((value, app.stale));
                 match frames.len() {
                     1 => {
-                        // Simulate two publications during a slow draw. The last
-                        // reading will go stale shortly, with no input to wake us.
-                        let at =
-                            super::clock::now() - 3 * super::PERIOD + Duration::from_millis(100);
+                        // Use the full freshness interval: a busy test runner
+                        // shouldn't have to present the first frame within 100 ms.
+                        let at = super::clock::now();
                         for cpu in [10., 20.] {
                             publish.force_send(reading(at, Some(cpu), vec![])).unwrap();
                         }
@@ -54,7 +53,7 @@ fn stalled_ui_skips_superseded_readings_and_wakes_for_staleness_and_close() {
                 Ok(Scroll::default())
             },
         );
-        tokio::time::timeout(Duration::from_secs(2), ui)
+        tokio::time::timeout(10 * super::PERIOD, ui)
             .await
             .unwrap()
             .unwrap();
@@ -68,6 +67,54 @@ fn stalled_ui_skips_superseded_readings_and_wakes_for_staleness_and_close() {
             (Some(30.), false)
         ]
     );
+}
+
+#[test]
+fn queued_keys_keep_order_and_use_the_current_page_size() {
+    use KeyCode::{Backspace, Char, Down, Enter, PageDown};
+    let mut app = App::default();
+    app.observe(reading(
+        super::clock::now(),
+        Some(20.),
+        (1..=200).map(|pid| process(pid, "job", 1.)).collect(),
+    ));
+    let (request, _demand) = tokio::sync::watch::channel(super::Demand::for_app(&app));
+    let (_publish, readings) = async_channel::bounded(1);
+    // Start editing, type a literal q, then clear the empty result and
+    // page through the matches before returning to the normal layout.
+    let key = |code| Ok(super::Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
+    let events = futures_util::stream::iter(
+        [
+            key(Char('/')),
+            key(Char('q')),
+            Ok(super::Event::Resize(24, 9)),
+        ]
+        .into_iter()
+        .chain([Backspace, PageDown, Enter, PageDown].map(key))
+        .chain(std::iter::repeat_n(Down, 130).map(key))
+        .chain([Char('?'), Char('q'), Char('q')].map(key)),
+    );
+    let mut frames = Vec::new();
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap()
+        .block_on(super::interact(
+            app,
+            events,
+            readings,
+            request,
+            &Default::default(),
+            |app| {
+                frames.push((app.cursor(), app.at_overview()));
+                Ok(draw_with_scroll(app, 24, 9).1)
+            },
+        ))
+        .unwrap();
+    // At 24×9 the editor fits five process rows; the overview fits three.
+    assert!(frames.contains(&(138, false)), "{frames:?}");
+    assert_eq!(frames.last(), Some(&(138, true)));
+    assert!(frames.len() < 20, "redrew intermediate selections");
 }
 
 #[test]
