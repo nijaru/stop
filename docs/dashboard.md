@@ -178,8 +178,9 @@ The process table bolds the active sort column and inverts the selected
 row, even with `NO_COLOR`. Tables at least 36 columns wide show CPU history
 beside each process’s current CPU percentage. Each sparkline scales to one core
 or the process’s peak, whichever is higher. A dash means stop couldn’t
-verify the process’s identity. On desktop, CPU values match the CPU chart.
-RAM values use one consistent violet to distinguish them from process names.
+verify the process’s identity. Narrow tables keep color on the selection
+and sort heading. In wider tables, CPU values match the CPU chart and
+RAM values use a cool violet.
 
 CPU, GPU, and RAM graphs shift hue and brighten as usage rises, and dim older
 samples toward the left. Swap, cache, and I/O use brightness to show activity
@@ -187,8 +188,10 @@ while keeping the two traces in each pair distinct. Process sparklines use
 the same shading as their graphs, relative to each sparkline’s own scale.
 stop uses smooth gradients on truecolor terminals, approximates them with
 256 colors where available, and otherwise uses your terminal’s ANSI palette.
-It leaves the background alone and uses native ANSI colors when
-`COLORFGBG` reports a white background. Set `NO_COLOR=1` for monochrome.
+The dashboard keeps your terminal background. A blue-gray highlight marks
+the selected row and shortcut keys. On ANSI terminals and when `COLORFGBG`
+reports a white background, selection uses native reverse video and RAM
+uses the terminal’s blue. Set `NO_COLOR=1` for monochrome.
 
 The process tree uses parent relationships from the current snapshot.
 Fold a branch with ← to see its combined CPU and RAM marked `Σ`. Where

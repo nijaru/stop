@@ -38,7 +38,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> Scroll {
         && area.width >= MIN_WIDTH
         && area.height >= 3
     {
-        return Scroll::lines(key_guide(frame, area, offset));
+        return Scroll::lines(key_guide(frame, area, offset, color));
     }
     let short_view = area.height >= 4 && !matches!(app.focus, Focus::Graphs | Focus::Activity(_));
     if area.width < MIN_WIDTH || (area.height < MIN_HEIGHT && !short_view) {
@@ -67,7 +67,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> Scroll {
     }
     let scroll = match &app.focus {
         Focus::Filesystems { cursor, .. } => {
-            Scroll::lines(filesystems::render(frame, body, app, *cursor))
+            Scroll::lines(filesystems::render(frame, body, app, *cursor, color))
         }
         Focus::Cpus { offset, .. } => Scroll::lines(cpus::render(frame, body, app, *offset, color)),
         Focus::Gpu { offset, .. } => Scroll::lines(gpu::render(frame, body, app, *offset, color)),
@@ -84,7 +84,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, color: bool) -> Scroll {
         }
         Focus::Process(detail) => detail::render(frame, body, detail, app, color),
         Focus::Overview if short || (app.searching() && body.height < 12) => {
-            Scroll::list(processes::render(frame, body, app, false))
+            Scroll::list(processes::render(frame, body, app, color))
         }
         Focus::Overview => Scroll::list(stacked(frame, body, app, color)),
     };
@@ -346,7 +346,7 @@ fn desktop_panel(frame: &mut Frame, area: Rect) -> Rect {
 fn stacked(frame: &mut Frame, body: Rect, app: &App, color: bool) -> usize {
     let minimum = if gpu::busiest(app).is_some() { 4 } else { 5 };
     let area = compact_charts(frame, body, app, color, minimum);
-    processes::render(frame, area, app, false)
+    processes::render(frame, area, app, color)
 }
 
 fn compact_charts(frame: &mut Frame, body: Rect, app: &App, color: bool, minimum: u16) -> Rect {
@@ -582,7 +582,7 @@ fn clip(value: &str, width: usize) -> (Cow<'_, str>, usize) {
     (Cow::Owned(format!("{}…", &value[..end])), width - available)
 }
 
-fn key_guide(frame: &mut Frame, area: Rect, offset: usize) -> usize {
+fn key_guide(frame: &mut Frame, area: Rect, offset: usize, color: bool) -> usize {
     let (heading, body) = top(area, 1);
     let (body, footer) = top(body, body.height - 1);
     // Keep each shortcut and its action together at the 24-column floor.
@@ -666,7 +666,7 @@ fn key_guide(frame: &mut Frame, area: Rect, offset: usize) -> usize {
             Line::styled(action, BOLD)
         } else {
             Line::from(vec![
-                Span::styled(fit(keys, 8), MUTED),
+                Span::styled(fit(keys, 8), palette::focus(color).patch(BOLD)),
                 Span::raw(" "),
                 Span::raw(action),
             ])
@@ -683,11 +683,7 @@ fn key_guide(frame: &mut Frame, area: Rect, offset: usize) -> usize {
 }
 
 fn controls(frame: &mut Frame, area: Rect, app: &App, scrollable: bool, color: bool) {
-    let accent = if color {
-        BOLD.fg(Color::LightCyan)
-    } else {
-        BOLD
-    };
+    let accent = palette::focus(color).patch(BOLD);
     let width = usize::from(area.width);
     if app.searching() {
         let input = safe(&app.filter);

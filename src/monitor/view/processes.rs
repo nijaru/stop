@@ -1,7 +1,7 @@
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::widgets::Paragraph;
 use stop::model::ProcessInfo;
 use stop::output::safe;
@@ -10,17 +10,19 @@ use unicode_width::UnicodeWidthStr;
 use super::super::state::{App, Identity, Metric, SortKey};
 use super::super::tree::{Branch, Row};
 use super::graph::sparkline;
-use super::palette::{CPU, RAM};
+use super::palette::{self, CPU, RAM};
 use super::{BOLD, MUTED, clip, compact_bytes, compact_rate, cpu_value, fit_name, title, top};
 
-// Only desktop callers enable row colors, to avoid the extra terminal
-// escape sequences while scrolling the narrow overview over SSH.
+// Keep selection and sort cues at every width. Reserve per-cell color
+// for roomier tables to limit terminal traffic while scrolling over SSH.
+const RICH_WIDTH: u16 = 54;
 pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) -> usize {
     let (heading, rows) = top(area, 1);
     let table = app.table();
     let data = table.map(|(data, _)| data);
     let count = app.visible.len();
     let cols = Columns::new(area.width, app.sort);
+    let row_color = color && area.width >= RICH_WIDTH;
     let selected = app.highlighted_row();
     let (label, short) = match (app.paused.is_some(), app.tree.enabled) {
         (true, true) => ("Paused tree", "Paused T"),
@@ -141,7 +143,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) -> u
             } else if let Some(id) = Identity::new(data, process) {
                 let width = usize::from(trace.width);
                 let peaks = history.peaks(Metric::ProcessCpu(&id), width * 2, app.window_secs());
-                let line = sparkline(peaks, width, 100., CPU.gradient(color && !selected));
+                let line = sparkline(peaks, width, 100., CPU.gradient(row_color && !selected));
                 for (x, (symbol, style)) in line.enumerate() {
                     buf[(origin.x + trace.offset + x as u16, origin.y)]
                         .set_char(symbol)
@@ -151,7 +153,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) -> u
                 trace.right(buf, origin, "—", MUTED);
             }
         }
-        cols.row(buf, origin, process, *row, selected, color);
+        cols.row(buf, origin, process, *row, selected, row_color);
         for (column, key, _) in cols.disk() {
             let value = history.disk_rate(data, process, key).map(compact_rate);
             column.right(
@@ -163,6 +165,14 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) -> u
                 } else {
                     Style::new()
                 },
+            );
+        }
+        if selected {
+            buf[origin].set_char('›');
+            // Apply last, including the trailing cells of multi-cell glyphs.
+            buf.set_style(
+                Rect::new(origin.x, origin.y, area.width, 1),
+                palette::selection(color),
             );
         }
     }
@@ -326,7 +336,7 @@ impl Columns {
         // Weight follows the sort, hue follows the resource. Compact tables
         // keep the emphasis in the header to limit styling traffic over SSH.
         let ranked = |key, style: Style| {
-            if self.width >= 54 && !selected && key == self.sort {
+            if self.width >= RICH_WIDTH && !selected && key == self.sort {
                 style.patch(BOLD)
             } else {
                 style
@@ -387,14 +397,6 @@ impl Columns {
         }
         if let Some(state) = self.state {
             state.left(buf, at, &process.state, subtle);
-        }
-        if selected {
-            buf[at].set_char('›');
-            // Style after setting multi-cell glyphs: Ratatui clears their trailing cells.
-            buf.set_style(
-                Rect::new(at.x, at.y, self.width, 1),
-                Style::new().add_modifier(Modifier::REVERSED),
-            );
         }
     }
 }

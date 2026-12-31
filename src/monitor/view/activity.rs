@@ -1,7 +1,5 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::Modifier;
-use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use stop::model::format_bytes_parts;
@@ -40,40 +38,36 @@ pub(super) fn overview(
 
 fn summary(frame: &mut Frame, pane: Rect, app: &App, resource: Resource, color: bool) {
     let now = app.activity_rates(ActivitySeries::Total(resource));
-    let (incoming, outgoing) = labels(resource);
-    let tag = if resource == Resource::Network {
-        "Net"
-    } else {
-        "Disk"
+    let (tag, arrows) = match resource {
+        Resource::Disk => ("Disk", ("R", "W")),
+        Resource::Network => ("Net", ("↓", "↑")),
     };
-    let arrows = if resource == Resource::Network {
-        ("↓", "↑")
-    } else {
-        ("R", "W")
-    };
-    let summary = format!(
-        "{tag}  {incoming} {}  {outgoing} {}",
-        rate(now.incoming),
-        rate(now.outgoing)
-    );
-    let label = if summary.width() + hotkey(resource).width() < usize::from(pane.width) {
-        summary
-    } else {
-        format!(
-            "{tag} {} {} {} {}",
-            arrows.0,
-            compact(now.incoming),
-            arrows.1,
-            compact(now.outgoing)
-        )
-    };
-    title(
-        frame,
-        pane,
-        &label,
-        hotkey(resource),
-        accent(resource, true).style(color).patch(BOLD),
-    );
+    // Give both rates stable columns when full units fit. Otherwise
+    // remove padding before shortening labels and units.
+    let room = usize::from(pane.width) - hotkey(resource).len() - 1;
+    let first = rate(now.incoming);
+    let second = rate(now.outgoing);
+    let aligned = room >= 41 && first.width().max(second.width()) <= 11;
+    let [name, left, right, field] = if aligned { [4, 4, 5, 11] } else { [0; 4] };
+    let (read, write) = labels(resource);
+    let style = accent(resource, true).style(color);
+    let mut summary = Line::from(vec![
+        Span::styled(format!("{tag:<name$}"), style),
+        Span::styled(format!("  {read:<left$} "), MUTED),
+        Span::raw(format!("{first:>field$}")),
+        Span::styled(format!("  {write:<right$} "), MUTED),
+        Span::raw(format!("{second:>field$}")),
+    ]);
+    if summary.width() > room {
+        summary = Line::from(vec![
+            Span::styled(tag, style),
+            Span::styled(format!(" {} ", arrows.0), MUTED),
+            Span::raw(compact(now.incoming)),
+            Span::styled(format!(" {} ", arrows.1), MUTED),
+            Span::raw(compact(now.outgoing)),
+        ]);
+    }
+    title_line(frame, pane, summary, hotkey(resource));
 }
 
 // A short focused view shares the status row with the device and span,
@@ -401,7 +395,7 @@ fn devices(frame: &mut Frame, area: Rect, app: &App, series: ActivitySeries, col
                 "{marker}{name} {incoming:>number$} {outgoing:>number$}"
             ));
             if selected == Some(index) {
-                line.style(Style::new().add_modifier(Modifier::REVERSED))
+                line.style(palette::selection(color))
             } else {
                 line
             }

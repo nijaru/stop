@@ -4268,11 +4268,15 @@ fn process_styles_mark_the_sort_and_selection_without_relying_on_color() {
                 .unwrap()
             - 1;
         assert!(!chosen[gap].modifier.contains(Modifier::REVERSED));
-        assert!(
-            chosen[marker..gap].iter().all(|cell| {
-                cell.modifier.contains(Modifier::REVERSED) && cell.fg == Color::Reset
-            })
-        );
+        let selection = chosen[marker].fg;
+        if !color {
+            assert_eq!(selection, Color::Reset);
+        }
+        assert!(chosen[marker..gap].iter().all(|cell| {
+            cell.modifier.contains(Modifier::REVERSED)
+                && cell.fg == selection
+                && cell.bg == Color::Reset
+        }));
     }
 
     key(&mut app, KeyCode::Char('s'));

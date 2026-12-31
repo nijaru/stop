@@ -7,7 +7,7 @@ use stop::model::{SystemMetrics, format_bytes_parts};
 use unicode_width::UnicodeWidthStr;
 
 use super::super::state::{App, Metric};
-use super::{BOLD, MUTED, across, compact_bytes, cpus, measurement, palette, title_line, top};
+use super::{MUTED, across, compact_bytes, cpus, measurement, palette, title_line, top};
 
 const SCALE_WIDTH: u16 = 6;
 pub(super) const INLINE_LABEL_WIDTH: u16 = 12;
@@ -92,25 +92,28 @@ fn memory_section(frame: &mut Frame, area: Rect, app: &App, color: bool) -> Rect
 }
 
 fn swap_label(frame: &mut Frame, area: Rect, app: &App, color: bool) {
-    let label = match app.reading.as_ref().map(|r| &r.memory.swap) {
-        Some(Some(swap)) if swap.total == 0 => "Swap: none allocated".into(),
+    let value = match app.reading.as_ref().map(|r| &r.memory.swap) {
+        Some(Some(swap)) if swap.total == 0 => ": none allocated".into(),
         Some(Some(swap)) => {
-            let label = format!("Swap {}", usage(swap.used, swap.total));
-            if label.width() <= usize::from(area.width) {
-                label
+            let value = usage(swap.used, swap.total);
+            if "Swap ".len() + value.width() <= usize::from(area.width) {
+                format!(" {value}")
             } else {
                 format!(
-                    "Swap {} / {}",
+                    " {} / {}",
                     compact_bytes(swap.used),
                     compact_bytes(swap.total)
                 )
             }
         }
-        Some(None) => "Swap unavailable".into(),
-        _ => "Swap collecting…".into(),
+        Some(None) => " unavailable".into(),
+        _ => " collecting…".into(),
     };
     frame.render_widget(
-        Paragraph::new(Span::styled(label, palette::SWAP.style(color).patch(BOLD))),
+        Paragraph::new(Line::from(vec![
+            Span::styled("Swap", palette::SWAP.style(color)),
+            Span::raw(value),
+        ])),
         area,
     );
 }

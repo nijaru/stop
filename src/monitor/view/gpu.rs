@@ -175,7 +175,8 @@ pub(super) fn dashboard(frame: &mut Frame, area: Rect, app: &App, gpu: Summary<'
     };
     let name = format!("{tag} · {}", safe(gpu.name));
     super::title(frame, heading, fit_name(&name, width).trim_end(), "", BOLD);
-    let mut label = format!("GPU usage {}", usage(gpu.busy));
+    let value = usage(gpu.busy);
+    let mut label = super::measurement("GPU usage ", &value, GPU.style(color));
     for field in [
         gpu.temp_c.map(|n| format!("{n}°C")),
         gpu.power_mw.map(watts),
@@ -185,8 +186,7 @@ pub(super) fn dashboard(frame: &mut Frame, area: Rect, app: &App, gpu: Summary<'
     .flatten()
     {
         if label.width() + 2 + field.width() <= width {
-            label.push_str("  ");
-            label.push_str(&field);
+            label.push_span(format!("  {field}"));
         }
     }
     frame.render_widget(Paragraph::new(label), status);

@@ -51,42 +51,42 @@ pub(super) struct Accent([Color; 2], [Rgb; 3]);
 // Low, half and full utilization. Shift hue as well as brightness so
 // adjacent bands survive quantization to the SSH terminal's color cube.
 pub(super) const CPU: Accent = Accent(
-    [Color::Blue, Color::LightBlue],
-    [[59, 102, 206], [0, 183, 241], [124, 249, 255]],
+    [Color::Cyan, Color::LightCyan],
+    [[64, 129, 192], [52, 180, 241], [133, 226, 255]],
 );
 pub(super) const RAM: Accent = Accent(
-    [Color::Magenta, Color::LightMagenta],
-    [[111, 84, 198], [173, 116, 249], [188, 157, 255]],
+    [Color::Blue, Color::LightBlue],
+    [[129, 112, 196], [152, 135, 232], [184, 173, 255]],
 );
 pub(super) const GPU: Accent = Accent(
     [Color::Green, Color::LightGreen],
-    [[0, 130, 125], [29, 207, 137], [189, 250, 110]],
+    [[33, 144, 119], [53, 194, 147], [127, 238, 179]],
 );
 
 // Paired traces retain distinct hues even when both reach the same level.
 pub(super) const READ: Accent = Accent(
     [Color::Yellow, Color::LightYellow],
-    [[168, 111, 29], [235, 149, 47], [253, 205, 76]],
+    [[167, 119, 54], [227, 163, 66], [255, 211, 117]],
 );
 pub(super) const WRITE: Accent = Accent(
     [Color::Red, Color::LightRed],
-    [[171, 70, 78], [239, 101, 101], [255, 135, 82]],
+    [[189, 96, 98], [231, 115, 114], [255, 160, 127]],
 );
 pub(super) const RX: Accent = Accent(
     [Color::Cyan, Color::LightCyan],
-    [[20, 124, 139], [22, 186, 188], [65, 227, 211]],
+    [[25, 144, 164], [34, 188, 198], [99, 227, 224]],
 );
 pub(super) const TX: Accent = Accent(
     [Color::Blue, Color::LightBlue],
-    [[72, 92, 183], [101, 117, 255], [132, 169, 253]],
+    [[93, 124, 191], [112, 149, 233], [151, 187, 255]],
 );
 pub(super) const SWAP: Accent = Accent(
     [Color::Magenta, Color::LightMagenta],
-    [[108, 74, 154], [137, 103, 205], [174, 137, 237]],
+    [[147, 108, 173], [162, 125, 204], [199, 161, 237]],
 );
 pub(super) const CACHE: Accent = Accent(
     [Color::Blue, Color::LightBlue],
-    [[68, 90, 160], [101, 117, 221], [122, 151, 235]],
+    [[80, 131, 172], [99, 147, 203], [137, 194, 237]],
 );
 
 impl Accent {
@@ -121,21 +121,39 @@ impl Gradient {
             let value = start + (f32::from(high[i]) - start) * level;
             (value * (1. - 0.2 * age)).round() as u8
         });
-        let color = if matches!(depth, Depth::Truecolor) {
-            Color::Rgb(r, g, b)
-        } else {
-            // Nearest xterm cube channel: 0, 95, 135, 175, 215, 255.
-            let [r, g, b] = [r, g, b].map(|v| {
-                if v < 48 {
-                    0
-                } else {
-                    1 + v.saturating_sub(75) / 40
-                }
-            });
-            Color::Indexed(16 + 36 * r + 6 * g + b)
-        };
-        Style::new().fg(color)
+        Style::new().fg(rgb(depth, [r, g, b]))
     }
+}
+
+fn rgb(depth: Depth, [r, g, b]: Rgb) -> Color {
+    if matches!(depth, Depth::Truecolor) {
+        return Color::Rgb(r, g, b);
+    }
+    // Nearest xterm cube channel: 0, 95, 135, 175, 215, 255.
+    let [r, g, b] = [r, g, b].map(|v| {
+        if v < 48 {
+            0
+        } else {
+            1 + v.saturating_sub(75) / 40
+        }
+    });
+    Color::Indexed(16 + 36 * r + 6 * g + b)
+}
+
+// Controls and focus share a quieter ink than the live data. Reverse the
+// foreground for selection so the terminal still supplies the text color.
+pub(super) fn focus(color: bool) -> Style {
+    if !color || matches!(*DEPTH, Depth::Ansi) {
+        Style::new()
+    } else {
+        Style::new().fg(rgb(*DEPTH, [151, 184, 217]))
+    }
+}
+
+pub(super) fn selection(color: bool) -> Style {
+    focus(color)
+        .remove_modifier(ratatui::style::Modifier::DIM)
+        .add_modifier(ratatui::style::Modifier::REVERSED)
 }
 
 pub(super) fn cpu_levels(enabled: bool) -> &'static [Style; 6] {
@@ -180,9 +198,34 @@ fn height_and_age_vary_independently_without_setting_a_background() {
     assert!(matches!(indexed.at(1., 0.).fg, Some(Color::Indexed(_))));
     assert_ne!(indexed.at(1., 0.), indexed.at(1., 1.));
     let ansi = Gradient(Some((CPU, Depth::Ansi)));
-    assert_eq!(ansi.at(0., 1.), MUTED.fg(Color::Blue));
-    assert_eq!(ansi.at(1., 0.), Style::new().fg(Color::LightBlue));
+    assert_eq!(ansi.at(0., 1.), MUTED.fg(Color::Cyan));
+    assert_eq!(ansi.at(1., 0.), Style::new().fg(Color::LightCyan));
     assert_eq!(CPU.gradient(false).at(1., 1.), Style::new());
+}
+
+#[test]
+fn faintest_history_stays_visible_on_dark_backgrounds() {
+    // Relative luminance in linear sRGB. Check the oldest low-activity
+    // dots against the dark canvas used in the dashboard examples.
+    let luminance = |rgb: Rgb| {
+        let [r, g, b] = rgb.map(|v| {
+            let v = f32::from(v) / 255.;
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    };
+    for accent in [CPU, GPU, RAM, READ, WRITE, RX, TX, SWAP, CACHE] {
+        let ramp = Gradient(Some((accent, Depth::Truecolor)));
+        let Some(Color::Rgb(r, g, b)) = ramp.at(0., 1.).fg else {
+            unreachable!()
+        };
+        let contrast = (luminance([r, g, b]) + 0.05) / (luminance([16, 21, 30]) + 0.05);
+        assert!(contrast >= 3., "{r}, {g}, {b}: {contrast}");
+    }
 }
 
 #[test]
