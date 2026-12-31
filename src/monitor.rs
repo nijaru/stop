@@ -4,6 +4,7 @@
 mod activity;
 mod clock;
 mod cpu_sensors;
+
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod energy;
 mod gpu;
@@ -36,6 +37,12 @@ use stop::runtime::Cancellation;
 
 use state::{App, CommandReading, CpuReadings, History, Identity, PERIOD, Reading};
 use storage::Filesystems;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DieTemperature {
+    average_c: u32,
+    hotspot_c: u32,
+}
 
 const CAPACITY_PERIOD: Duration = Duration::from_secs(5);
 
@@ -206,7 +213,7 @@ fn collect(
         let graphics = gpu.sample(graphs, gpu_details.then_some(&data));
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         let graphics = {
-            use io_kit::temperature::{Domain, hottest};
+            use io_kit::temperature::{Domain, sample};
             let mut graphics = graphics;
             let power = energy
                 .as_mut()
@@ -217,7 +224,7 @@ fn collect(
                 cpu_sensors.efficiency_mhz = power.efficiency_mhz;
             }
             if cpu_details && let Some(info) = &cpu_sensors.info {
-                cpu_sensors.die_c = hottest(&info.model, Domain::Cpu);
+                cpu_sensors.die = sample(&info.model, Domain::Cpu);
             }
             // IOReport and AppleSMC describe the whole chip, not an adapter.
             if let gpu::Reading::Devices(rows) = &mut graphics
@@ -230,8 +237,7 @@ fn collect(
                 if (graphs || gpu_details)
                     && let Some(info) = &cpu_sensors.info
                 {
-                    device.sensors.temp_c =
-                        hottest(&info.model, Domain::Gpu).and_then(|c| u32::try_from(c).ok());
+                    device.sensors.die = sample(&info.model, Domain::Gpu);
                 }
             }
             graphics

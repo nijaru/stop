@@ -90,6 +90,7 @@ pub(super) struct Sensors {
     pub power_mw: Option<u32>,
     pub limit_mw: Option<u32>,
     pub temp_c: Option<u32>,
+    pub die: Option<super::DieTemperature>,
     pub fan0_percent: Option<u32>,
     pub graphics_mhz: Option<u32>,
     pub memory_mhz: Option<u32>,

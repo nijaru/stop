@@ -50,6 +50,8 @@ pub(super) fn busiest(app: &App) -> Option<Summary<'_>> {
             std::cmp::Reverse(*index),
         )
     })?;
+    let sensors = &device.sensors;
+    let temperature = sensors.die.map(|t| t.average_c).or(sensors.temp_c);
     Some(Summary {
         index: index + 1,
         count: gpus.len(),
@@ -58,7 +60,7 @@ pub(super) fn busiest(app: &App) -> Option<Summary<'_>> {
         busy: current.then_some(device.busy).flatten(),
         memory: current.then_some(&device.memory),
         power_mw: current.then_some(device.sensors.power_mw).flatten(),
-        temp_c: current.then_some(device.sensors.temp_c).flatten(),
+        temp_c: current.then_some(temperature).flatten(),
         clock: current.then_some(device.sensors.graphics_mhz).flatten(),
     })
 }
@@ -131,7 +133,10 @@ fn sensor_lines(
     if let Some(v) = s.limit_mw {
         add("Limit", watts(v));
     }
-    if let Some(v) = s.temp_c {
+    if let Some(t) = s.die {
+        add("Avg", format!("{}°C", t.average_c));
+        add("Hotspot", format!("{}°C", t.hotspot_c));
+    } else if let Some(v) = s.temp_c {
         add("Temp", format!("{v}°C"));
     }
     if let Some(v) = s.fan0_percent {

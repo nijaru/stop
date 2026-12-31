@@ -3,6 +3,7 @@
 use objc2_io_kit::{IOConnectCallStructMethod, IOServiceClose, IOServiceOpen, io_connect_t};
 
 use super::Entries;
+use crate::monitor::DieTemperature;
 
 pub(crate) enum Domain {
     Cpu,
@@ -23,13 +24,29 @@ fn keys(model: &str, domain: Domain) -> &'static [&'static [u8; 4]] {
     }
 }
 
-pub(crate) fn hottest(model: &str, domain: Domain) -> Option<i32> {
+pub(in crate::monitor) fn sample(model: &str, domain: Domain) -> Option<DieTemperature> {
     let keys = keys(model, domain);
     if keys.is_empty() {
         return None;
     }
     let smc = Connection::open()?;
-    keys.iter().filter_map(|key| smc.celsius(key)).max()
+    summarize(keys.iter().filter_map(|key| smc.celsius(key)))
+}
+
+// Each valid sensor contributes once, not once per logical core.
+fn summarize(values: impl Iterator<Item = f32>) -> Option<DieTemperature> {
+    let mut sum = 0.0_f64;
+    let mut count = 0;
+    let mut hottest = 0.0_f32;
+    for c in values {
+        sum += f64::from(c);
+        count += 1;
+        hottest = hottest.max(c);
+    }
+    (count > 0).then(|| DieTemperature {
+        average_c: (sum / f64::from(count)).round() as u32,
+        hotspot_c: hottest.round() as u32,
+    })
 }
 
 struct Connection(io_connect_t);
@@ -76,7 +93,7 @@ impl Connection {
             .then_some(reply)
     }
 
-    fn celsius(&self, key: &[u8; 4]) -> Option<i32> {
+    fn celsius(&self, key: &[u8; 4]) -> Option<f32> {
         let mut request = [0; 80];
         request[..4].copy_from_slice(&u32::from_be_bytes(*key).to_ne_bytes());
         request[42] = KEY_INFO;
@@ -95,9 +112,9 @@ fn is_float(info: &Message) -> bool {
         && info[32..36] == u32::from_be_bytes(*b"flt ").to_ne_bytes()
 }
 
-fn decode(reply: &Message) -> Option<i32> {
+fn decode(reply: &Message) -> Option<f32> {
     let c = f32::from_ne_bytes(reply[48..52].try_into().ok()?);
-    (1.0..=125.0).contains(&c).then(|| c.round() as i32)
+    (1.0..=125.0).contains(&c).then_some(c)
 }
 
 #[cfg(test)]
@@ -124,7 +141,20 @@ mod tests {
             assert_eq!(decode(&msg), None);
         }
         msg[48..52].copy_from_slice(&73.6_f32.to_ne_bytes());
-        assert_eq!(decode(&msg), Some(74));
+        assert_eq!(decode(&msg), Some(73.6));
+    }
+
+    #[test]
+    fn rounds_only_after_averaging_available_sensors() {
+        assert_eq!(summarize(std::iter::empty()), None);
+        let values = [Some(60.6), None, Some(81.6), Some(60.0)];
+        assert_eq!(
+            summarize(values.into_iter().flatten()),
+            Some(DieTemperature {
+                average_c: 67,
+                hotspot_c: 82,
+            })
+        );
     }
 
     #[test]
@@ -135,8 +165,8 @@ mod tests {
         )
         .unwrap();
         let model = system.cpus()[0].brand();
-        let cpu = hottest(model, Domain::Cpu);
-        let gpu = hottest(model, Domain::Gpu);
+        let cpu = sample(model, Domain::Cpu);
+        let gpu = sample(model, Domain::Gpu);
         eprintln!("{model}: CPU {cpu:?} GPU {gpu:?} °C");
         assert!(cpu.is_some() && gpu.is_some());
     }

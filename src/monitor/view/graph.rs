@@ -490,7 +490,11 @@ pub(super) fn system(
             .cpu_mw
             .map(super::watts)
             .or_else(|| s.package_w.map(|n| format!("{n:.1}W")));
-        let temperature = s.die_c.or(s.package).map(|n| format!("{n}°C"));
+        let temperature = s
+            .die
+            .map(|t| t.average_c as i32)
+            .or(s.package)
+            .map(|n| format!("{n}°C"));
         for item in [power, temperature].into_iter().flatten() {
             if value.width() + 2 + item.width() < room {
                 value.push_str("  ");

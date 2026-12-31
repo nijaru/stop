@@ -35,7 +35,7 @@ impl CpuInfo {
 pub(super) struct Sensors {
     pub info: Option<CpuInfo>,
     pub cpu_mw: Option<u32>,
-    pub die_c: Option<i32>,
+    pub die: Option<super::DieTemperature>,
     pub performance_mhz: Option<u32>,
     pub efficiency_mhz: Option<u32>,
     pub groups: Option<Groups>,
