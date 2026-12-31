@@ -4,7 +4,7 @@ use nvml_wrapper::{
     error::NvmlError,
 };
 
-use super::{Engine, Gpu, Memory, Reading, percent};
+use super::{Engine, Gpu, Memory, Reading, Telemetry, percent};
 
 use super::{clients, drm};
 
@@ -17,7 +17,7 @@ pub(super) struct Sampler {
 impl Sampler {
     pub(super) fn sample(
         &mut self,
-        details: bool,
+        telemetry: Telemetry,
         data: Option<&stop::collector::Collection>,
     ) -> Reading {
         let nvml = self.nvml.get_or_insert_with(Nvml::init).as_ref().ok();
@@ -66,14 +66,20 @@ impl Sampler {
                 .collect();
                 let sensors = device
                     .as_ref()
-                    .filter(|_| details)
-                    .map(|gpu| super::Sensors {
-                        power_mw: gpu.power_usage().ok(),
-                        limit_mw: gpu.enforced_power_limit().ok(),
-                        temp_c: gpu.temperature(TemperatureSensor::Gpu).ok(),
-                        fan0_percent: gpu.fan_speed(0).ok(),
-                        graphics_mhz: gpu.clock_info(Clock::Graphics).ok(),
-                        memory_mhz: gpu.clock_info(Clock::Memory).ok(),
+                    .filter(|_| telemetry != Telemetry::Off)
+                    .map(|gpu| {
+                        let mut sensors = super::Sensors {
+                            power_mw: gpu.power_usage().ok(),
+                            temp_c: gpu.temperature(TemperatureSensor::Gpu).ok(),
+                            ..Default::default()
+                        };
+                        if telemetry == Telemetry::Detail {
+                            sensors.limit_mw = gpu.enforced_power_limit().ok();
+                            sensors.fan0_percent = gpu.fan_speed(0).ok();
+                            sensors.graphics_mhz = gpu.clock_info(Clock::Graphics).ok();
+                            sensors.memory_mhz = gpu.clock_info(Clock::Memory).ok();
+                        }
+                        sensors
                     })
                     .unwrap_or_default();
                 let clients = match (device.as_ref(), window) {
@@ -98,7 +104,7 @@ impl Sampler {
                 });
             }
         }
-        let cards = drm::cards(std::path::Path::new("/sys/class/drm"), details);
+        let cards = drm::cards(std::path::Path::new("/sys/class/drm"), telemetry);
         if cards.is_none() && count.is_none() {
             return Reading::Unavailable;
         }

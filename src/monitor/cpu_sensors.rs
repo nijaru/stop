@@ -41,6 +41,11 @@ pub(super) struct Sensors {
     pub user_system: Option<(f32, f32)>,
     /// Linux package/die maximum or Apple sensor average, never a core reading.
     pub temp_c: Option<i32>,
+    /// AMD fan-control value, not interchangeable with a die temperature.
+    pub tctl_c: Option<i32>,
+    pub ccds: Vec<(String, i32)>,
+    pub performance_c: Option<i32>,
+    pub efficiency_c: Option<i32>,
     pub package_w: Option<f64>,
     pub system_w: Option<f64>,
     pub power_policy: Option<String>,
@@ -124,7 +129,7 @@ pub(super) struct Sampler {
 }
 
 impl Sampler {
-    pub fn sample(&mut self, cpus: &CpuReadings) -> Sensors {
+    pub fn sample(&mut self, cpus: Option<&CpuReadings>) -> Sensors {
         #[cfg(target_os = "linux")]
         let next = linux::ticks();
         #[cfg(target_os = "macos")]
@@ -144,11 +149,11 @@ impl Sampler {
         self.read(cpus)
     }
 
-    fn read(&mut self, _cpus: &CpuReadings) -> Sensors {
+    fn read(&mut self, _cpus: Option<&CpuReadings>) -> Sensors {
         #[cfg(target_os = "linux")]
         {
             let sys = std::path::Path::new("/sys");
-            let mut sensors = linux::read(sys, _cpus);
+            let mut sensors = _cpus.map_or_else(overview, |cpus| linux::read(sys, cpus));
             let next = linux::energy(sys);
             sensors.package_w = self
                 .energy
@@ -169,8 +174,24 @@ impl Sampler {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
+mod intel;
+#[cfg(any(target_os = "linux", test))]
+mod linux_temp;
 #[cfg(target_os = "macos")]
 mod macos;
+
+#[cfg(not(target_os = "linux"))]
+pub(super) fn overview() -> Sensors {
+    Sensors::default()
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn overview() -> Sensors {
+    let mut result = Sensors::default();
+    linux_temp::read(std::path::Path::new("/sys"), None, &mut result);
+    result
+}
 
 #[cfg(any(target_os = "linux", test))]
 mod linux {
@@ -343,13 +364,6 @@ mod linux {
         })
     }
 
-    fn celsius(dir: &Path, channel: &str) -> Option<i32> {
-        let milli = crate::monitor::hwmon::temperature_milli(dir, channel)?;
-        (-50_000..=150_000)
-            .contains(&milli)
-            .then(|| (milli as f64 / 1000.0).round() as i32)
-    }
-
     fn policy_value(path: &Path) -> Option<String> {
         let raw = fs::read_to_string(path).ok()?;
         let value = raw.trim();
@@ -442,83 +456,7 @@ mod linux {
             power_policy: power_policy(sys),
             ..Default::default()
         };
-        let mut sensors = HashMap::new();
-        let Ok(devices) = fs::read_dir(sys.join("class/hwmon")) else {
-            return result;
-        };
-        for device in devices.flatten() {
-            let dir = device.path();
-            let Ok(driver) = fs::read_to_string(dir.join("name")) else {
-                continue;
-            };
-            let intel = match driver.trim() {
-                "coretemp" => true,
-                "k10temp" | "zenpower" => false,
-                _ => continue,
-            };
-            let Ok(files) = fs::read_dir(&dir) else {
-                continue;
-            };
-            let mut package = None;
-            let mut cores = Vec::new();
-            for file in files.flatten() {
-                let name = file.file_name();
-                let Some(stem) = name
-                    .to_str()
-                    .and_then(|n| n.strip_suffix("_label"))
-                    .filter(|n| n.starts_with("temp"))
-                else {
-                    continue;
-                };
-                let Ok(label) = fs::read_to_string(file.path()) else {
-                    continue;
-                };
-                let label = label.trim();
-                let input = || celsius(&dir, stem);
-                if intel
-                    && let Some(core) = label
-                        .strip_prefix("Core ")
-                        .and_then(|id| id.parse::<u32>().ok())
-                {
-                    if let Some(temp) = input() {
-                        cores.push((core, temp));
-                    }
-                } else if intel
-                    && let Some(id) = label
-                        .strip_prefix("Package id ")
-                        .and_then(|id| id.parse::<u32>().ok())
-                {
-                    package = Some(id);
-                    result.temp_c = result.temp_c.max(input());
-                } else if !intel && label == "Tdie" {
-                    result.temp_c = result.temp_c.max(input());
-                }
-            }
-            if let Some(id) = package {
-                sensors.extend(cores.into_iter().map(|(core, temp)| ((id, core), temp)));
-            }
-        }
-        if !sensors.is_empty() {
-            // SMT siblings share one physical sensor. Core IDs can repeat on
-            // different sockets and need not match the logical CPU numbers.
-            result.cores = cpus
-                .iter()
-                .map(|(name, _)| {
-                    let id = name.strip_prefix("cpu")?.parse::<u32>().ok()?;
-                    let topology = sys.join(format!("devices/system/cpu/cpu{id}/topology"));
-                    let number = |field: &str| {
-                        fs::read_to_string(topology.join(field))
-                            .ok()?
-                            .trim()
-                            .parse::<u32>()
-                            .ok()
-                    };
-                    sensors
-                        .get(&(number("physical_package_id")?, number("core_id")?))
-                        .copied()
-                })
-                .collect();
-        }
+        linux_temp::read(sys, Some(cpus), &mut result);
         result
     }
 

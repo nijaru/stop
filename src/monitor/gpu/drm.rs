@@ -1,4 +1,4 @@
-use super::{Gpu, Memory, Sensors, percent};
+use super::{Gpu, Memory, Sensors, Telemetry, percent};
 use std::{fs, os::unix::fs::MetadataExt, path::Path};
 
 // Card numbers and even PCI slots can be reused after hot unplug.
@@ -11,7 +11,7 @@ fn number<T: std::str::FromStr>(path: impl AsRef<Path>) -> Option<T> {
     fs::read_to_string(path).ok()?.trim().parse().ok()
 }
 
-pub(super) fn cards(root: &Path, details: bool) -> Option<Vec<Gpu>> {
+pub(super) fn cards(root: &Path, telemetry: Telemetry) -> Option<Vec<Gpu>> {
     let mut cards = Vec::new();
     for entry in fs::read_dir(root).ok()?.flatten() {
         let Some(index) = entry
@@ -47,34 +47,37 @@ pub(super) fn cards(root: &Path, details: bool) -> Option<Vec<Gpu>> {
             _ => Memory::DedicatedUnknown,
         };
         let mut sensors = Sensors::default();
-        if details {
+        if telemetry == Telemetry::Detail {
             sensors.graphics_mhz = number(card.join("gt_act_freq_mhz"))
                 .or_else(|| number(card.join("gt/gt0/rps_act_freq_mhz")))
                 .or_else(|| number(dev.join("tile0/gt0/freq0/act_freq")));
-            if let Ok(nodes) = fs::read_dir(dev.join("hwmon")) {
-                for node in nodes.flatten() {
-                    let path = node.path();
-                    // Channel numbers are driver-specific, not generic GPU labels.
-                    let Ok(driver) = fs::read_to_string(path.join("name")) else {
-                        continue;
-                    };
-                    if !matches!(
-                        (brand, driver.trim()),
-                        ("AMD", "amdgpu" | "radeon") | ("Intel", "i915" | "xe")
-                    ) {
-                        continue;
-                    }
-                    let scaled = |name: &str, scale| {
-                        u32::try_from(number::<u64>(path.join(name))? / scale).ok()
-                    };
-                    sensors.temp_c = sensors.temp_c.or_else(|| {
-                        let milli = crate::monitor::hwmon::temperature_milli(&path, "temp1")?;
-                        Some(u32::try_from(milli).ok()? / 1000)
-                    });
-                    sensors.power_mw = sensors
-                        .power_mw
-                        .or_else(|| scaled("power1_average", 1000))
-                        .or_else(|| scaled("power1_input", 1000));
+        }
+        if telemetry != Telemetry::Off
+            && let Ok(nodes) = fs::read_dir(dev.join("hwmon"))
+        {
+            for node in nodes.flatten() {
+                let path = node.path();
+                // Channel numbers are driver-specific, not generic GPU labels.
+                let Ok(driver) = fs::read_to_string(path.join("name")) else {
+                    continue;
+                };
+                if !matches!(
+                    (brand, driver.trim()),
+                    ("AMD", "amdgpu" | "radeon") | ("Intel", "i915" | "xe")
+                ) {
+                    continue;
+                }
+                let scaled =
+                    |name: &str, scale| u32::try_from(number::<u64>(path.join(name))? / scale).ok();
+                sensors.temp_c = sensors.temp_c.or_else(|| {
+                    let milli = crate::monitor::hwmon::temperature_milli(&path, "temp1")?;
+                    Some(u32::try_from(milli).ok()? / 1000)
+                });
+                sensors.power_mw = sensors
+                    .power_mw
+                    .or_else(|| scaled("power1_average", 1000))
+                    .or_else(|| scaled("power1_input", 1000));
+                if telemetry == Telemetry::Detail {
                     sensors.limit_mw = sensors.limit_mw.or_else(|| scaled("power1_cap", 1000));
                     sensors.graphics_mhz = sensors
                         .graphics_mhz
@@ -139,7 +142,12 @@ fn mixed_drm_cards_skip_connectors_and_preserve_unknowns() {
     ] {
         fs::write(hwmon.join(key), value).unwrap();
     }
-    let devices = cards(&root, true).unwrap();
+    let summary = cards(&root, Telemetry::Summary).unwrap();
+    assert_eq!(summary[0].sensors.temp_c, Some(54));
+    assert_eq!(summary[0].sensors.power_mw, Some(123456));
+    assert_eq!(summary[0].sensors.limit_mw, None);
+    assert_eq!(summary[1].sensors.graphics_mhz, None);
+    let devices = cards(&root, Telemetry::Detail).unwrap();
     let sensors = &devices[0].sensors;
     assert_eq!(sensors.temp_c, Some(54));
     assert_eq!(sensors.power_mw, Some(123456));
@@ -147,11 +155,14 @@ fn mixed_drm_cards_skip_connectors_and_preserve_unknowns() {
     assert_eq!(sensors.graphics_mhz, Some(1500));
     assert_eq!(sensors.memory_mhz, Some(900));
     fs::write(hwmon.join("temp1_fault"), "1\n").unwrap();
-    let faulted = cards(&root, true).unwrap();
+    let faulted = cards(&root, Telemetry::Detail).unwrap();
     assert_eq!(faulted[0].sensors.temp_c, None);
     assert_eq!(faulted[0].sensors.power_mw, Some(123456));
     fs::write(hwmon.join("name"), "unrelated").unwrap();
-    assert_eq!(cards(&root, true).unwrap()[0].sensors.power_mw, None);
+    assert_eq!(
+        cards(&root, Telemetry::Detail).unwrap()[0].sensors.power_mw,
+        None
+    );
     assert_eq!(devices.len(), 2);
     assert_eq!(devices[0].busy, Some(0));
     assert!(matches!(
@@ -161,12 +172,17 @@ fn mixed_drm_cards_skip_connectors_and_preserve_unknowns() {
     assert_eq!(devices[1].busy, None);
     assert!(matches!(devices[1].memory, Memory::DedicatedUnknown));
     assert_eq!(devices[1].sensors.graphics_mhz, Some(850));
-    assert_eq!(cards(&root, false).unwrap()[1].sensors.graphics_mhz, None);
+    assert_eq!(
+        cards(&root, Telemetry::Off).unwrap()[1]
+            .sensors
+            .graphics_mhz,
+        None
+    );
     let slot = root.join("card0/device");
     fs::rename(&slot, root.join("removed")).unwrap();
     fs::create_dir(&slot).unwrap();
     fs::write(slot.join("vendor"), "0x1002").unwrap();
-    let replaced = cards(&root, false).unwrap();
+    let replaced = cards(&root, Telemetry::Off).unwrap();
     assert_ne!(devices[0].id, replaced[0].id);
     assert_eq!(devices[1].id, replaced[1].id);
     fs::remove_dir_all(root).unwrap();

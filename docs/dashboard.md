@@ -100,21 +100,33 @@ governor alone doesn’t mean the desktop is in power saver mode.
 
 The Linux CPU page also shows each logical CPU’s driver-reported frequency
 (`scaling_cur_freq`) when there’s room. This can be the requested frequency
-rather than a measured clock. Temperatures come from hardware monitors.
-`Temp` shows the hottest reported Intel package or AMD die. Intel threads
-on the same physical core share a temperature. A dash marks a missing
-reading. When Linux lets your user read RAPL energy counters, `CPU packages`
-shows average watts across packages since the previous sample. The first
-sample, counter resets and unreadable packages leave that row hidden.
+rather than a measured clock. When Linux lets your user read RAPL energy
+counters, `CPU packages` shows average watts across packages since the previous
+sample. The first sample, counter resets and unreadable packages leave that
+row hidden.
+
+The overview and `g` show CPU temperature beside utilization when space
+allows. The CPU page (`c`) adds the detail the hardware can identify:
+
+- **Intel Linux:** `Temp` is the hottest reported package. Threads on the
+  same physical core share a reading. If the package and core IDs cannot
+  be matched safely, stop omits those readings rather than guessing.
+- **AMD Linux:** `Temp` is the hottest reported `Tdie`. If unavailable,
+  `Tctl` is the fan-control value, which can include an offset. `CCD1`,
+  `CCD2`, etc. identify chiplets, not cores. On systems with multiple
+  AMD sensor devices, the hwmon number distinguishes their readings.
+- **ARM Linux:** `Temp` is the highest reading from recognized CPU thermal
+  zones. Board, GPU and general SoC temperatures aren't substituted.
 
 The `c` header shows the processor model and core layout when space allows.
 `P` and `E` count performance and efficiency cores; `C` and `T` count
 physical cores and hardware threads. Load averages cover 1, 5 and 15 minutes.
 
-On M3 Max, the CPU and GPU headings show the average of the available
-temperature sensors for each component, followed by power when space allows.
-`Temp` on `c` and `v` shows the same average. The M3 Max sensors cannot be
-reliably mapped to individual cores, so core rows omit temperatures.
+On M3 Max, `Temp` is the average across the available probes for that
+component, counting each sensor group once. The Performance and Efficiency
+headings on `c` show separate averages for those groups. Their probes don't
+map reliably to individual cores, so core rows omit temperatures.
+
 On macOS, `Thermal` warns about serious or critical thermal pressure. On Apple
 silicon laptops that expose `SystemLoad` through the battery controller,
 `System` shows whole-machine watts, not CPU package power or charger input.
@@ -198,9 +210,10 @@ utilization: if the driver exposes no busy counter, usage stays unknown.
 
 On Linux, NVML can report NVIDIA GPU
 utilization, dedicated VRAM, memory I/O, and video encoder and decoder
-utilization. While `g` or `v` is open, stop also asks NVML for power draw, enforced
-power limit, GPU temperature, fan 0 speed (% of intended maximum), and
-core and memory clocks. Unsupported sensors are omitted.
+utilization. The overview shows temperature and power draw when available.
+While `g` or `v` is open, stop also asks NVML for the enforced power limit,
+fan 0 speed (% of intended maximum), and core and memory clocks.
+Unsupported sensors are omitted.
 
 Below the graphs on `v`, NVIDIA process rows show VRAM and the latest streaming
 multiprocessor utilization (`SM`) when available. Use ↑ / ↓ to scroll.

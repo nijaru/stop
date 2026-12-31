@@ -147,11 +147,16 @@ fn collect(
         let graphs = matches!(view, ViewRequest::Graphs);
         let cpu_page = matches!(view, ViewRequest::Cpus);
         let cpu_details = graphs || cpu_page;
+        let overview = matches!(view, ViewRequest::Overview | ViewRequest::Command(_));
         let mut cpu_sensors = if cpu_details {
-            sensors.sample(&cpus)
+            sensors.sample(cpu_page.then_some(&cpus))
         } else {
             sensors = Default::default();
-            Default::default()
+            if overview {
+                cpu_sensors::overview()
+            } else {
+                Default::default()
+            }
         };
         // Publish topology even before the first CPU-page sample so that
         // opening the page doesn't move the charts as sensors arrive.
@@ -176,8 +181,6 @@ fn collect(
         let gpu_details = matches!(view, ViewRequest::Gpu);
         let mut exited = None;
         let mut command = None;
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        let overview = matches!(view, ViewRequest::Overview | ViewRequest::Command(_));
         if let ViewRequest::Command(target) = view
             && data.metadata.scope_id.as_ref() == Some(&target.scope)
         {
@@ -207,10 +210,16 @@ fn collect(
         }
         let (mut memory, counters) = storage::memory();
         memory.swap_rates = swap.update(clock::now(), counters);
-        let graphics = gpu.sample(graphs, gpu_details.then_some(&data));
+        let gpu_sensors = if graphs || gpu_details {
+            gpu::Telemetry::Detail
+        } else if overview {
+            gpu::Telemetry::Summary
+        } else {
+            gpu::Telemetry::Off
+        };
+        let graphics = gpu.sample(gpu_sensors, gpu_details.then_some(&data));
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         let graphics = {
-            use io_kit::temperature::{Domain, sample};
             let mut graphics = graphics;
             let power = energy
                 .as_mut()
@@ -220,11 +229,20 @@ fn collect(
                 cpu_sensors.performance_mhz = power.performance_mhz;
                 cpu_sensors.efficiency_mhz = power.efficiency_mhz;
             }
-            if (overview || cpu_details)
-                && let Some(info) = &cpu_sensors.info
-            {
-                cpu_sensors.temp_c = sample(&info.model, Domain::Cpu);
-            }
+            let temps = cpu_info
+                .as_ref()
+                .map(|info| {
+                    io_kit::temperature::sample(
+                        &info.model,
+                        overview || cpu_details,
+                        (overview || graphs || gpu_details)
+                            && matches!(&graphics, gpu::Reading::Devices(rows) if rows.len() == 1),
+                    )
+                })
+                .unwrap_or_default();
+            cpu_sensors.temp_c = temps.cpu;
+            cpu_sensors.performance_c = temps.performance;
+            cpu_sensors.efficiency_c = temps.efficiency;
             // IOReport and AppleSMC describe the whole chip, not an adapter.
             if let gpu::Reading::Devices(rows) = &mut graphics
                 && let [device] = rows.as_mut_slice()
@@ -233,12 +251,7 @@ fn collect(
                     device.sensors.power_mw = power.gpu_mw;
                     device.sensors.graphics_mhz = power.graphics_mhz;
                 }
-                if (overview || graphs || gpu_details)
-                    && let Some(info) = &cpu_sensors.info
-                {
-                    device.sensors.temp_c =
-                        sample(&info.model, Domain::Gpu).and_then(|c| u32::try_from(c).ok());
-                }
+                device.sensors.temp_c = temps.gpu;
             }
             graphics
         };

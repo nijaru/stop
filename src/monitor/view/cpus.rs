@@ -211,9 +211,19 @@ pub(super) fn render(
     if let Some(groups) = groups {
         let mut first = 0;
         let mut y = list.y;
-        for (label, indices, mhz) in [
-            ("Performance", &groups.performance, temps.performance_mhz),
-            ("Efficiency", &groups.efficiency, temps.efficiency_mhz),
+        for (label, indices, mhz, temp) in [
+            (
+                "Performance",
+                &groups.performance,
+                temps.performance_mhz,
+                temps.performance_c,
+            ),
+            (
+                "Efficiency",
+                &groups.efficiency,
+                temps.efficiency_mhz,
+                temps.efficiency_c,
+            ),
         ] {
             let count = indices.len().div_ceil(columns);
             let start = offset.saturating_sub(first);
@@ -260,9 +270,15 @@ pub(super) fn render(
             let reserved = range.chars().count() + usize::from(!range.is_empty());
             let room = usize::from(list.width).saturating_sub(reserved);
             let clock = clock.map(|n| format!("{n}MHz")).unwrap_or_default();
+            let temperature = temp.map(|t| format!("{t}°C")).unwrap_or_default();
+            let details = [clock.as_str(), temperature.as_str()]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>();
             let caption = [
-                format!("{label}  {usage}  {clock}"),
-                format!("{} {usage} {clock}", &label[..1]),
+                format!("{label}  {usage}  {}", details.join("  ")),
+                format!("{} {usage} {}", &label[..1], details.join(" ")),
+                format!("{} {usage} {temperature}", &label[..1]),
             ]
             .into_iter()
             .find(|s| s.trim_end().chars().count() <= room)
@@ -307,12 +323,17 @@ fn summary(
     load: Option<String>,
 ) {
     let mut fields = vec![];
+    if let Some(t) = s.temp_c {
+        fields.push(format!("Temp {t}°C"));
+    } else if let Some(t) = s.tctl_c {
+        fields.push(format!("Tctl {t}°C"));
+    }
+    for (label, t) in &s.ccds {
+        fields.push(format!("{label} {t}°C"));
+    }
     if let Some((user, system)) = s.user_system {
         fields.push(format!("User {user:.1}%"));
         fields.push(format!("Sys {system:.1}%"));
-    }
-    if let Some(t) = s.temp_c {
-        fields.push(format!("Temp {t}°C"));
     }
     if let Some(mw) = s.cpu_mw {
         fields.push(format!("CPU {}", super::watts(mw)));

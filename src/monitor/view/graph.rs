@@ -307,7 +307,7 @@ pub(super) fn inline_plot(
 pub(super) fn sensors(
     label: &mut Line<'_>,
     room: usize,
-    temperature: Option<i64>,
+    temperature: Option<String>,
     power: Option<String>,
 ) {
     // Reserve up to "CPU  100.0%  100°C  125.0W". On narrower
@@ -326,11 +326,12 @@ pub(super) fn sensors(
             ));
         }
     };
+    let power_column = if temperature.is_some() { 20 } else { 13 };
     if let Some(t) = temperature {
-        field(format!("{t}°C"), 13);
+        field(t, 13);
     }
     if let Some(power) = power {
-        field(power, if temperature.is_some() { 20 } else { 13 });
+        field(power, power_column);
     }
 }
 
@@ -347,7 +348,10 @@ fn cpu_sensors(label: &mut Line<'_>, room: usize, app: &App) {
     if app.cpu_offset().is_none()
         && let Some(s) = app.reading.as_ref().map(|r| &r.cpu_sensors)
     {
-        let temperature = s.temp_c.map(i64::from);
+        let temperature = s
+            .temp_c
+            .map(|c| format!("{c}°C"))
+            .or_else(|| s.tctl_c.map(|c| format!("Tctl {c}°C")));
         let power = s
             .cpu_mw
             .map(super::watts)

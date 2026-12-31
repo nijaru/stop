@@ -4,32 +4,65 @@ use objc2_io_kit::{IOConnectCallStructMethod, IOServiceClose, IOServiceOpen, io_
 
 use super::Entries;
 
-pub(crate) enum Domain {
-    Cpu,
-    Gpu,
+// M3 Max groups: https://github.com/dkorunic/iSMC/blob/master/src/temp.txt
+// Take the first probe in each group, never its offset or peak variants.
+// The two P banks track CPU load; the extra 8.9°C-trim groups also track
+// GPU activity. The E bank has two groups, not four independent sensors.
+const P0: [&[u8; 4]; 12] = [
+    b"Tp04", b"Tp0C", b"Tp0K", b"Tp0R", b"Tp0U", b"Tp0a", b"Tp0g", b"Tp0m", b"Tp16", b"Tp1E",
+    b"Tp1I", b"Tp1Q",
+];
+const P1: [&[u8; 4]; 12] = [
+    b"Tp1g", b"Tp1o", b"Tp1x", b"Tp25", b"Tp29", b"Tp2H", b"Tp2P", b"Tp2X", b"Tp2r", b"Tp2z",
+    b"Tp33", b"Tp3B",
+];
+const E: [&[u8; 4]; 2] = [b"Te04", b"Te0K"];
+const GPU: [&[u8; 4]; 3] = [b"Tg04", b"Tg0C", b"Tg0K"];
+
+#[derive(Default, Debug)]
+pub(in crate::monitor) struct Temperatures {
+    pub cpu: Option<i32>,
+    pub performance: Option<i32>,
+    pub efficiency: Option<i32>,
+    pub gpu: Option<u32>,
 }
 
-// M3 sensor groups: https://github.com/sebhildebrandt/macos-smc/blob/main/docs/smc-keys.md
-// Only use keys checked on M3 Max under CPU and Metal loads. These are
-// domain sensors, not a mapping to logical cores. Tg05 tracks Tg04 + 6°C.
-fn keys(model: &str, domain: Domain) -> &'static [&'static [u8; 4]] {
-    match (model, domain) {
-        ("Apple M3 Max", Domain::Cpu) => &[
-            b"Tp04", b"Tp06", b"Tp0C", b"Tp0K", b"Tp0a", b"Tp0g", b"Tp0m", b"Tp1E", b"Tp1Q",
-            b"Te05", b"Te0L", b"Te0P", b"Te0S",
-        ],
-        ("Apple M3 Max", Domain::Gpu) => &[b"Tg04", b"Tg0C", b"Tg0K"],
-        _ => &[],
+pub(in crate::monitor) fn sample(model: &str, cpu: bool, gpu: bool) -> Temperatures {
+    if model != "Apple M3 Max" || !(cpu || gpu) {
+        return Temperatures::default();
     }
+    let Some(smc) = Connection::open() else {
+        return Temperatures::default();
+    };
+    let mut result = if cpu {
+        cpu_temperatures(|key| smc.celsius(key))
+    } else {
+        Temperatures::default()
+    };
+    if gpu {
+        result.gpu = summarize(GPU.iter().filter_map(|key| smc.celsius(key)))
+            .and_then(|c| u32::try_from(c).ok());
+    }
+    result
 }
 
-pub(in crate::monitor) fn sample(model: &str, domain: Domain) -> Option<i32> {
-    let keys = keys(model, domain);
-    if keys.is_empty() {
-        return None;
+fn cpu_temperatures(mut read: impl FnMut(&[u8; 4]) -> Option<f32>) -> Temperatures {
+    let first = P0.map(&mut read);
+    let mut second = P1.map(&mut read);
+    let efficiency = E.map(read);
+    // The inactive second bank returns -4 (rejected by decode) or a
+    // uniform 40.0. A single 40°C among real readings is valid.
+    if second.iter().flatten().all(|&c| c == 40.) {
+        second.fill(None);
     }
-    let smc = Connection::open()?;
-    summarize(keys.iter().filter_map(|key| smc.celsius(key)))
+    let p = first.into_iter().chain(second).flatten();
+    let e = efficiency.into_iter().flatten();
+    Temperatures {
+        performance: summarize(p.clone()),
+        efficiency: summarize(e.clone()),
+        cpu: summarize(p.chain(e)),
+        gpu: None,
+    }
 }
 
 // Each valid sensor contributes once, not once per logical core.
@@ -117,8 +150,30 @@ mod tests {
 
     #[test]
     fn no_family_or_prefix_fallback() {
-        assert!(keys("Apple M3", Domain::Cpu).is_empty());
-        assert!(keys("Apple M3 Max Pro", Domain::Gpu).is_empty());
+        assert!(sample("Apple M3", true, true).cpu.is_none());
+        assert!(sample("Apple M3 Max Pro", true, true).gpu.is_none());
+    }
+
+    #[test]
+    fn inactive_bank_and_offset_aliases_do_not_skew_the_mean() {
+        let temps = cpu_temperatures(|key| match key {
+            b"Tp04" => Some(80.),
+            b"Tp0C" => Some(70.),
+            b"Te04" => Some(51.),
+            b"Tp06" | b"Te0P" | b"Te0S" => panic!("duplicate probe"),
+            _ if P1.contains(&key) => Some(40.),
+            _ => None,
+        });
+        assert_eq!(temps.cpu, Some(67));
+        assert_eq!(temps.performance, Some(75));
+        assert_eq!(temps.efficiency, Some(51));
+        let live = cpu_temperatures(|key| match key {
+            b"Tp1g" => Some(40.),
+            b"Tp1o" => Some(60.),
+            _ => None,
+        });
+        assert_eq!(live.performance, Some(50));
+        assert_eq!(live.efficiency, None);
     }
 
     #[test]
@@ -153,9 +208,9 @@ mod tests {
         )
         .unwrap();
         let model = system.cpus()[0].brand();
-        let cpu = sample(model, Domain::Cpu);
-        let gpu = sample(model, Domain::Gpu);
-        eprintln!("{model}: CPU {cpu:?} GPU {gpu:?} °C");
-        assert!(cpu.is_some() && gpu.is_some());
+        let t = sample(model, true, true);
+        eprintln!("{model}: {t:?} °C");
+        assert!(t.cpu.is_some() && t.gpu.is_some());
+        assert!(t.performance.is_some() && t.efficiency.is_some());
     }
 }

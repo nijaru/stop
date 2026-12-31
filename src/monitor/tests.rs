@@ -2169,6 +2169,8 @@ fn cpu_groups_follow_native_slots_and_keep_unknowns() {
     s.efficiency_mhz = Some(900);
     s.user_system = Some((20., 5.));
     s.temp_c = Some(63);
+    s.performance_c = Some(68);
+    s.efficiency_c = Some(54);
     s.thermal = Some("serious");
     app.observe(sample);
     key(&mut app, KeyCode::Char('c'));
@@ -2178,8 +2180,8 @@ fn cpu_groups_follow_native_slots_and_keep_unknowns() {
         "Temp 63°C",
         "User 20.0%",
         "Sys 5.0%",
-        "Performance  50.0%  3500MHz",
-        "Efficiency  —  900MHz",
+        "Performance  50.0%  3500MHz  68°C",
+        "Efficiency  —  900MHz  54°C",
     ] {
         assert!(screen.contains(field), "{screen}");
     }
@@ -2885,6 +2887,38 @@ fn overview_spends_spare_rows_on_memory_and_the_system_volume() {
         assert_eq!(screen.contains("4.0G free"), height >= 26, "{screen}");
         assert_eq!(screen.matches("worker").count(), 12);
     }
+}
+
+#[test]
+fn amd_control_is_labeled_and_chiplets_stay_off_core_rows() {
+    let mut app = App::default();
+    let mut sample = reading(Instant::now(), Some(25.), vec![]);
+    sample.history.set_cpus(vec![("cpu0".into(), Some(25.))]);
+    sample.cpu_sensors.tctl_c = Some(78);
+    sample.cpu_sensors.ccds = vec![("CCD1".into(), 63), ("CCD2".into(), 59)];
+    app.observe(sample);
+    for width in [45, 140] {
+        let rows = draw(&app, width, 37);
+        assert!(rows[1].contains("Tctl 78°C"), "{rows:?}");
+    }
+    key(&mut app, KeyCode::Char('c'));
+    for width in [24, 45, 140] {
+        let rows = draw(&app, width, 37);
+        let screen = rows.join("\n");
+        for field in ["Tctl 78°C", "CCD1 63°C", "CCD2 59°C"] {
+            assert!(screen.contains(field), "{screen}");
+        }
+        assert!(
+            !rows
+                .iter()
+                .find(|r| r.contains("cpu0"))
+                .unwrap()
+                .contains("°C")
+        );
+    }
+    app.reading.as_mut().unwrap().cpu_sensors.temp_c = Some(61);
+    let page = draw(&app, 45, 37).join("\n");
+    assert!(page.contains("Temp 61°C") && !page.contains("Tctl"));
 }
 
 #[test]

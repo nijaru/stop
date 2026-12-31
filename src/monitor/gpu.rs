@@ -108,20 +108,26 @@ pub(super) enum Memory {
     Shared { used: Option<u64> },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Telemetry {
+    Off,
+    Summary,
+    Detail,
+}
+
 #[derive(Default)]
 pub(super) struct Sampler(platform::Sampler);
 
 impl Sampler {
     pub fn sample(
         &mut self,
-        graphs: bool,
-        clients: Option<&stop::collector::Collection>,
+        sensors: Telemetry,
+        _clients: Option<&stop::collector::Collection>,
     ) -> Reading {
-        let sensors = graphs || clients.is_some();
         #[cfg(target_os = "linux")]
-        return self.0.sample(sensors, clients);
+        return self.0.sample(sensors, _clients);
         #[cfg(not(target_os = "linux"))]
-        self.0.sample(sensors)
+        self.0.sample(sensors != Telemetry::Off)
     }
 }
 

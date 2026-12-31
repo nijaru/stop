@@ -30,8 +30,9 @@ You can filter processes by name, owner or PID, browse the process tree,
 and inspect a process’s full command and resource usage. Separate views
 show activity by CPU core, GPU, disk and network interface.
 
-On M3 Max, CPU and GPU temperatures are averages of the available sensors
-for each component.
+When sensors are available, the overview shows CPU and GPU temperatures.
+Press `c` for core, core-group or chiplet readings, depending on the hardware.
+Press `v` for GPU details.
 
 In narrow terminals, the graphs move above the process list. Resizing
 preserves the graph history, filter and selection.

@@ -89,7 +89,7 @@ pub(super) fn overview(
         sensors(
             &mut label,
             usize::from(heading.width),
-            gpu.temp_c.map(i64::from),
+            gpu.temp_c.map(|c| format!("{c}°C")),
             gpu.power_mw.map(watts),
         );
         let hint = if app.at_overview() { "[v]" } else { "" };
