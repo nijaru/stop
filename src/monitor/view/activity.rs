@@ -76,6 +76,12 @@ fn summary(frame: &mut Frame, pane: Rect, app: &App, resource: Resource, color: 
     );
 }
 
+// A short focused view shares the status row with the device and span,
+// leaving one more row for the device list.
+pub(super) fn inline_heading(app: &App, screen: Rect) -> bool {
+    app.active_resource().is_some() && screen.height < 12
+}
+
 pub(super) fn focused(
     frame: &mut Frame,
     area: Rect,
@@ -109,9 +115,10 @@ pub(super) fn focused(
     } else {
         0
     };
+    let compact = inline_heading(app, frame.area());
     let table_height = devices_needed
         .max(mounts_needed)
-        .min((area.height - height).div_ceil(2));
+        .min((area.height - height).div_ceil(2) + u16::from(compact));
     let graph_height = area.height - table_height - height;
     let (charts, rest) = top(area, graph_height);
     let (panel, rows) = top(rest, height);
@@ -215,7 +222,8 @@ pub(super) fn history(
     color: bool,
 ) {
     let resource = series.resource();
-    let (heading, area) = top(area, 1);
+    let inline = inline_heading(app, frame.area());
+    let (heading, area) = top(area, u16::from(!inline));
     let (first, second) =
         if area.height < 4 || (app.active_resource().is_some() && area.width >= 86) {
             let (left, _, right) = across(area, (area.width - 2) / 2, 2);
@@ -238,26 +246,28 @@ pub(super) fn history(
             *value = *value / peak * 100.0;
         }
     }
-    let name = match series {
-        ActivitySeries::Device(..) => {
-            safe(app.activity_name().expect("selected series has a name"))
-        }
-        ActivitySeries::Total(Resource::Network) if heading.width < 32 => "Net".into(),
-        ActivitySeries::Total(_) => resource.name().into(),
-    };
-    let timeline = if app.active_resource().is_some() {
-        format!("{}s → now", app.window_secs())
-    } else {
-        String::new()
-    };
-    let name_width = usize::from(heading.width).saturating_sub(timeline.chars().count() + 1);
-    title(
-        frame,
-        heading,
-        fit_name(&name, name_width).trim_end(),
-        &timeline,
-        BOLD.fg(ratatui::style::Color::Reset),
-    );
+    if !inline {
+        let name = match series {
+            ActivitySeries::Device(..) => {
+                safe(app.activity_name().expect("selected series has a name"))
+            }
+            ActivitySeries::Total(Resource::Network) if heading.width < 32 => "Net".into(),
+            ActivitySeries::Total(_) => resource.name().into(),
+        };
+        let timeline = if app.active_resource().is_some() {
+            format!("{}s → now", app.window_secs())
+        } else {
+            String::new()
+        };
+        let name_width = usize::from(heading.width).saturating_sub(timeline.chars().count() + 1);
+        title(
+            frame,
+            heading,
+            fit_name(&name, name_width).trim_end(),
+            &timeline,
+            BOLD.fg(ratatui::style::Color::Reset),
+        );
+    }
     let current = app.activity_rates(series);
     let (read, write) = labels(resource);
     for (area, label, now, points, inbound) in [

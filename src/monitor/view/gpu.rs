@@ -286,39 +286,27 @@ pub(super) fn render(
     let offset = offset.min(end);
     // Distribute only spare rows. Scrolling still advances by one logical line.
     let spare = height.saturating_sub(lines.len());
-    let labels = lines
-        .iter()
-        .filter(|(_, metric)| metric.is_some())
-        .map(|(line, _)| line.width());
-    let plots = labels.clone().count();
-    let longest = labels.max().unwrap_or(0);
-    // Choose one style for every plot before distributing the remaining rows.
-    let per_plot = spare.checked_div(plots).unwrap_or(0);
-    let framed = per_plot >= 5 && longest + 4 <= width;
-    let scaled = per_plot >= 4;
-    let separate = scaled || (per_plot > 0 && longest + 5 > width);
-    let minimum = if scaled { 4 + usize::from(framed) } else { 0 };
-    let mut remaining = spare - minimum * plots;
     // Give utilization and VRAM twice the weight of individual engines.
     let weight = |metric: &Option<Metric<'_>>| match metric {
-        Some(Metric::Gpu(_, Counter::Busy | Counter::Vram)) if scaled => 2,
+        Some(Metric::Gpu(_, Counter::Busy | Counter::Vram)) => 2,
         Some(_) => 1,
         None => 0,
     };
-    let mut weights = lines.iter().map(|(_, m)| weight(m)).sum::<usize>();
+    let total = lines.iter().map(|(_, m)| weight(m)).sum::<usize>().max(1);
+    let mut allocated = 0;
     let mut y = area.y;
     for (line, metric) in lines.into_iter().skip(offset).take(height) {
-        let extra = if metric.is_some() {
-            let share = weight(&metric);
-            let extra = (remaining * share).div_ceil(weights);
-            weights -= share;
-            remaining -= extra;
-            (minimum + extra) as u16
-        } else {
-            0
-        };
+        let share = weight(&metric);
+        // Round cumulative boundaries so every spare row is used. Choose
+        // axes and frames by tier, not by which plot got a rounding row.
+        let start_row = spare * allocated / total;
+        allocated += share;
+        let extra = (spare * allocated / total - start_row) as u16;
+        let minimum = spare * share / total;
         let panel = Rect::new(area.x, y, area.width, extra + 1);
-        let panel = if framed && metric.is_some() {
+        let scaled = minimum >= 4;
+        let separate = scaled || (extra > 0 && line.width() + 5 > width);
+        let panel = if minimum >= 5 && line.width() + 4 <= width {
             super::desktop_panel(frame, panel)
         } else {
             panel

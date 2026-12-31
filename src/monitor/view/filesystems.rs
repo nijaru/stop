@@ -88,34 +88,65 @@ fn table(frame: &mut Frame, area: Rect, app: &App, selection: Option<usize>) -> 
         title(frame, heading, "Filesystems", "f details", BOLD);
     }
 
-    const USED: usize = 5;
-    let free = if area.width >= 42 { 11 } else { 7 };
-    let mount = usize::from(area.width) - free - USED - 3;
-    let labels_text = format!(" {:<mount$} {:>free$} {:>USED$}", "MOUNT", "FREE", "USED%");
+    let width = usize::from(area.width);
+    let size = if width >= 42 { 11 } else { 7 };
+    let expanded = width >= 60;
+    let bar = if width >= 80 { (width / 6).min(24) } else { 0 };
+    let mount =
+        width - size - 8 - if expanded { 2 * (size + 1) } else { 0 } - bar - usize::from(bar > 0);
+    let bytes = |n| {
+        if size == 7 {
+            compact_bytes(n)
+        } else {
+            let (amount, unit) = format_bytes_parts(n);
+            format!("{amount} {unit}")
+        }
+    };
+    let columns = |total: &str, used: &str, free: &str, percent: &str| {
+        let mut text = if expanded {
+            format!(" {total:>size$} {used:>size$}")
+        } else {
+            String::new()
+        };
+        text.push_str(&format!(" {free:>size$} {percent:>5}"));
+        text
+    };
+    let labels_text = format!(
+        " {:<mount$}{}",
+        "MOUNT",
+        columns("SIZE", "USED", "FREE", "USED%")
+    );
     frame.render_widget(Paragraph::new(labels_text).style(MUTED), labels);
     let visible: Vec<_> = rows[offset..page_end]
         .iter()
         .enumerate()
         .map(|(i, row)| {
             let path = fit_name(&safe(&row.mount), mount);
-            let (available, used) = row.space.as_ref().map_or_else(
-                || ("—".into(), "—".into()),
-                |space| {
-                    let size = if free > 7 {
-                        let (amount, unit) = format_bytes_parts(space.available);
-                        format!("{amount} {unit}")
-                    } else {
-                        compact_bytes(space.available)
-                    };
-                    let used = space
+            let mut stats = match &row.space {
+                Some(space) => {
+                    let percent = space
                         .used_percent
                         .map_or_else(|| "—".into(), |n| format!("{n}%"));
-                    (size, used)
-                },
-            );
+                    columns(
+                        &bytes(space.total),
+                        &bytes(space.used),
+                        &bytes(space.available),
+                        &percent,
+                    )
+                }
+                None => columns("—", "—", "—", "—"),
+            };
+            if bar > 0
+                && let Some(percent) = row.space.as_ref().and_then(|s| s.used_percent)
+            {
+                let filled = (bar * usize::from(percent) + 50) / 100;
+                stats.push(' ');
+                stats.push_str(&"█".repeat(filled));
+                stats.push_str(&"·".repeat(bar - filled));
+            }
             let selected = selection.is_some() && i + offset == cursor;
             let marker = if selected { '›' } else { ' ' };
-            let line = Line::raw(format!("{marker}{path} {available:>free$} {used:>USED$}"));
+            let line = Line::raw(format!("{marker}{path}{stats}"));
             if selected {
                 line.style(Style::new().add_modifier(Modifier::REVERSED))
             } else {

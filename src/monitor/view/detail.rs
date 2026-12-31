@@ -10,7 +10,7 @@ use stop::output::{command_lines, safe};
 use unicode_width::UnicodeWidthStr;
 
 use super::super::state::{App, Command, Detail, Scroll, Status, WrappedCommand};
-use super::graph::sparkline;
+use super::graph::{normalize, paint, sparkline};
 use super::{BOLD, MUTED, compact_bytes, cpu_value, fit, palette, title_line, top};
 
 fn field(label: &'static str, value: String, style: Style) -> Line<'static> {
@@ -126,6 +126,9 @@ impl Detail {
     }
 }
 
+// Two plots, eight detail rows, a gap and a five-row process table.
+const SPLIT_ROWS: u16 = 16;
+
 pub(super) fn render(
     frame: &mut Frame,
     area: Rect,
@@ -136,14 +139,46 @@ pub(super) fn render(
     let (heading, rest) = top(area, 1);
     let (summary, body) = top(rest, if rest.height >= 4 { 2 } else { 1 });
     page_summary(frame, summary, detail, color);
+    // Keep room for the command and facts before sharing the page with
+    // the process list. The keyboard-height view stays fully scrollable.
+    let page_height = body.height;
+    let split = page_height >= SPLIT_ROWS;
+    let plot_height = if split && detail.verified() {
+        (body.height / 10).min(5)
+    } else {
+        0
+    };
+    let mut body = body;
+    if plot_height > 0 {
+        for (cpu, label, accent, minimum) in [
+            (true, "CPU", palette::CPU, 100.),
+            (false, "RAM", palette::RAM, 1.),
+        ] {
+            let (row, rest) = top(body, plot_height);
+            body = rest;
+            let (name, _, plot) = super::across(row, 3, 1);
+            let name = top(name, plot_height - 1).1;
+            frame.render_widget(Paragraph::new(label).style(accent.style(color)), name);
+            let mut values = detail.peaks(app, cpu, usize::from(plot.width) * 2);
+            normalize(&mut values, minimum);
+            paint(frame, plot, &values, accent.gradient(color));
+        }
+    }
     let lines = compose(
         detail,
         app,
         Layout::Page,
         body.width.into(),
-        body.height,
+        page_height,
         color,
     );
+    if split {
+        // Reserve a heading, column labels and at least three neighbours.
+        let used = lines.len().min(usize::from(body.height - 6)) as u16;
+        let (content, rest) = top(body, used);
+        super::processes::render(frame, top(rest, 1).1, app, color);
+        body = content;
+    }
     scroll(
         frame,
         (heading, body),
@@ -341,7 +376,7 @@ fn compose<'a>(
                 row.spans.extend(graph(half, false).spans);
                 lines.push(row);
             }
-            Layout::Page if height >= 10 => {
+            Layout::Page if (10..SPLIT_ROWS).contains(&height) => {
                 lines.push(graph(width, true));
                 lines.push(graph(width, false));
                 lines.push(Line::default());

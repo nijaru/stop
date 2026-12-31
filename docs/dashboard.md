@@ -153,12 +153,15 @@ when space allows, or **F** on narrow screens. Press `F` again or move to anothe
 requires a verified identity and ends if stop loses track of that process.
 Use `p` to freeze the whole table before picking a row in a busy list.
 
-On wide screens, Enter opens details above the table. While inspecting a
-process, the table highlights only a verified match. If the process exits
-or its identity becomes unavailable, the highlight disappears. Use ↑ / ↓
-to switch processes without closing details. This respects filtering and
-the current list order. Use `j` / `k` to scroll long commands and Esc to
-return to the list with the new selection.
+When the PID column doesn't fit, the plain list can show the selected
+PID and rank in its heading. Enter opens process details. On tall or wide
+screens the list stays below the details; on short screens the command
+takes priority. In tall portrait views the CPU and RAM histories stay
+visible as you scroll the command. The table highlights only a verified
+match. If the process exits or its identity becomes unavailable, the
+highlight disappears. Use ↑ / ↓ to switch processes without closing
+details. This respects filtering and the current list order. Use `j` / `k`
+to scroll long commands and Esc to return to the list with the new selection.
 
 While the table is paused, graphs keep updating. You can still filter,
 sort, and inspect the paused rows. Details follow the live process only
@@ -263,8 +266,9 @@ allows, the graphs also show:
 
 The overview shows space on `/` (on macOS, the writable `Data` volume
 when present). Press `d`, then `f` to see local mounts, fullest first.
-Free space is what an ordinary user can allocate. The used percentage
-excludes reserved blocks.
+Wider tables add total size, used bytes and a usage bar. Free space is what
+an ordinary user can allocate. Size includes reserved blocks, so used and
+free may not add up to size. The used percentage excludes reserved blocks.
 APFS volumes can report shared container fullness, not just their own usage.
 The dashboard checks local mounts every five seconds and never adds their
 capacities together. Linux skips network, FUSE, and other non-storage

@@ -1580,6 +1580,12 @@ fn process_detail_shows_cpu_and_ram_history_when_there_is_room() {
         .find(|line| line.starts_with("RAM "))
         .unwrap();
     assert!(ram_line.chars().any(braille), "{ram_line}");
+    assert!(
+        portrait.contains("Processes")
+            && portrait.contains("›")
+            && portrait.lines().filter(|s| s.chars().any(braille)).count() > 2,
+        "{portrait}"
+    );
     // At keyboard height the command keeps priority over history.
     let keyboard = draw(&app, 32, 6).join("\n");
     assert!(
@@ -1616,7 +1622,7 @@ fn footer_only_shows_labeled_shortcuts() {
                     footer.contains("s sort · p pause · t tree · F follow · r reverse"),
                     "{footer}"
                 );
-                assert!(!footer.contains("         "), "{footer}");
+                assert!(footer.contains("g graphs · h span"), "{footer}");
             }
         }
     }
@@ -1854,11 +1860,11 @@ fn active_view_key_is_highlighted_without_color() {
                 .collect();
             assert_eq!(highlighted, if c == 'f' { 'd' } else { c }.to_string());
             let footer: String = (0..width).map(|x| buf[(x, 15)].symbol()).collect();
-            let views = ["g graphs", "c CPUs", "v GPU", "d disk", "n net", "h span"];
-            let visible: Vec<_> = views.into_iter().filter(|v| footer.contains(v)).collect();
-            assert!(footer.contains(&visible.join(" · ")), "{footer}");
-            if width == 120 {
-                assert_eq!(visible, views);
+            if c != 'g' {
+                assert!(!footer.contains("g graphs"), "{footer}");
+            }
+            if c != 'f' && width >= 60 {
+                assert!(footer.contains("h span"), "{footer}");
             }
         }
     }
@@ -1875,6 +1881,36 @@ fn overview_footer_keeps_quit_whole_across_spacing_changes() {
             "{footer}"
         );
     }
+}
+
+#[test]
+fn compact_pid_tracks_selection_and_inspection_keeps_the_same_neighbours() {
+    let mut app = App::default();
+    app.observe(reading(
+        Instant::now(),
+        Some(25.),
+        vec![process(420, "worker", 50.), process(421, "worker", 20.)],
+    ));
+    assert!(draw(&app, 24, 9).join("\n").contains("PID 420  1/2"));
+    key(&mut app, KeyCode::Down);
+    assert!(draw(&app, 24, 9).join("\n").contains("PID 421  2/2"));
+    key(&mut app, KeyCode::Enter);
+    for (w, h) in [(45, 37), (80, 24), (140, 42)] {
+        let rows = draw(&app, w, h);
+        assert!(rows.iter().any(|r| r.contains("Process 421")));
+        assert!(rows.iter().any(|r| r.contains("420 worker")));
+        assert!(
+            rows.iter()
+                .any(|r| r.contains("›") && r.contains("421 worker"))
+        );
+    }
+    assert!(!draw(&app, 24, 7).join("\n").contains("Processes"));
+    key(&mut app, KeyCode::Up);
+    assert!(
+        draw(&app, 45, 37)
+            .iter()
+            .any(|r| r.contains("›") && r.contains("420 worker"))
+    );
 }
 
 #[test]
@@ -2227,7 +2263,7 @@ fn cpu_page_separates_chip_power_from_system_power_and_shows_topology() {
     assert!(draw(&app, 140, 40)[1].contains("0.48W"));
     key(&mut app, KeyCode::Char('c'));
     let narrow = draw(&app, 24, 9);
-    assert!(narrow[0].starts_with("M3 Max · 60s"));
+    assert!(narrow[0].starts_with("12P + 4E · 60s"));
     assert!(narrow[8].starts_with("↑↓ more"));
     for width in [45, 110] {
         let rows = draw(&app, width, 37);
@@ -2994,6 +3030,7 @@ fn overview_spends_spare_rows_on_memory_and_the_system_volume() {
             .map(|mount| Filesystem {
                 mount: mount.into(),
                 space: Some(Space {
+                    total: 16 << 30,
                     used: 12 << 30,
                     available: 4 << 30,
                     used_percent: Some(if mount == "/" { 75 } else { 99 }),
@@ -3393,10 +3430,13 @@ fn gpu_page_distinguishes_vram_shared_memory_and_missing_usage_on_phone() {
             .iter()
             .any(|row| row.contains("Decoder 73%"))
     );
-    // Fifteen spare rows across four traces used to switch only some
-    // engines to a different layout at the four-row threshold.
+    // Give the primary pair full charts while keeping both engines
+    // inline, including when only one gets a rounding row.
     let intermediate = draw(&app, 45, 22);
-    for label in ["GPU usage", "VRAM", "Encoder", "Decoder"] {
+    for label in ["╭─GPU usage", "╭─VRAM"] {
+        assert!(intermediate.iter().any(|line| line.starts_with(label)));
+    }
+    for label in ["Encoder", "Decoder"] {
         assert!(
             intermediate
                 .iter()
@@ -3765,24 +3805,23 @@ fn activity_uses_same_history_in_overview_and_phone_focus() {
     assert!(wide[28].contains("en2"));
     let focus = draw(&app, 24, 9).join("\n");
     assert!(
-        focus.contains("60s → now") && focus.contains("en0") && focus.contains("1–3/4"),
+        focus.starts_with("Network · 60s")
+            && focus.contains("en0")
+            && focus.contains("en2")
+            && focus.contains("↑↓ pick"),
         "{focus}"
     );
     key(&mut app, KeyCode::End);
     let scrolled = draw(&app, 24, 9).join("\n");
     assert!(
-        scrolled.contains("2–4/4")
-            && !scrolled.contains("›All")
-            && scrolled.contains("›en2")
-            && scrolled.lines().nth(1).unwrap().starts_with("en2")
-            && scrolled.contains("60s → now"),
+        scrolled.starts_with("en2 · 60s") && scrolled.contains("›en2") && scrolled.contains("All"),
         "{scrolled}"
     );
     key(&mut app, KeyCode::Char('d'));
     let disk = draw(&app, 24, 9).join("\n");
     assert!(disk.contains("disk0") && disk.contains("›All"));
     key(&mut app, KeyCode::Down);
-    assert!(draw(&app, 24, 9)[1].starts_with("disk0"));
+    assert!(draw(&app, 24, 9)[0].starts_with("disk0"));
     let page = draw(&app, 24, 16).join("\n");
     assert!(
         page.contains("IOPS          12       0\nTime ms     0.20       —")
@@ -3790,7 +3829,7 @@ fn activity_uses_same_history_in_overview_and_phone_focus() {
         "{page}"
     );
     key(&mut app, KeyCode::Esc);
-    assert!(draw(&app, 24, 9).join("\n").contains("Processes"));
+    assert!(draw(&app, 24, 9).join("\n").contains("PID 42  1/1"));
 }
 
 #[test]
@@ -3819,6 +3858,7 @@ fn filesystem_capacity_restores_disk_selection_and_keeps_the_mount_on_resize() {
                 .map(|mount| Filesystem {
                     mount: mount.into(),
                     space: Some(Space {
+                        total: 24 << 30,
                         used: 20 << 30,
                         available: 2 << 30,
                         used_percent: Some(91),
@@ -3841,6 +3881,10 @@ fn filesystem_capacity_restores_disk_selection_and_keeps_the_mount_on_resize() {
         &mut app,
         sample(1, filesystems(["/", "/System/Volumes/Data"])),
     );
+    let wide = draw(&app, 90, 24).join("\n");
+    for label in ["SIZE", "USED", "24.0 GiB", "20.0 GiB", "2.0 GiB", "91%"] {
+        assert!(wide.contains(label), "{wide}");
+    }
     let (_, max) = draw_with_scroll(&app, 24, 9);
     assert!(app.scroll(KeyEvent::new(KeyCode::End, KeyModifiers::NONE), max));
     for (width, height, size) in [(24, 4, "2.0G"), (24, 9, "2.0G"), (110, 30, "2.0 GiB")] {
@@ -4007,9 +4051,7 @@ fn selected_device_survives_reranking_and_does_not_follow_a_reused_name() {
         ),
     );
     let detached = draw(&app, 24, 9).join("\n");
-    assert!(
-        detached.contains("en0") && detached.contains("60s → now") && detached.contains("Not seen")
-    );
+    assert!(detached.starts_with("en0 · 60s") && detached.contains("Not seen"));
     assert!(!detached.contains("›en0"));
     assert!(!detached.contains("MTU"));
     assert!(app.activity_rates(series).incoming.is_none());

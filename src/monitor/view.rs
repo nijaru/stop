@@ -134,6 +134,14 @@ fn render_header(frame: &mut Frame, header: Rect, app: &App, wide: bool, color: 
         let span = format!(" · {}s", app.window_secs());
         let host = fit_name(&safe(name), caption_width.saturating_sub(span.width()));
         format!("{}{span}", host.trim_end())
+    } else if activity::inline_heading(app, frame.area()) {
+        let name = safe(app.activity_name().unwrap_or(mode));
+        let span = format!(" · {}s", app.window_secs());
+        if name.width() + span.width() <= caption_width {
+            format!("{name}{span}")
+        } else {
+            fit_name(&name, caption_width).trim_end().to_owned()
+        }
     } else if let Some(name) = app.activity_name() {
         let name = safe(name);
         let heading = format!("{mode} / {name}");
@@ -168,8 +176,14 @@ fn render_header(frame: &mut Frame, header: Rect, app: &App, wide: bool, color: 
         } else {
             &model
         };
-        let model = fit_name(model, width);
-        format!("{}{topology}{window}", model.trim_end())
+        if topology.is_empty()
+            && let Some(topology) = info.topology.as_ref().filter(|s| s.width() <= width)
+        {
+            format!("{topology}{window}")
+        } else {
+            let model = fit_name(model, width);
+            format!("{}{topology}{window}", model.trim_end())
+        }
     } else if mode == "GPU" || mode == "CPU" {
         format!("{mode} · {}s", app.window_secs())
     } else if mode == "overview" && !wide {
@@ -759,35 +773,46 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, scrollable: bool, color: b
         line.push_span(Span::styled(" edit", MUTED));
     }
     let mut room = width - end.width() - 1 - line.width();
-    let active = match &app.focus {
-        Focus::Graphs => "g",
-        Focus::Cpus { .. } => "c",
-        Focus::Gpu { .. } => "v",
-        Focus::Filesystems { .. } => "d",
+    let (active, action) = match &app.focus {
+        Focus::Graphs => ("g", "graphs"),
+        Focus::Cpus { .. } => ("c", "CPUs"),
+        Focus::Gpu { .. } => ("v", "GPU"),
+        Focus::Filesystems { .. } => ("d", "disk"),
         Focus::Activity(focus) => match focus.series().resource() {
-            Resource::Disk => "d",
-            Resource::Network => "n",
+            Resource::Disk => ("d", "disk"),
+            Resource::Network => ("n", "net"),
         },
-        _ => "",
+        _ => ("", ""),
     };
     let scroll = if room < "↑↓ scroll".width() {
         "more"
     } else {
         "scroll"
     };
-    let mut hints = Vec::new();
-    let mut hint = |key: &'static str, action: &'static str| {
-        let separator = if line.spans.is_empty() && hints.is_empty() {
-            0
-        } else {
-            3
-        };
-        let cost = separator + key.width() + 1 + action.width();
-        if cost <= room {
-            room -= cost;
-            hints.push((key, action));
-        }
+    let select = if room < "↑↓ select".width() {
+        "pick"
+    } else {
+        "select"
     };
+    let mut hint = |key: &'static str, action: &'static str| {
+        let separator = if line.spans.is_empty() { 0 } else { 3 };
+        let cost = separator + key.width() + 1 + action.width();
+        if cost > room {
+            return;
+        }
+        room -= cost;
+        if separator > 0 {
+            line.push_span(Span::styled(" · ", MUTED));
+        }
+        let style = if key == active {
+            accent.add_modifier(Modifier::REVERSED)
+        } else {
+            accent
+        };
+        line.push_span(Span::styled(key, style));
+        line.push_span(Span::styled(format!(" {action}"), MUTED));
+    };
+    // The guide owns the full navigation map. Keep nearby actions here.
     match &app.focus {
         Focus::Overview => {
             // Make the way out of a mode visible even at keyboard height.
@@ -813,16 +838,24 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, scrollable: bool, color: b
                 hint("F", "follow");
             }
             hint("r", "reverse");
+            hint("g", "graphs");
+            hint("h", "span");
         }
         Focus::Filesystems { .. } => {
+            hint("↑↓", select);
             hint("f", "I/O");
-            hint("↑↓", "select");
+            hint(active, action);
         }
         Focus::Activity(_) => {
+            hint("↑↓", select);
             if active == "d" {
                 hint("f", "space");
             }
-            hint("↑↓", "select");
+            if app.activity_name().is_some() {
+                hint("a", "all");
+            }
+            hint(active, action);
+            hint("h", "span");
         }
         Focus::Process(_) => {
             hint("↑↓", if compact_detail { "pick" } else { "select" });
@@ -832,42 +865,23 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, scrollable: bool, color: b
             if !filtered {
                 hint("/", "find");
             }
+            hint("h", "span");
         }
-        _ if scrollable => hint("↑↓", scroll),
-        _ => {}
-    }
-    let views = [
-        ("g", "graphs"),
-        ("c", "CPUs"),
-        ("v", "GPU"),
-        ("d", "disk"),
-        ("n", "net"),
-        ("h", "span"),
-    ];
-    if let Some((key, name)) = views.iter().find(|(key, _)| *key == active) {
-        hint(key, name);
-    }
-    if matches!(app.focus, Focus::Activity(_)) {
-        hint("a", "all");
-    }
-    for (key, name) in views {
-        if key != active {
-            hint(key, name);
+        Focus::Graphs => {
+            hint("h", "span");
+            hint("g", "graphs");
+            hint("c", "CPUs");
+            hint("v", "GPU");
+            hint("d", "disk");
+            hint("n", "net");
         }
-    }
-    // Give the active view first claim on space, not first position.
-    hints.sort_by_key(|(key, _)| views.iter().position(|(view, _)| view == key));
-    for (key, action) in hints {
-        if !line.spans.is_empty() {
-            line.push_span(Span::styled(" · ", MUTED));
+        Focus::Cpus { .. } | Focus::Gpu { .. } => {
+            if scrollable {
+                hint("↑↓", scroll);
+            }
+            hint(active, action);
+            hint("h", "span");
         }
-        let style = if key == active {
-            accent.add_modifier(Modifier::REVERSED)
-        } else {
-            accent
-        };
-        line.push_span(Span::styled(key, style));
-        line.push_span(Span::styled(format!(" {action}"), MUTED));
     }
     title_line(frame, area, line, end);
 }

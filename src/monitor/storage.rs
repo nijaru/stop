@@ -92,6 +92,7 @@ pub(super) struct Filesystem {
 }
 
 pub(super) struct Space {
+    pub total: u64,
     pub used: u64,
     pub available: u64,
     pub used_percent: Option<u8>,
@@ -109,6 +110,7 @@ impl Space {
         let used_percent =
             (usable != 0).then(|| (u128::from(used) * 100).div_ceil(u128::from(usable)) as u8);
         Some(Self {
+            total: blocks.checked_mul(block_size)?,
             used: used.checked_mul(block_size)?,
             available: available.checked_mul(block_size)?,
             used_percent,
@@ -147,6 +149,7 @@ mod tests {
     #[test]
     fn space_excludes_reserved_blocks_from_usable_capacity() {
         let space = Space::from_blocks(4096, 100, 25, 20).unwrap();
+        assert_eq!(space.total, 100 * 4096);
         assert_eq!(space.used, (100 - 25) * 4096);
         assert_eq!(space.available, 20 * 4096);
         assert_eq!(space.used_percent, Some(79));

@@ -20,6 +20,8 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) -> u
     let table = app.table();
     let data = table.map(|(data, _)| data);
     let count = app.visible.len();
+    let cols = Columns::new(area.width, app.sort);
+    let selected = app.highlighted_row();
     let (label, short) = match (app.paused.is_some(), app.tree.enabled) {
         (true, true) => ("Paused tree", "Paused T"),
         (true, false) => ("Paused", "Paused"),
@@ -50,7 +52,26 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) -> u
     };
     // Keep the sort direction visible even when filtering a large process tree.
     let room = usize::from(heading.width) - sort.width() - 1;
-    let displayed = if let Some(id) = &app.following
+    // At phone widths the table may not have a PID column. Distinguish
+    // same-name processes without taking space from their names or rates.
+    let displayed = if cols.pid.is_none()
+        && app.at_overview()
+        && app.paused.is_none()
+        && app.following.is_none()
+        && !app.tree.enabled
+        && app.filter.is_empty()
+        && let Some(rank) = selected
+        && let Some(row) = app.visible.get(rank)
+        && let Some(data) = data
+        && let caption = format!(
+            "PID {}  {}/{count}",
+            data.processes[row.index].pid,
+            rank + 1
+        )
+        && caption.width() <= room
+    {
+        caption
+    } else if let Some(id) = &app.following
         && let tracked = format!(" · Follow PID {}", id.process.pid)
         && label.len() + counts.len() + tracked.width() <= room
     {
@@ -80,7 +101,6 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) -> u
     title(frame, heading, &displayed, suffix, BOLD);
 
     let (labels, rows) = top(rows, 1);
-    let cols = Columns::new(area.width, app.sort);
     cols.header(
         frame.buffer_mut(),
         labels.as_position(),
@@ -95,7 +115,6 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) -> u
         frame.render_widget(Paragraph::new("No matching processes"), rows);
         return usize::from(rows.height);
     }
-    let selected = app.highlighted_row();
     let height = usize::from(rows.height);
     let offset = app
         .cursor()

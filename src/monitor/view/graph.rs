@@ -617,20 +617,20 @@ fn columns(
     (0..width).map(move |x| (level(x * 2), level(x * 2 + 1)))
 }
 
+pub(super) fn normalize(values: &mut [Option<f32>], minimum: f32) {
+    let peak = values.iter().flatten().copied().fold(minimum, f32::max);
+    for value in values.iter_mut().flatten() {
+        *value = *value / peak * 100.0;
+    }
+}
+
 pub(super) fn sparkline(
     mut values: Vec<Option<f32>>,
     width: usize,
     minimum_scale: f32,
     gradient: palette::Gradient,
 ) -> impl Iterator<Item = (char, Style)> {
-    let scale = values
-        .iter()
-        .flatten()
-        .copied()
-        .fold(minimum_scale, f32::max);
-    for value in values.iter_mut().flatten() {
-        *value = *value / scale * 100.0;
-    }
+    normalize(&mut values, minimum_scale);
     columns(values, width, 1)
         .enumerate()
         .map(move |(x, (left, right))| {
