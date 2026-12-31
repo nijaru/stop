@@ -272,7 +272,7 @@ pub(super) fn history(
         } else {
             String::new()
         };
-        let direction = accent(resource, inbound).direction(color);
+        let direction = accent(resource, inbound).gradient(color);
         let full = rate(now);
         let (tag, value) = if label.width() + 1 + full.width() <= usize::from(heading.width) {
             (label, full)

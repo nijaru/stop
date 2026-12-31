@@ -46,46 +46,35 @@ fn depth(term: &str, colorterm: &str, count: u16) -> Depth {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Accent([Color; 2], [Rgb; 2]);
+pub(super) struct Accent([Color; 2], [Rgb; 3]);
 
-// Saturated low values and brighter peaks. Text and background stay terminal-native.
+// Low, half and full utilization. Shift hue as well as brightness so
+// adjacent bands survive quantization to the SSH terminal's color cube.
 pub(super) const CPU: Accent = Accent(
     [Color::Blue, Color::LightBlue],
-    [[52, 148, 249], [82, 225, 255]],
+    [[59, 102, 206], [0, 183, 241], [124, 249, 255]],
 );
 pub(super) const RAM: Accent = Accent(
     [Color::Magenta, Color::LightMagenta],
-    [[137, 103, 245], [188, 157, 255]],
+    [[111, 84, 198], [173, 116, 249], [255, 175, 241]],
 );
 pub(super) const GPU: Accent = Accent(
     [Color::Green, Color::LightGreen],
-    [[26, 188, 137], [86, 243, 164]],
+    [[0, 130, 125], [29, 207, 137], [189, 250, 110]],
 );
-pub(super) const READ: Accent = Accent(
-    [Color::Yellow, Color::LightYellow],
-    [[235, 149, 47], [253, 205, 76]],
-);
-pub(super) const WRITE: Accent = Accent(
-    [Color::Red, Color::LightRed],
-    [[239, 101, 101], [255, 135, 82]],
-);
-pub(super) const RX: Accent = Accent(
-    [Color::Cyan, Color::LightCyan],
-    [[22, 186, 188], [65, 227, 211]],
-);
-pub(super) const TX: Accent = Accent(
-    [Color::Blue, Color::LightBlue],
-    [[101, 117, 255], [132, 169, 253]],
-);
+
+pub(super) const READ: Accent = Accent::solid(Color::LightYellow, [253, 205, 76]);
+pub(super) const WRITE: Accent = Accent::solid(Color::LightRed, [255, 135, 82]);
+pub(super) const RX: Accent = Accent::solid(Color::LightCyan, [65, 227, 211]);
+pub(super) const TX: Accent = Accent::solid(Color::LightBlue, [132, 169, 253]);
 
 impl Accent {
-    pub fn gradient(self, enabled: bool) -> Gradient {
-        Gradient(enabled.then(|| (self, *DEPTH)))
+    const fn solid(ansi: Color, rgb: Rgb) -> Self {
+        Self([ansi; 2], [rgb; 3])
     }
 
-    // Paired traces use color for identity, not magnitude.
-    pub fn direction(self, enabled: bool) -> Gradient {
-        Accent([self.0[1]; 2], [self.1[1]; 2]).gradient(enabled)
+    pub fn gradient(self, enabled: bool) -> Gradient {
+        Gradient(enabled.then(|| (self, *DEPTH)))
     }
 
     pub fn style(self, enabled: bool) -> Style {
@@ -94,11 +83,11 @@ impl Accent {
 }
 
 pub(super) fn swap(enabled: bool) -> Gradient {
-    Accent([RAM.0[0]; 2], [RAM.1[0]; 2]).gradient(enabled)
+    Accent::solid(RAM.0[0], RAM.1[0]).gradient(enabled)
 }
 
 pub(super) fn cache(enabled: bool) -> Gradient {
-    TX.direction(enabled)
+    Accent::solid(Color::Blue, [101, 117, 221]).gradient(enabled)
 }
 
 #[derive(Clone, Copy)]
@@ -106,13 +95,18 @@ pub(super) struct Gradient(Option<(Accent, Depth)>);
 
 impl Gradient {
     pub fn at(self, level: f32, age: f32) -> Style {
-        let Some((Accent(ansi, [low, high]), depth)) = self.0 else {
+        let Some((Accent(ansi, [low, mid, high]), depth)) = self.0 else {
             return Style::new();
         };
         if matches!(depth, Depth::Ansi) {
             let style = if age > 0.5 { MUTED } else { Style::new() };
             return style.fg(ansi[usize::from(level >= 0.5)]);
         }
+        let (low, high, level) = if level < 0.5 {
+            (low, mid, level * 2.)
+        } else {
+            (mid, high, level * 2. - 1.)
+        };
         let [r, g, b] = [0, 1, 2].map(|i| {
             let start = f32::from(low[i]);
             let value = start + (f32::from(high[i]) - start) * level;
@@ -168,10 +162,10 @@ fn depth_uses_advertised_color_support_even_without_colorterm_over_ssh() {
 
 #[test]
 fn height_and_age_vary_independently_without_setting_a_background() {
-    let ramp = Accent(CPU.0, [[50, 100, 150], [100, 200, 250]]);
+    let ramp = Accent(CPU.0, [[50, 100, 150], [60, 160, 200], [100, 200, 250]]);
     let rgb = Gradient(Some((ramp, Depth::Truecolor)));
     assert_eq!(rgb.at(0., 0.), Style::new().fg(Color::Rgb(50, 100, 150)));
-    assert_eq!(rgb.at(0.5, 0.), Style::new().fg(Color::Rgb(75, 150, 200)));
+    assert_eq!(rgb.at(0.5, 0.), Style::new().fg(Color::Rgb(60, 160, 200)));
     assert_eq!(rgb.at(1., 1.), Style::new().fg(Color::Rgb(80, 160, 200)));
     let indexed = Gradient(Some((CPU, Depth::Indexed)));
     assert!(matches!(indexed.at(1., 0.).fg, Some(Color::Indexed(_))));
@@ -183,15 +177,28 @@ fn height_and_age_vary_independently_without_setting_a_background() {
 }
 
 #[test]
+fn utilization_bands_survive_ssh_color_quantization() {
+    for accent in [CPU, GPU, RAM] {
+        let ramp = Gradient(Some((accent, Depth::Indexed)));
+        for age in [0., 1.] {
+            let bands = [0., 0.5, 1.].map(|level| ramp.at(level, age).fg);
+            assert_ne!(bands[0], bands[1]);
+            assert_ne!(bands[1], bands[2]);
+            assert_ne!(bands[0], bands[2]);
+        }
+    }
+}
+
+#[test]
 fn paired_traces_keep_their_label_color_at_every_height() {
     for enabled in [false, true] {
         for (plot, label) in [
             (swap(enabled), RAM.gradient(enabled).at(0., 0.)),
-            (cache(enabled), TX.style(enabled)),
-            (READ.direction(enabled), READ.style(enabled)),
-            (WRITE.direction(enabled), WRITE.style(enabled)),
-            (RX.direction(enabled), RX.style(enabled)),
-            (TX.direction(enabled), TX.style(enabled)),
+            (cache(enabled), cache(enabled).at(0., 0.)),
+            (READ.gradient(enabled), READ.style(enabled)),
+            (WRITE.gradient(enabled), WRITE.style(enabled)),
+            (RX.gradient(enabled), RX.style(enabled)),
+            (TX.gradient(enabled), TX.style(enabled)),
         ] {
             for level in [0., 0.5, 1.] {
                 assert_eq!(plot.at(level, 0.), label);

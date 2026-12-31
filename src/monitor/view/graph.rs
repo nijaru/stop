@@ -650,15 +650,30 @@ pub(super) fn paint(
             let right = right.saturating_sub(base).min(4);
             let cell = &mut buf[(area.x + x as u16, area.y + row as u16)];
             if left != 0 || right != 0 {
-                let level = if height == 1 {
-                    left.max(right) as f32 / 4.0
-                } else {
-                    (height - 1 - row) as f32 / (height - 1) as f32
-                };
+                // Color by the highest occupied dot. On a two-row phone
+                // graph, crossing 50% must not look like full utilization.
+                let level = (base + left.max(right) - 1) as f32 / (4 * height - 1) as f32;
                 cell.set_char(braille(left, right))
                     .set_style(gradient.at(level, age));
             }
         }
+    }
+}
+
+#[test]
+fn two_row_charts_color_partial_cells_by_the_highest_filled_dot() {
+    use ratatui::{Terminal, backend::TestBackend};
+
+    let mut terminal = Terminal::new(TestBackend::new(1, 2)).unwrap();
+    let ramp = palette::CPU.gradient(true);
+    for (usage, level) in [(62.5, 4. / 7.), (100., 1.)] {
+        terminal
+            .draw(|frame| paint(frame, frame.area(), &[Some(usage)], ramp))
+            .unwrap();
+        assert_eq!(
+            Some(terminal.backend().buffer()[(0, 0)].fg),
+            ramp.at(level, 0.).fg
+        );
     }
 }
 
