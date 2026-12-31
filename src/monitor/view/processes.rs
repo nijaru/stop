@@ -50,7 +50,12 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) -> u
     };
     // Keep the sort direction visible even when filtering a large process tree.
     let room = usize::from(heading.width) - sort.width() - 1;
-    let displayed = if label.len() + follow.width() + counts.len() <= room {
+    let displayed = if let Some(id) = &app.following
+        && let tracked = format!(" · Follow PID {}", id.process.pid)
+        && label.len() + counts.len() + tracked.width() <= room
+    {
+        format!("{label}{counts}{tracked}")
+    } else if label.len() + follow.width() + counts.len() <= room {
         format!("{label}{counts}{follow}")
     } else if short.len() + flag.len() + counts.len() <= room {
         format!("{short}{flag}{counts}")
@@ -62,7 +67,17 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) -> u
             format!("{short}{flag}")
         }
     };
-    title(frame, heading, &displayed, sort, BOLD);
+    let scale = format!("100% = 1 core  {sort}");
+    let suffix = if app.sort == SortKey::Cpu
+        && app.following.is_none()
+        && app.paused.is_none()
+        && displayed.width() + scale.width() < usize::from(heading.width)
+    {
+        &scale
+    } else {
+        sort
+    };
+    title(frame, heading, &displayed, suffix, BOLD);
 
     let (labels, rows) = top(rows, 1);
     let cols = Columns::new(area.width, app.sort);
@@ -87,7 +102,6 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) -> u
         .saturating_sub(height / 2)
         .min(count.saturating_sub(height));
     let end = (offset + height).min(count);
-    let trace_shades = super::palette::cpu_levels(color);
     let buf = frame.buffer_mut();
     for (index, row) in app.visible[offset..end].iter().enumerate() {
         let origin = Position::new(rows.x, rows.y + index as u16);
@@ -106,19 +120,10 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App, color: bool) -> u
                 };
                 trace.right(buf, origin, &count, MUTED);
             } else if let Some(id) = Identity::new(data, process) {
-                let line = sparkline(
-                    history,
-                    app.window_secs(),
-                    Metric::ProcessCpu(&id),
-                    usize::from(trace.width),
-                    100.0,
-                );
-                for (x, symbol) in line.chars().enumerate() {
-                    let style = if selected || symbol == ' ' {
-                        Style::new()
-                    } else {
-                        trace_shades[1 + x * 5 / usize::from(trace.width)]
-                    };
+                let width = usize::from(trace.width);
+                let peaks = history.peaks(Metric::ProcessCpu(&id), width * 2, app.window_secs());
+                let line = sparkline(peaks, width, 100., CPU.gradient(color && !selected));
+                for (x, (symbol, style)) in line.enumerate() {
                     buf[(origin.x + trace.offset + x as u16, origin.y)]
                         .set_char(symbol)
                         .set_style(style);

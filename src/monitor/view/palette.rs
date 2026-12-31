@@ -56,23 +56,40 @@ pub(super) const CPU: Accent = Accent(
 );
 pub(super) const RAM: Accent = Accent(
     [Color::Magenta, Color::LightMagenta],
-    [[111, 84, 198], [173, 116, 249], [255, 175, 241]],
+    [[111, 84, 198], [173, 116, 249], [188, 157, 255]],
 );
 pub(super) const GPU: Accent = Accent(
     [Color::Green, Color::LightGreen],
     [[0, 130, 125], [29, 207, 137], [189, 250, 110]],
 );
 
-pub(super) const READ: Accent = Accent::solid(Color::LightYellow, [253, 205, 76]);
-pub(super) const WRITE: Accent = Accent::solid(Color::LightRed, [255, 135, 82]);
-pub(super) const RX: Accent = Accent::solid(Color::LightCyan, [65, 227, 211]);
-pub(super) const TX: Accent = Accent::solid(Color::LightBlue, [132, 169, 253]);
+// Paired traces retain distinct hues even when both reach the same level.
+pub(super) const READ: Accent = Accent(
+    [Color::Yellow, Color::LightYellow],
+    [[168, 111, 29], [235, 149, 47], [253, 205, 76]],
+);
+pub(super) const WRITE: Accent = Accent(
+    [Color::Red, Color::LightRed],
+    [[171, 70, 78], [239, 101, 101], [255, 135, 82]],
+);
+pub(super) const RX: Accent = Accent(
+    [Color::Cyan, Color::LightCyan],
+    [[20, 124, 139], [22, 186, 188], [65, 227, 211]],
+);
+pub(super) const TX: Accent = Accent(
+    [Color::Blue, Color::LightBlue],
+    [[72, 92, 183], [101, 117, 255], [132, 169, 253]],
+);
+pub(super) const SWAP: Accent = Accent(
+    [Color::Magenta, Color::LightMagenta],
+    [[108, 74, 154], [137, 103, 205], [174, 137, 237]],
+);
+pub(super) const CACHE: Accent = Accent(
+    [Color::Blue, Color::LightBlue],
+    [[68, 90, 160], [101, 117, 221], [122, 151, 235]],
+);
 
 impl Accent {
-    const fn solid(ansi: Color, rgb: Rgb) -> Self {
-        Self([ansi; 2], [rgb; 3])
-    }
-
     pub fn gradient(self, enabled: bool) -> Gradient {
         Gradient(enabled.then(|| (self, *DEPTH)))
     }
@@ -80,14 +97,6 @@ impl Accent {
     pub fn style(self, enabled: bool) -> Style {
         self.gradient(enabled).at(1., 0.)
     }
-}
-
-pub(super) fn swap(enabled: bool) -> Gradient {
-    Accent::solid(RAM.0[0], RAM.1[0]).gradient(enabled)
-}
-
-pub(super) fn cache(enabled: bool) -> Gradient {
-    Accent::solid(Color::Blue, [101, 117, 221]).gradient(enabled)
 }
 
 #[derive(Clone, Copy)]
@@ -178,7 +187,7 @@ fn height_and_age_vary_independently_without_setting_a_background() {
 
 #[test]
 fn utilization_bands_survive_ssh_color_quantization() {
-    for accent in [CPU, GPU, RAM] {
+    for accent in [CPU, GPU, RAM, READ, WRITE, RX, TX, SWAP, CACHE] {
         let ramp = Gradient(Some((accent, Depth::Indexed)));
         for age in [0., 1.] {
             let bands = [0., 0.5, 1.].map(|level| ramp.at(level, age).fg);
@@ -190,19 +199,12 @@ fn utilization_bands_survive_ssh_color_quantization() {
 }
 
 #[test]
-fn paired_traces_keep_their_label_color_at_every_height() {
-    for enabled in [false, true] {
-        for (plot, label) in [
-            (swap(enabled), RAM.gradient(enabled).at(0., 0.)),
-            (cache(enabled), cache(enabled).at(0., 0.)),
-            (READ.gradient(enabled), READ.style(enabled)),
-            (WRITE.gradient(enabled), WRITE.style(enabled)),
-            (RX.gradient(enabled), RX.style(enabled)),
-            (TX.gradient(enabled), TX.style(enabled)),
-        ] {
+fn paired_traces_stay_distinguishable_at_matched_levels() {
+    for (a, b) in [(READ, WRITE), (RX, TX), (SWAP, CACHE)] {
+        for depth in [Depth::Ansi, Depth::Indexed, Depth::Truecolor] {
             for level in [0., 0.5, 1.] {
-                assert_eq!(plot.at(level, 0.), label);
-                assert_eq!(plot.at(level, 1.), plot.at(1., 1.));
+                let style = |accent| Gradient(Some((accent, depth))).at(level, 0.);
+                assert_ne!(style(a), style(b));
             }
         }
     }

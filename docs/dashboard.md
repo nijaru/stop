@@ -134,8 +134,8 @@ exact PID. `user:` matches an exact username or numeric UID. These filters
 also work in tree view.
 
 The highlight stays on the same row while the list sorts. Press `F` to
-follow a process instead. The table heading shows **Follow** (or **F**)
-while following. Press `F` again or move to another row to stop. Following
+follow a process instead. The table heading shows **Follow** and the PID
+when space allows, or **F** on narrow screens. Press `F` again or move to another row to stop. Following
 requires a verified identity and ends if stop loses track of that process.
 Use `p` to freeze the whole table before picking a row in a busy list.
 
@@ -165,7 +165,9 @@ verify the process’s identity. On desktop, CPU values match the CPU chart.
 RAM values use one consistent violet to distinguish them from process names.
 
 CPU, GPU, and RAM graphs shift hue and brighten as usage rises, and dim older
-samples toward the left. Swap, cache, and I/O use one hue per trace.
+samples toward the left. Swap, cache, and I/O use brightness to show activity
+while keeping the two traces in each pair distinct. Process sparklines use
+the same shading as their graphs, relative to each sparkline’s own scale.
 stop uses smooth gradients on truecolor terminals, approximates them with
 256 colors where available, and otherwise uses your terminal’s ANSI palette.
 It leaves the background alone and uses native ANSI colors when

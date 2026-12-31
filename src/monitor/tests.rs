@@ -569,6 +569,35 @@ fn tree_rejects_newer_parents_and_breaks_cycles_without_dropping_rows() {
 }
 
 #[test]
+fn process_modes_prioritize_the_return_action_and_keep_the_sort_visible() {
+    let mut app = App::default();
+    app.observe(reading(
+        Instant::now(),
+        Some(50.),
+        vec![process(1729, "worker", 180.)],
+    ));
+    let overview = draw(&app, 45, 37).join("\n");
+    assert!(overview.contains("100% = 1 core  CPU ↓"), "{overview}");
+    for (toggle, action) in [('p', "p resume"), ('F', "F unfollow")] {
+        key(&mut app, KeyCode::Char(toggle));
+        for width in [24, 45, 140] {
+            let rows = draw(&app, width, 16);
+            let footer = rows.last().unwrap();
+            assert!(
+                footer.starts_with(action) && footer.ends_with("q quit"),
+                "{footer}"
+            );
+            let screen = rows.join("\n");
+            assert!(screen.contains("CPU ↓"), "{screen}");
+            if toggle == 'F' && width >= 45 {
+                assert!(screen.contains("Follow PID 1729"), "{screen}");
+            }
+        }
+        key(&mut app, KeyCode::Char(toggle));
+    }
+}
+
+#[test]
 fn ranking_keeps_the_row_unless_explicitly_following() {
     let mut app = App::default();
     let now = Instant::now();
@@ -1179,6 +1208,7 @@ fn unavailable_scope_keeps_only_the_selected_reading() {
     assert!(
         matches!(app.detail(), Some(d) if matches!(d.status, Status::Frozen) && d.record.name == "first")
     );
+    assert!(draw(&app, 45, 37).join("\n").contains("Snapshot"));
 }
 
 #[test]
@@ -2916,8 +2946,10 @@ fn graphs_use_sensor_averages_and_details_show_current_hotspots() {
         key(&mut app, KeyCode::Char(key_char));
         for width in [24, 45] {
             let page = draw(&app, width, 37).join("\n");
-            assert!(page.contains(&format!("Avg {avg}°C")), "{page}");
-            assert!(page.contains(&format!("Hotspot {hot}°C")), "{page}");
+            assert!(
+                page.contains(&format!("Avg {avg}°C  Hotspot {hot}°C")),
+                "{page}"
+            );
         }
     }
 }

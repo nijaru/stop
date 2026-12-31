@@ -141,6 +141,9 @@ fn sensor_lines(
     width: usize,
 ) -> Vec<String> {
     let mut fields: Vec<_> = memory.into_iter().collect();
+    if let Some(t) = s.die {
+        fields.push(super::temperature_pair(t));
+    }
     let mut add = |label: &str, value: String| fields.push(format!("{label} {value}"));
     if let Some(v) = s.power_mw {
         add("Power", watts(v));
@@ -148,10 +151,7 @@ fn sensor_lines(
     if let Some(v) = s.limit_mw {
         add("Limit", watts(v));
     }
-    if let Some(t) = s.die {
-        add("Avg", format!("{}°C", t.average_c));
-        add("Hotspot", format!("{}°C", t.hotspot_c));
-    } else if let Some(v) = s.temp_c {
+    if let Some(v) = s.temp_c {
         add("Temp", format!("{v}°C"));
     }
     if let Some(v) = s.fan0_percent {

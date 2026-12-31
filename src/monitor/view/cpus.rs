@@ -308,8 +308,7 @@ fn summary(
 ) {
     let mut fields = vec![];
     if let Some(t) = s.die {
-        fields.push(format!("Avg {}°C", t.average_c));
-        fields.push(format!("Hotspot {}°C", t.hotspot_c));
+        fields.push(super::temperature_pair(t));
     }
     if let Some((user, system)) = s.user_system {
         fields.push(format!("User {user:.1}%"));

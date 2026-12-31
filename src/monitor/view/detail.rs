@@ -10,7 +10,7 @@ use stop::output::{command_lines, safe};
 use unicode_width::UnicodeWidthStr;
 
 use super::super::state::{App, Command, Detail, Scroll, Status, WrappedCommand};
-use super::graph::sparkline_values;
+use super::graph::sparkline;
 use super::{BOLD, MUTED, compact_bytes, cpu_value, fit, palette, title_line, top};
 
 fn field(label: &'static str, value: String, style: Style) -> Line<'static> {
@@ -53,7 +53,8 @@ impl Detail {
         match self.status {
             Status::Exited => Some("Exited"),
             Status::Unavailable(_) => Some("Unavailable"),
-            Status::Frozen | Status::Live(_) => None,
+            Status::Frozen => Some("Snapshot"),
+            Status::Live(_) => None,
         }
     }
 
@@ -331,25 +332,18 @@ fn compose<'a>(
         }
     }
     if detail.verified() {
-        let graph = |cells, cpu| {
-            let accent = if cpu { palette::CPU } else { palette::RAM };
-            Span::styled(
-                process_sparkline(detail, app, cells, cpu),
-                accent.style(color),
-            )
-        };
+        let graph = |cells, cpu| process_sparkline(detail, app, cells, cpu, color);
         match layout {
             Layout::Panel => {
                 let half = (width - 2) / 2;
-                lines.push(Line::from(vec![
-                    graph(half, true),
-                    Span::raw("  "),
-                    graph(half, false),
-                ]));
+                let mut row = graph(half, true);
+                row.push_span("  ");
+                row.spans.extend(graph(half, false).spans);
+                lines.push(row);
             }
             Layout::Page if height >= 10 => {
-                lines.push(Line::from(graph(width, true)));
-                lines.push(Line::from(graph(width, false)));
+                lines.push(graph(width, true));
+                lines.push(graph(width, false));
                 lines.push(Line::default());
             }
             Layout::Page => {}
@@ -420,13 +414,24 @@ fn display_args<'a>(args: &'a [String], name: &str) -> &'a [String] {
     }
 }
 
-fn process_sparkline(detail: &Detail, app: &App, width: usize, cpu: bool) -> String {
-    let label = if cpu { "CPU " } else { "RAM " };
-    let cells = width.saturating_sub(label.len());
+fn process_sparkline(
+    detail: &Detail,
+    app: &App,
+    width: usize,
+    cpu: bool,
+    color: bool,
+) -> Line<'static> {
     // Keep a one-core scale until a multithreaded process exceeds it.
-    let minimum = if cpu { 100.0 } else { 1.0 };
-    format!(
-        "{label}{}",
-        sparkline_values(detail.peaks(app, cpu, cells * 2), cells, minimum)
-    )
+    let (label, accent, minimum) = if cpu {
+        ("CPU ", palette::CPU, 100.)
+    } else {
+        ("RAM ", palette::RAM, 1.)
+    };
+    let cells = width.saturating_sub(label.len());
+    let mut line = Line::from(Span::styled(label, accent.style(color)));
+    let peaks = detail.peaks(app, cpu, cells * 2);
+    for (symbol, style) in sparkline(peaks, cells, minimum, accent.gradient(color)) {
+        line.push_span(Span::styled(symbol.to_string(), style));
+    }
+    line
 }

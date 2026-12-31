@@ -6,7 +6,7 @@ use ratatui::widgets::Paragraph;
 use stop::model::{SystemMetrics, format_bytes_parts};
 use unicode_width::UnicodeWidthStr;
 
-use super::super::state::{App, History, Metric};
+use super::super::state::{App, Metric};
 use super::{BOLD, MUTED, across, compact_bytes, cpus, measurement, palette, title_line, top};
 
 const SCALE_WIDTH: u16 = 6;
@@ -73,7 +73,7 @@ fn memory_section(frame: &mut Frame, area: Rect, app: &App, color: bool) -> Rect
             frame,
             across(swap_plot, SCALE_WIDTH, 0).2,
             &swap,
-            palette::swap(color),
+            palette::SWAP.gradient(color),
         );
     }
     if headings == 2 {
@@ -84,7 +84,7 @@ fn memory_section(frame: &mut Frame, area: Rect, app: &App, color: bool) -> Rect
                 frame,
                 across(cache_plot, SCALE_WIDTH, 0).2,
                 &cache,
-                palette::cache(color),
+                palette::CACHE.gradient(color),
             );
         }
     }
@@ -110,10 +110,7 @@ fn swap_label(frame: &mut Frame, area: Rect, app: &App, color: bool) {
         _ => "Swap collecting…".into(),
     };
     frame.render_widget(
-        Paragraph::new(Span::styled(
-            label,
-            palette::swap(color).at(1., 0.).patch(BOLD),
-        )),
+        Paragraph::new(Span::styled(label, palette::SWAP.style(color).patch(BOLD))),
         area,
     );
 }
@@ -141,8 +138,8 @@ pub(super) fn memory_traces(
     }
     let bins = usize::from(area.width.saturating_sub(SCALE_WIDTH)) * 2;
     let traces = [
-        ("Swap", Metric::Swap, palette::swap(color)),
-        (CACHE_LABEL, Metric::Cache, palette::cache(color)),
+        ("Swap", Metric::Swap, palette::SWAP.gradient(color)),
+        (CACHE_LABEL, Metric::Cache, palette::CACHE.gradient(color)),
     ]
     .map(|(name, metric, accent)| (name, app.peaks(metric, bins), accent));
     let visible = traces
@@ -222,8 +219,8 @@ pub(super) fn memory_line(
             line.push_span(gap);
         }
         let style = match i {
-            1 => palette::cache(color).at(1., 0.),
-            2 => palette::swap(color).at(1., 0.),
+            1 => palette::CACHE.style(color),
+            2 => palette::SWAP.style(color),
             _ => MUTED,
         };
         line.push_span(Span::styled(format!("{} ", labels[i]), style));
@@ -250,7 +247,7 @@ pub(super) fn memory_line(
         let label = if include_swap { " In " } else { " Swap in " };
         let detail = format!("{} Out {}", rate(rates.incoming), rate(rates.outgoing));
         if line.width() + label.len() + detail.chars().count() <= width {
-            line.push_span(Span::styled(label, palette::swap(color).at(1., 0.)));
+            line.push_span(Span::styled(label, palette::SWAP.style(color)));
             line.push_span(detail);
         }
     }
@@ -608,35 +605,23 @@ fn quantize(percent: f32, steps: usize) -> usize {
 // Stretch the sampled bins across the available dots without inventing
 // gaps on plots wider than the history. Zero marks the baseline; None does not.
 fn columns(
-    peaks: &[Option<f32>],
+    peaks: impl AsRef<[Option<f32>]>,
     width: usize,
     height: usize,
-) -> impl Iterator<Item = (usize, usize)> + '_ {
+) -> impl Iterator<Item = (usize, usize)> {
     let level = move |dot: usize| {
+        let peaks = peaks.as_ref();
         peaks[dot * peaks.len() / (width * 2)].map_or(0, |v| quantize(v, height * 4).max(1))
     };
     (0..width).map(move |x| (level(x * 2), level(x * 2 + 1)))
 }
 
 pub(super) fn sparkline(
-    history: &History,
-    window_secs: usize,
-    metric: Metric<'_>,
-    width: usize,
-    minimum_scale: f32,
-) -> String {
-    sparkline_values(
-        history.peaks(metric, width * 2, window_secs),
-        width,
-        minimum_scale,
-    )
-}
-
-pub(super) fn sparkline_values(
     mut values: Vec<Option<f32>>,
     width: usize,
     minimum_scale: f32,
-) -> String {
+    gradient: palette::Gradient,
+) -> impl Iterator<Item = (char, Style)> {
     let scale = values
         .iter()
         .flatten()
@@ -645,15 +630,23 @@ pub(super) fn sparkline_values(
     for value in values.iter_mut().flatten() {
         *value = *value / scale * 100.0;
     }
-    columns(&values, width, 1)
-        .map(|(left, right)| {
-            if left == 0 && right == 0 {
-                ' '
+    columns(values, width, 1)
+        .enumerate()
+        .map(move |(x, (left, right))| {
+            let dots = left.max(right);
+            if dots == 0 {
+                (' ', Style::new())
             } else {
-                braille(left, right)
+                (
+                    braille(left, right),
+                    gradient.at((dots - 1) as f32 / 3., age(x, width)),
+                )
             }
         })
-        .collect()
+}
+
+fn age(x: usize, width: usize) -> f32 {
+    (width - 1 - x) as f32 / width.saturating_sub(1).max(1) as f32
 }
 
 pub(super) fn paint(
@@ -666,7 +659,7 @@ pub(super) fn paint(
     let width = usize::from(area.width);
     let height = usize::from(area.height);
     for (x, (left, right)) in columns(peaks, width, height).enumerate() {
-        let age = (width - 1 - x) as f32 / width.saturating_sub(1).max(1) as f32;
+        let age = age(x, width);
         for row in 0..height {
             let base = 4 * (height - row - 1);
             let left = left.saturating_sub(base).min(4);
@@ -681,6 +674,15 @@ pub(super) fn paint(
             }
         }
     }
+}
+
+#[test]
+fn sparkline_shades_follow_activity_not_just_column_position() {
+    let gradient = palette::CPU.gradient(true);
+    let line = |value| sparkline(vec![value], 1, 100., gradient).next().unwrap();
+    assert_eq!(line(None), (' ', Style::new()));
+    assert_eq!(line(Some(0.)), ('⣀', gradient.at(0., 0.)));
+    assert_eq!(line(Some(100.)), ('⣿', gradient.at(1., 0.)));
 }
 
 #[test]
@@ -701,11 +703,11 @@ fn two_row_charts_color_partial_cells_by_the_highest_filled_dot() {
 }
 
 #[test]
-fn five_dot_swap_bar_matches_the_label_across_both_cells() {
+fn five_dot_swap_bar_shades_each_cell_by_level() {
     use ratatui::{Terminal, backend::TestBackend};
 
     let mut terminal = Terminal::new(TestBackend::new(2, 2)).unwrap();
-    let swap = palette::swap(true);
+    let swap = palette::SWAP.gradient(true);
     terminal
         .draw(|frame| {
             paint(frame, frame.area(), &[Some(62.5); 4], swap);
@@ -716,12 +718,10 @@ fn five_dot_swap_bar_matches_the_label_across_both_cells() {
         let top = &buf[(x, 0)];
         let bottom = &buf[(x, 1)];
         assert_eq!((top.symbol(), bottom.symbol()), ("⣀", "⣿"));
-        assert_eq!(top.fg, bottom.fg);
+        let age = f32::from(1 - x);
+        assert_eq!(Some(top.fg), swap.at(4. / 7., age).fg);
+        assert_eq!(Some(bottom.fg), swap.at(3. / 7., age).fg);
     }
-    assert_eq!(
-        Some(buf[(1, 1)].fg),
-        palette::RAM.gradient(true).at(0., 0.).fg
-    );
 }
 
 fn braille(left: usize, right: usize) -> char {

@@ -461,6 +461,11 @@ fn heading(frame: &mut Frame, area: Rect, label: Line<'_>, suffix: Span<'_>) {
     frame.render_widget(Paragraph::new(label), area);
 }
 
+// Even two three-digit readings fit together at the 24-column floor.
+fn temperature_pair(t: super::DieTemperature) -> String {
+    format!("Avg {}°C  Hotspot {}°C", t.average_c, t.hotspot_c)
+}
+
 fn watts(mw: u32) -> String {
     match mw {
         1..=9 => "<0.01W".into(),
@@ -726,7 +731,9 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, scrollable: bool, color: b
     let compact_detail = app.detail().is_some()
         && !filtered
         && width < "↑↓ select · jk scroll ? keys · q back".width();
-    let mut end = if app.at_overview() {
+    let mut end = if app.at_overview() && app.following.is_some() && width < 26 {
+        "q quit"
+    } else if app.at_overview() {
         "? keys · q quit"
     } else if compact_detail {
         "q back"
@@ -788,6 +795,13 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, scrollable: bool, color: b
     };
     match &app.focus {
         Focus::Overview => {
+            // Make the way out of a mode visible even at keyboard height.
+            if app.paused.is_some() {
+                hint("p", "resume");
+            }
+            if app.following.is_some() {
+                hint("F", "unfollow");
+            }
             if !filtered {
                 hint("/", "find");
             }
@@ -796,23 +810,13 @@ fn controls(frame: &mut Frame, area: Rect, app: &App, scrollable: bool, color: b
                 hint("←→", "fold");
             }
             hint("s", "sort");
-            hint(
-                "p",
-                if app.paused.is_some() {
-                    "resume"
-                } else {
-                    "pause"
-                },
-            );
+            if app.paused.is_none() {
+                hint("p", "pause");
+            }
             hint("t", if app.tree.enabled { "list" } else { "tree" });
-            hint(
-                "F",
-                if app.following.is_some() {
-                    "unfollow"
-                } else {
-                    "follow"
-                },
-            );
+            if app.following.is_none() {
+                hint("F", "follow");
+            }
             hint("r", "reverse");
         }
         Focus::Filesystems { .. } => {
