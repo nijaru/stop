@@ -73,7 +73,7 @@ impl Sampler {
                             temp_c: gpu.temperature(TemperatureSensor::Gpu).ok(),
                             ..Default::default()
                         };
-                        if telemetry == Telemetry::Detail {
+                        if telemetry.detailed() {
                             sensors.limit_mw = gpu.enforced_power_limit().ok();
                             sensors.fan0_percent = gpu.fan_speed(0).ok();
                             sensors.graphics_mhz = gpu.clock_info(Clock::Graphics).ok();

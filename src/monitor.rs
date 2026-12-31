@@ -21,34 +21,60 @@ mod tree;
 mod view;
 
 use std::io::{self, IsTerminal, Stdout};
-use std::sync::{Mutex, mpsc};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crossterm::cursor::{Hide, Show};
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::event::{Event, EventStream, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::execute;
 use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
+use futures_util::{Stream, StreamExt};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use stop::collector::{Request, Sampler};
 use stop::error::StopError;
 use stop::runtime::Cancellation;
+use tokio::sync::watch;
 
 use state::{App, CommandReading, CpuReadings, History, Identity, PERIOD, Reading};
 use storage::Filesystems;
 
 const CAPACITY_PERIOD: Duration = Duration::from_secs(5);
 
-#[derive(Clone, Default)]
-enum ViewRequest {
-    #[default]
-    Overview,
-    None,
-    Command(Identity),
-    Graphs,
-    Cpus,
-    Gpu,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CpuTelemetry {
+    Off,
+    Summary,
+    Package,
+    Cores,
+}
+
+// Demand only controls optional reads, never the history timeline or cadence.
+#[derive(Clone, PartialEq, Eq)]
+struct Demand {
+    cpu: CpuTelemetry,
+    gpu: gpu::Telemetry,
+    command: Option<Identity>,
+}
+
+impl Demand {
+    fn for_app(app: &App) -> Self {
+        use gpu::Telemetry as Gpu;
+        use state::Focus;
+        let (cpu, gpu) = match app.focus {
+            Focus::Overview | Focus::Process(_) => (CpuTelemetry::Summary, Gpu::Summary),
+            Focus::Graphs => (CpuTelemetry::Package, Gpu::Detail),
+            Focus::Cpus { .. } => (CpuTelemetry::Cores, Gpu::Off),
+            Focus::Gpu { .. } => (CpuTelemetry::Off, Gpu::Clients),
+            Focus::Activity(_) | Focus::Filesystems { .. } => (CpuTelemetry::Off, Gpu::Off),
+        };
+        Self {
+            cpu,
+            gpu,
+            command: app.command_target().cloned(),
+        }
+    }
 }
 
 pub fn run(cancel: &Cancellation) -> Result<(), StopError> {
@@ -61,18 +87,36 @@ pub fn run(cancel: &Cancellation) -> Result<(), StopError> {
         ));
     }
 
-    let latest = Mutex::new(None);
-    let request = Mutex::new(ViewRequest::default());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()?;
+    // A watch receiver can only borrow its value. The UI needs to own and
+    // sort each inventory, so replace the one pending reading by move.
+    let (publish, readings) = async_channel::bounded(1);
+    let app = App::default();
+    let (request, demand) = watch::channel(Demand::for_app(&app));
     thread::scope(|scope| {
         let mut screen = Screen::open()?;
         let (stop, stopping) = mpsc::channel();
         let worker = thread::Builder::new()
             .name("stop-collector".into())
-            .spawn_scoped(scope, || collect(&latest, &request, stopping))?;
+            .spawn_scoped(scope, move || collect(publish, demand, stopping))?;
 
-        let ui = interact(&mut screen.terminal, &latest, &request, cancel, || {
-            worker.is_finished()
-        });
+        let color = std::env::var_os("NO_COLOR").is_none();
+        let ui = runtime.block_on(interact(
+            app,
+            EventStream::new(),
+            readings,
+            request,
+            cancel,
+            |app| {
+                let mut scroll = state::Scroll::default();
+                screen
+                    .terminal
+                    .draw(|frame| scroll = view::render(frame, app, color))?;
+                Ok(scroll)
+            },
+        ));
         drop(stop);
         // Return the terminal before waiting for any collection already under way.
         let restore = screen.restore();
@@ -98,8 +142,8 @@ fn pid_absent(pid: u32) -> bool {
 }
 
 fn collect(
-    latest: &Mutex<Option<Reading>>,
-    request: &Mutex<ViewRequest>,
+    publish: async_channel::Sender<Reading>,
+    request: watch::Receiver<Demand>,
     stopping: mpsc::Receiver<()>,
 ) -> Result<(), StopError> {
     let mut sampler = Sampler::new(Request {
@@ -129,10 +173,7 @@ fn collect(
         let data = sampler.sample()?;
         let activity = traffic.sample();
         // Snapshot the request without holding the lock over native reads.
-        let view = request
-            .lock()
-            .map_err(|_| io::Error::other("dashboard request lock poisoned"))?
-            .clone();
+        let demand = request.borrow().clone();
         // CPU refresh already updates these counters with the aggregate. Copy
         // the current values so a resize can render them without a new sample.
         let load = |cpu: &sysinfo::Cpu| {
@@ -144,18 +185,16 @@ fn collect(
             .iter()
             .map(|cpu| (cpu.name().to_owned(), load(cpu)))
             .collect();
-        let graphs = matches!(view, ViewRequest::Graphs);
-        let cpu_page = matches!(view, ViewRequest::Cpus);
-        let cpu_details = graphs || cpu_page;
-        let overview = matches!(view, ViewRequest::Overview | ViewRequest::Command(_));
-        let mut cpu_sensors = if cpu_details {
-            sensors.sample(cpu_page.then_some(&cpus))
-        } else {
-            sensors = Default::default();
-            if overview {
-                cpu_sensors::overview()
-            } else {
-                Default::default()
+        let mut cpu_sensors = match demand.cpu {
+            CpuTelemetry::Cores => sensors.sample(Some(&cpus)),
+            CpuTelemetry::Package => sensors.sample(None),
+            CpuTelemetry::Off | CpuTelemetry::Summary => {
+                sensors = Default::default();
+                if demand.cpu == CpuTelemetry::Summary {
+                    cpu_sensors::overview()
+                } else {
+                    Default::default()
+                }
             }
         };
         // Publish topology even before the first CPU-page sample so that
@@ -178,10 +217,9 @@ fn collect(
                     .clone(),
             );
         }
-        let gpu_details = matches!(view, ViewRequest::Gpu);
         let mut exited = None;
         let mut command = None;
-        if let ViewRequest::Command(target) = view
+        if let Some(target) = demand.command
             && data.metadata.scope_id.as_ref() == Some(&target.scope)
         {
             if let Some(index) = data.processes.iter().position(|p| target.matches(&data, p)) {
@@ -210,20 +248,14 @@ fn collect(
         }
         let (mut memory, counters) = storage::memory();
         memory.swap_rates = swap.update(clock::now(), counters);
-        let gpu_sensors = if graphs || gpu_details {
-            gpu::Telemetry::Detail
-        } else if overview {
-            gpu::Telemetry::Summary
-        } else {
-            gpu::Telemetry::Off
-        };
-        let graphics = gpu.sample(gpu_sensors, gpu_details.then_some(&data));
+        let graphics = gpu.sample(demand.gpu, &data);
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         let graphics = {
             let mut graphics = graphics;
+            let cores = demand.cpu == CpuTelemetry::Cores;
             let power = energy
                 .as_mut()
-                .and_then(|s| s.sample(cpu_page, graphs || gpu_details));
+                .and_then(|s| s.sample(cores, demand.gpu.detailed()));
             if let Some(power) = &power {
                 cpu_sensors.cpu_mw = power.cpu_mw;
                 cpu_sensors.performance_mhz = power.performance_mhz;
@@ -234,10 +266,10 @@ fn collect(
                 .map(|info| {
                     io_kit::smc::sample(
                         &info.model,
-                        overview || cpu_details,
-                        (overview || graphs || gpu_details)
+                        demand.cpu != CpuTelemetry::Off,
+                        demand.gpu != gpu::Telemetry::Off
                             && matches!(&graphics, gpu::Reading::Devices(rows) if rows.len() == 1),
-                        cpu_page,
+                        cores,
                     )
                 })
                 .unwrap_or_default();
@@ -259,19 +291,22 @@ fn collect(
         };
         timeline.push(at, &data, &memory, activity, graphics, cpus);
         let host = host::Host::sample(hostname.clone());
-        *latest
-            .lock()
-            .map_err(|_| io::Error::other("dashboard reading lock poisoned"))? = Some(Reading {
-            at,
-            data,
-            host,
-            cpu_sensors,
-            command,
-            exited,
-            memory,
-            filesystems: capacity.clone(),
-            history: timeline.clone(),
-        });
+        if publish
+            .force_send(Reading {
+                at,
+                data,
+                host,
+                cpu_sensors,
+                command,
+                exited,
+                memory,
+                filesystems: capacity.clone(),
+                history: timeline.clone(),
+            })
+            .is_err()
+        {
+            return Ok(());
+        }
         next += PERIOD;
         let now = Instant::now();
         if next <= now {
@@ -293,86 +328,63 @@ fn collect(
 
 type Dashboard = Terminal<CrosstermBackend<Stdout>>;
 
-fn interact(
-    terminal: &mut Dashboard,
-    latest: &Mutex<Option<Reading>>,
-    request: &Mutex<ViewRequest>,
+async fn interact(
+    mut app: App,
+    mut events: impl Stream<Item = io::Result<Event>> + Unpin,
+    readings: async_channel::Receiver<Reading>,
+    request: watch::Sender<Demand>,
     cancel: &Cancellation,
-    worker_finished: impl Fn() -> bool,
+    mut draw: impl FnMut(&App) -> io::Result<state::Scroll>,
 ) -> Result<(), StopError> {
-    let color = std::env::var_os("NO_COLOR").is_none();
-    let mut app = App::default();
     let mut changed = true;
     let mut scroll = state::Scroll::default();
     let started = clock::now();
     loop {
-        if cancel.interrupted() {
-            return Err(StopError::Interrupted);
-        }
-        if worker_finished() {
-            return Ok(());
-        }
-        let incoming = latest
-            .lock()
-            .map_err(|_| io::Error::other("dashboard reading lock poisoned"))?
-            .take();
-        if let Some(reading) = incoming {
-            app.observe(reading);
-            changed = true;
-        }
-        let stale = clock::now().duration_since(app.reading.as_ref().map_or(started, |r| r.at))
-            >= 3 * PERIOD;
-        changed |= stale != app.stale;
-        app.stale = stale;
-        if changed {
-            let mut view = request
-                .lock()
-                .map_err(|_| io::Error::other("dashboard request lock poisoned"))?;
-            if let Some(target) = app.command_target() {
-                if !matches!(&*view, ViewRequest::Command(current) if current == target) {
-                    *view = ViewRequest::Command(target.clone());
-                }
-            } else {
-                *view = if app.cpu_offset().is_some() {
-                    ViewRequest::Cpus
-                } else if app.gpu_offset().is_some() {
-                    ViewRequest::Gpu
-                } else if app.graphs() {
-                    ViewRequest::Graphs
-                } else if app.at_overview() || app.detail().is_some() {
-                    ViewRequest::Overview
-                } else {
-                    ViewRequest::None
-                };
+        let stale_at = app.reading.as_ref().map_or(started, |r| r.at) + 3 * PERIOD;
+        let stale = clock::now() >= stale_at;
+        if changed || stale != app.stale {
+            app.stale = stale;
+            let demand = Demand::for_app(&app);
+            if *request.borrow() != demand {
+                request.send_replace(demand);
             }
-
-            drop(view);
-            terminal.draw(|frame| scroll = view::render(frame, &app, color))?;
+            scroll = draw(&app)?;
         }
         changed = false;
-        // Keys and resizes wake poll immediately. The timeout only bounds
-        // how long a published reading or an external signal waits for us.
-        let wait = if app.reading.is_some() { 200 } else { 50 };
-        if event::poll(Duration::from_millis(wait))? {
-            match event::read()? {
-                Event::Resize(_, _) => changed = true,
-                Event::Key(key) if key.kind != KeyEventKind::Release => {
-                    if key.modifiers.contains(KeyModifiers::CONTROL)
-                        && matches!(key.code, KeyCode::Char('c' | 'C'))
-                    {
-                        return Err(StopError::Interrupted);
-                    }
-                    if key.code == KeyCode::Char('q')
-                        && key.modifiers.is_empty()
-                        && !app.searching()
-                        && app.at_overview()
-                    {
-                        return Ok(());
-                    }
-                    changed = app.scroll(key, scroll) || app.key(key);
-                }
-                _ => {}
+        // The history clock includes suspend. Convert only the remaining
+        // duration to a runtime timer, and only after any blocking draw.
+        let remaining = stale_at.saturating_duration_since(clock::now());
+        let event = tokio::select! {
+            _ = cancel.cancelled() => return Err(StopError::Interrupted),
+            next = readings.recv() => {
+                // The worker owns the only sender. Join reports its error or panic.
+                let Ok(reading) = next else { return Ok(()) };
+                app.observe(reading);
+                changed = true;
+                continue;
             }
+            _ = tokio::time::sleep(remaining), if !stale => continue,
+            event = events.next() => event,
+        };
+        let Some(event) = event else { return Ok(()) };
+        match event? {
+            Event::Resize(_, _) => changed = true,
+            Event::Key(key) if key.kind != KeyEventKind::Release => {
+                if key.modifiers.contains(KeyModifiers::CONTROL)
+                    && matches!(key.code, KeyCode::Char('c' | 'C'))
+                {
+                    return Err(StopError::Interrupted);
+                }
+                if key.code == KeyCode::Char('q')
+                    && key.modifiers.is_empty()
+                    && !app.searching()
+                    && app.at_overview()
+                {
+                    return Ok(());
+                }
+                changed = app.scroll(key, scroll) || app.key(key);
+            }
+            _ => {}
         }
     }
 }

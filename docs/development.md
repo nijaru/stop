@@ -32,3 +32,24 @@ intentionally ignored; each CI job resolves dependencies freshly, then uses
 that graph consistently for its checks. Published crates include a generated
 lockfile; `cargo install --locked` uses that release's dependency graph.
 `bench.sh` compares collection modes using an already installed `hyperfine`.
+
+## Dashboard runtime
+
+Only the interactive dashboard starts a current-thread Tokio runtime. It
+waits for terminal events, a new reading, interruption, or the deadline
+for marking a reading stale. Crossterm's event stream handles the blocking
+input wait. Terminal setup, drawing and restoration stay on the UI thread.
+
+The synchronous collector owns the sampling schedule, baselines and
+history. The UI publishes its latest resource demand through a watch
+channel. Changing demand doesn't start a sample or reset the timeline.
+
+Readings travel the other way through a single-slot channel. Publishing
+replaces any unread snapshot instead of waiting for a slow terminal. The
+UI takes ownership of the inventory so it can sort it without cloning it.
+Each snapshot carries the collector's history, including skipped frames.
+
+Closing the reading channel wakes the UI if the worker exits. On shutdown
+the UI signals the collector, restores the terminal, then joins the worker
+to report any collection error. An in-progress native read can still take
+time to finish.

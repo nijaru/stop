@@ -12,6 +12,92 @@ use super::state::{
 use super::storage::{Filesystem, Filesystems, Space, Swap};
 use super::view;
 
+#[test]
+fn stalled_ui_skips_superseded_readings_and_wakes_for_staleness_and_close() {
+    let app = App::default();
+    let (request, _demand) = tokio::sync::watch::channel(super::Demand::for_app(&app));
+    let (publish, readings) = async_channel::bounded(1);
+    let mut frames = vec![];
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let cancel = stop::runtime::Cancellation::default();
+        let ui = super::interact(
+            app,
+            futures_util::stream::pending(),
+            readings,
+            request,
+            &cancel,
+            |app| {
+                let value = app.reading.as_ref().and_then(|r| r.data.system.cpu_percent);
+                frames.push((value, app.stale));
+                match frames.len() {
+                    1 => {
+                        // Simulate two publications during a slow draw. The last
+                        // reading will go stale shortly, with no input to wake us.
+                        let at =
+                            super::clock::now() - 3 * super::PERIOD + Duration::from_millis(100);
+                        for cpu in [10., 20.] {
+                            publish.force_send(reading(at, Some(cpu), vec![])).unwrap();
+                        }
+                    }
+                    3 => {
+                        publish
+                            .force_send(reading(super::clock::now(), Some(30.), vec![]))
+                            .unwrap();
+                        publish.close();
+                    }
+                    _ => {}
+                }
+                Ok(Scroll::default())
+            },
+        );
+        tokio::time::timeout(Duration::from_secs(2), ui)
+            .await
+            .unwrap()
+            .unwrap();
+    });
+    assert_eq!(
+        frames,
+        [
+            (None, false),
+            (Some(20.), false),
+            (Some(20.), true),
+            (Some(30.), false)
+        ]
+    );
+}
+
+#[test]
+fn demand_tracks_resources_and_verified_command_not_terminal_size() {
+    use super::{CpuTelemetry as Cpu, Demand, gpu::Telemetry as Gpu};
+    let mut app = App::default();
+    app.observe(reading(
+        Instant::now(),
+        Some(20.),
+        vec![process(42, "job", 10.)],
+    ));
+    key(&mut app, KeyCode::Enter);
+    let demand = Demand::for_app(&app);
+    assert_eq!(demand.command.as_ref().unwrap().process.pid, 42);
+    draw(&app, 24, 9);
+    draw(&app, 120, 36);
+    assert!(Demand::for_app(&app) == demand);
+    key(&mut app, KeyCode::Esc);
+    for (shortcut, cpu, gpu) in [
+        ('g', Cpu::Package, Gpu::Detail),
+        ('c', Cpu::Cores, Gpu::Off),
+        ('v', Cpu::Off, Gpu::Clients),
+        ('n', Cpu::Off, Gpu::Off),
+    ] {
+        key(&mut app, KeyCode::Char(shortcut));
+        let demand = Demand::for_app(&app);
+        assert!(demand.cpu == cpu && demand.gpu == gpu && demand.command.is_none());
+    }
+}
+
 fn process(pid: u32, name: &str, cpu: f32) -> ProcessInfo {
     ProcessInfo {
         pid,

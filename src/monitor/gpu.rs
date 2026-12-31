@@ -113,19 +113,29 @@ pub(super) enum Telemetry {
     Off,
     Summary,
     Detail,
+    Clients,
+}
+
+impl Telemetry {
+    #[cfg(any(
+        test,
+        target_os = "linux",
+        all(target_os = "macos", target_arch = "aarch64")
+    ))]
+    pub fn detailed(self) -> bool {
+        matches!(self, Self::Detail | Self::Clients)
+    }
 }
 
 #[derive(Default)]
 pub(super) struct Sampler(platform::Sampler);
 
 impl Sampler {
-    pub fn sample(
-        &mut self,
-        sensors: Telemetry,
-        _clients: Option<&stop::collector::Collection>,
-    ) -> Reading {
+    pub fn sample(&mut self, sensors: Telemetry, _data: &stop::collector::Collection) -> Reading {
         #[cfg(target_os = "linux")]
-        return self.0.sample(sensors, _clients);
+        return self
+            .0
+            .sample(sensors, (sensors == Telemetry::Clients).then_some(_data));
         #[cfg(not(target_os = "linux"))]
         self.0.sample(sensors != Telemetry::Off)
     }

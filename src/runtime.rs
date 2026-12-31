@@ -1,4 +1,4 @@
-//! Cooperative cancellation for finite commands and prompt pipe termination.
+//! Shared interruption for shell reports and the event-driven dashboard.
 
 use std::io;
 use std::sync::{
@@ -8,17 +8,33 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Default)]
-pub struct Cancellation(Arc<AtomicBool>);
+pub struct Cancellation(Arc<Signal>);
+
+#[derive(Default)]
+struct Signal {
+    interrupted: AtomicBool,
+    wake: tokio::sync::Notify,
+}
 
 impl Cancellation {
     pub fn install() -> Result<Self, ctrlc::Error> {
         let cancel = Self::default();
-        let flag = cancel.0.clone();
-        ctrlc::set_handler(move || flag.store(true, Ordering::Relaxed))?;
+        let signal = cancel.0.clone();
+        ctrlc::set_handler(move || {
+            signal.interrupted.store(true, Ordering::Release);
+            signal.wake.notify_waiters();
+        })?;
         Ok(cancel)
     }
     pub fn interrupted(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
+        self.0.interrupted.load(Ordering::Acquire)
+    }
+    /// Register before checking the flag so an interrupt cannot be lost.
+    pub async fn cancelled(&self) {
+        let wake = self.0.wake.notified();
+        if !self.interrupted() {
+            wake.await;
+        }
     }
     /// Returns false on interruption; propagates early stdout closure.
     pub fn wait_until(&self, deadline: Instant) -> io::Result<bool> {

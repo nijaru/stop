@@ -47,7 +47,7 @@ pub(super) fn cards(root: &Path, telemetry: Telemetry) -> Option<Vec<Gpu>> {
             _ => Memory::DedicatedUnknown,
         };
         let mut sensors = Sensors::default();
-        if telemetry == Telemetry::Detail {
+        if telemetry.detailed() {
             sensors.graphics_mhz = number(card.join("gt_act_freq_mhz"))
                 .or_else(|| number(card.join("gt/gt0/rps_act_freq_mhz")))
                 .or_else(|| number(dev.join("tile0/gt0/freq0/act_freq")));
@@ -77,7 +77,7 @@ pub(super) fn cards(root: &Path, telemetry: Telemetry) -> Option<Vec<Gpu>> {
                     .power_mw
                     .or_else(|| scaled("power1_average", 1000))
                     .or_else(|| scaled("power1_input", 1000));
-                if telemetry == Telemetry::Detail {
+                if telemetry.detailed() {
                     sensors.limit_mw = sensors.limit_mw.or_else(|| scaled("power1_cap", 1000));
                     sensors.graphics_mhz = sensors
                         .graphics_mhz
