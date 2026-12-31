@@ -113,8 +113,8 @@ physical cores and hardware threads. Load averages cover 1, 5 and 15 minutes.
 
 On M3 Max, the CPU and GPU headings show the average of the available
 temperature sensors for each component, followed by power when space allows.
-On `c` and `v`, `Avg` is that same average and `Hotspot` is the hottest sensor
-in the current sample. Neither is a historical peak or a per-core reading.
+`Temp` on `c` and `v` shows the same average. The M3 Max sensors cannot be
+reliably mapped to individual cores, so core rows omit temperatures.
 On macOS, `Thermal` warns about serious or critical thermal pressure. On Apple
 silicon laptops that expose `SystemLoad` through the battery controller,
 `System` shows whole-machine watts, not CPU package power or charger input.

@@ -461,11 +461,6 @@ fn heading(frame: &mut Frame, area: Rect, label: Line<'_>, suffix: Span<'_>) {
     frame.render_widget(Paragraph::new(label), area);
 }
 
-// Even two three-digit readings fit together at the 24-column floor.
-fn temperature_pair(t: super::DieTemperature) -> String {
-    format!("Avg {}°C  Hotspot {}°C", t.average_c, t.hotspot_c)
-}
-
 fn watts(mw: u32) -> String {
     match mw {
         1..=9 => "<0.01W".into(),

@@ -1987,7 +1987,7 @@ fn cpu_history_precedes_focus_and_follows_names_across_reordering() {
     {
         let mut sample = reading(now + Duration::from_secs(second as u64), Some(50.0), vec![]);
         sample.history.set_cpus(loads);
-        sample.cpu_sensors.package = Some(81);
+        sample.cpu_sensors.temp_c = Some(81);
         sample.cpu_sensors.mhz = vec![Some(3750), None];
         sample.cpu_sensors.cores = vec![Some(72), None];
         timeline.observe(&mut app, sample);
@@ -2110,10 +2110,7 @@ fn thermal_pressure_does_not_move_load_or_emphasize_other_fields() {
     sample.host.load = Some([10.72, 8.84, 7.63]);
     let s = &mut sample.cpu_sensors;
     s.user_system = Some((57.4, 19.2));
-    s.die = Some(super::DieTemperature {
-        average_c: 78,
-        hotspot_c: 94,
-    });
+    s.temp_c = Some(78);
     s.cpu_mw = Some(32300);
     s.system_w = Some(76.6);
     s.battery = Some(super::cpu_sensors::Battery {
@@ -2171,18 +2168,14 @@ fn cpu_groups_follow_native_slots_and_keep_unknowns() {
     s.performance_mhz = Some(3500);
     s.efficiency_mhz = Some(900);
     s.user_system = Some((20., 5.));
-    s.die = Some(super::DieTemperature {
-        average_c: 63,
-        hotspot_c: 81,
-    });
+    s.temp_c = Some(63);
     s.thermal = Some("serious");
     app.observe(sample);
     key(&mut app, KeyCode::Char('c'));
     let screen = draw(&app, 45, 37).join("\n");
     for field in [
         "! Thermal serious",
-        "Avg 63°C",
-        "Hotspot 81°C",
+        "Temp 63°C",
         "User 20.0%",
         "Sys 5.0%",
         "Performance  50.0%  3500MHz",
@@ -2895,17 +2888,14 @@ fn overview_spends_spare_rows_on_memory_and_the_system_volume() {
 }
 
 #[test]
-fn graphs_use_sensor_averages_and_details_show_current_hotspots() {
+fn graphs_and_details_use_the_same_temperature() {
     use super::gpu::{Gpu, Memory, Reading as GpuReading, Sensors};
 
     let mut app = App::default();
     let mut sample = reading(Instant::now(), Some(25.), vec![]);
     sample.history.set_cpus(vec![("cpu0".into(), Some(25.))]);
     sample.cpu_sensors.cpu_mw = Some(12_400);
-    sample.cpu_sensors.die = Some(super::DieTemperature {
-        average_c: 71,
-        hotspot_c: 89,
-    });
+    sample.cpu_sensors.temp_c = Some(71);
     *sample.history.graphics_mut() = GpuReading::Devices(vec![Gpu {
         id: Some("apple".into()),
         name: "Apple M3 Max".into(),
@@ -2913,10 +2903,7 @@ fn graphs_use_sensor_averages_and_details_show_current_hotspots() {
         memory: Memory::Shared { used: None },
         sensors: Sensors {
             power_mw: Some(4_200),
-            die: Some(super::DieTemperature {
-                average_c: 54,
-                hotspot_c: 61,
-            }),
+            temp_c: Some(54),
             ..Default::default()
         },
         engines: vec![],
@@ -2941,15 +2928,11 @@ fn graphs_use_sensor_averages_and_details_show_current_hotspots() {
         graphs.contains("71°C") && graphs.contains("54°C"),
         "{graphs}"
     );
-    assert!(!graphs.contains("89°C") && !graphs.contains("61°C"));
-    for (key_char, avg, hot) in [('v', 54, 61), ('c', 71, 89)] {
+    for (key_char, temp) in [('v', 54), ('c', 71)] {
         key(&mut app, KeyCode::Char(key_char));
         for width in [24, 45] {
             let page = draw(&app, width, 37).join("\n");
-            assert!(
-                page.contains(&format!("Avg {avg}°C  Hotspot {hot}°C")),
-                "{page}"
-            );
+            assert!(page.contains(&format!("Temp {temp}°C")), "{page}");
         }
     }
 }
@@ -2979,7 +2962,6 @@ fn gpu_sensors_wrap_without_replacing_charts_or_inventing_missing_values() {
             power_mw: Some(157_500),
             limit_mw: Some(300_000),
             temp_c: Some(72),
-            die: None,
             fan0_percent: Some(0),
             graphics_mhz: Some(2130),
             memory_mhz: None,

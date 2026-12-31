@@ -3,7 +3,6 @@
 use objc2_io_kit::{IOConnectCallStructMethod, IOServiceClose, IOServiceOpen, io_connect_t};
 
 use super::Entries;
-use crate::monitor::DieTemperature;
 
 pub(crate) enum Domain {
     Cpu,
@@ -24,7 +23,7 @@ fn keys(model: &str, domain: Domain) -> &'static [&'static [u8; 4]] {
     }
 }
 
-pub(in crate::monitor) fn sample(model: &str, domain: Domain) -> Option<DieTemperature> {
+pub(in crate::monitor) fn sample(model: &str, domain: Domain) -> Option<i32> {
     let keys = keys(model, domain);
     if keys.is_empty() {
         return None;
@@ -34,19 +33,14 @@ pub(in crate::monitor) fn sample(model: &str, domain: Domain) -> Option<DieTempe
 }
 
 // Each valid sensor contributes once, not once per logical core.
-fn summarize(values: impl Iterator<Item = f32>) -> Option<DieTemperature> {
+fn summarize(values: impl Iterator<Item = f32>) -> Option<i32> {
     let mut sum = 0.0_f64;
     let mut count = 0;
-    let mut hottest = 0.0_f32;
     for c in values {
         sum += f64::from(c);
         count += 1;
-        hottest = hottest.max(c);
     }
-    (count > 0).then(|| DieTemperature {
-        average_c: (sum / f64::from(count)).round() as u32,
-        hotspot_c: hottest.round() as u32,
-    })
+    (count > 0).then(|| (sum / f64::from(count)).round() as i32)
 }
 
 struct Connection(io_connect_t);
@@ -148,13 +142,7 @@ mod tests {
     fn rounds_only_after_averaging_available_sensors() {
         assert_eq!(summarize(std::iter::empty()), None);
         let values = [Some(60.6), None, Some(81.6), Some(60.0)];
-        assert_eq!(
-            summarize(values.into_iter().flatten()),
-            Some(DieTemperature {
-                average_c: 67,
-                hotspot_c: 82,
-            })
-        );
+        assert_eq!(summarize(values.into_iter().flatten()), Some(67));
     }
 
     #[test]

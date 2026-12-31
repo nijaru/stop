@@ -347,10 +347,7 @@ fn cpu_sensors(label: &mut Line<'_>, room: usize, app: &App) {
     if app.cpu_offset().is_none()
         && let Some(s) = app.reading.as_ref().map(|r| &r.cpu_sensors)
     {
-        let temperature = s
-            .die
-            .map(|t| i64::from(t.average_c))
-            .or_else(|| s.package.map(i64::from));
+        let temperature = s.temp_c.map(i64::from);
         let power = s
             .cpu_mw
             .map(super::watts)

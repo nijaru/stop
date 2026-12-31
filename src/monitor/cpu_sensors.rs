@@ -35,13 +35,12 @@ impl CpuInfo {
 pub(super) struct Sensors {
     pub info: Option<CpuInfo>,
     pub cpu_mw: Option<u32>,
-    pub die: Option<super::DieTemperature>,
     pub performance_mhz: Option<u32>,
     pub efficiency_mhz: Option<u32>,
     pub groups: Option<Groups>,
     pub user_system: Option<(f32, f32)>,
-    /// Hottest observed package or die, never substituted for a core sensor.
-    pub package: Option<i32>,
+    /// Linux package/die maximum or Apple sensor average, never a core reading.
+    pub temp_c: Option<i32>,
     pub package_w: Option<f64>,
     pub system_w: Option<f64>,
     pub power_policy: Option<String>,
@@ -490,9 +489,9 @@ mod linux {
                         .and_then(|id| id.parse::<u32>().ok())
                 {
                     package = Some(id);
-                    result.package = result.package.max(input());
+                    result.temp_c = result.temp_c.max(input());
                 } else if !intel && label == "Tdie" {
-                    result.package = result.package.max(input());
+                    result.temp_c = result.temp_c.max(input());
                 }
             }
             if let Some(id) = package {
@@ -614,7 +613,7 @@ mod linux {
         fs::write(fault, "0\n").unwrap();
         assert_eq!(read(&root, &cpus).cores, temps.cores);
         fs::remove_dir_all(&root).unwrap();
-        assert_eq!(temps.package, Some(72));
+        assert_eq!(temps.temp_c, Some(72));
         assert_eq!(temps.cores, [Some(51), Some(51), Some(63), None]);
     }
 }

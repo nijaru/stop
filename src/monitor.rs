@@ -38,12 +38,6 @@ use stop::runtime::Cancellation;
 use state::{App, CommandReading, CpuReadings, History, Identity, PERIOD, Reading};
 use storage::Filesystems;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct DieTemperature {
-    average_c: u32,
-    hotspot_c: u32,
-}
-
 const CAPACITY_PERIOD: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Default)]
@@ -229,7 +223,7 @@ fn collect(
             if (overview || cpu_details)
                 && let Some(info) = &cpu_sensors.info
             {
-                cpu_sensors.die = sample(&info.model, Domain::Cpu);
+                cpu_sensors.temp_c = sample(&info.model, Domain::Cpu);
             }
             // IOReport and AppleSMC describe the whole chip, not an adapter.
             if let gpu::Reading::Devices(rows) = &mut graphics
@@ -242,7 +236,8 @@ fn collect(
                 if (overview || graphs || gpu_details)
                     && let Some(info) = &cpu_sensors.info
                 {
-                    device.sensors.die = sample(&info.model, Domain::Gpu);
+                    device.sensors.temp_c =
+                        sample(&info.model, Domain::Gpu).and_then(|c| u32::try_from(c).ok());
                 }
             }
             graphics

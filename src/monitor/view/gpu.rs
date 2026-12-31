@@ -50,8 +50,6 @@ pub(super) fn busiest(app: &App) -> Option<Summary<'_>> {
             std::cmp::Reverse(*index),
         )
     })?;
-    let sensors = &device.sensors;
-    let temperature = sensors.die.map(|t| t.average_c).or(sensors.temp_c);
     Some(Summary {
         index: index + 1,
         count: gpus.len(),
@@ -60,7 +58,7 @@ pub(super) fn busiest(app: &App) -> Option<Summary<'_>> {
         busy: current.then_some(device.busy).flatten(),
         memory: current.then_some(&device.memory),
         power_mw: current.then_some(device.sensors.power_mw).flatten(),
-        temp_c: current.then_some(temperature).flatten(),
+        temp_c: current.then_some(device.sensors.temp_c).flatten(),
         clock: current.then_some(device.sensors.graphics_mhz).flatten(),
     })
 }
@@ -141,9 +139,6 @@ fn sensor_lines(
     width: usize,
 ) -> Vec<String> {
     let mut fields: Vec<_> = memory.into_iter().collect();
-    if let Some(t) = s.die {
-        fields.push(super::temperature_pair(t));
-    }
     let mut add = |label: &str, value: String| fields.push(format!("{label} {value}"));
     if let Some(v) = s.power_mw {
         add("Power", watts(v));

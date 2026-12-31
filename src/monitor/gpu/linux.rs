@@ -71,7 +71,6 @@ impl Sampler {
                         power_mw: gpu.power_usage().ok(),
                         limit_mw: gpu.enforced_power_limit().ok(),
                         temp_c: gpu.temperature(TemperatureSensor::Gpu).ok(),
-                        die: None,
                         fan0_percent: gpu.fan_speed(0).ok(),
                         graphics_mhz: gpu.clock_info(Clock::Graphics).ok(),
                         memory_mhz: gpu.clock_info(Clock::Memory).ok(),

@@ -307,14 +307,11 @@ fn summary(
     load: Option<String>,
 ) {
     let mut fields = vec![];
-    if let Some(t) = s.die {
-        fields.push(super::temperature_pair(t));
-    }
     if let Some((user, system)) = s.user_system {
         fields.push(format!("User {user:.1}%"));
         fields.push(format!("Sys {system:.1}%"));
     }
-    if let Some(t) = s.package {
+    if let Some(t) = s.temp_c {
         fields.push(format!("Temp {t}°C"));
     }
     if let Some(mw) = s.cpu_mw {
@@ -326,8 +323,8 @@ fn summary(
     if let Some(w) = s.system_w {
         fields.push(format!("System {w:.1}W"));
     }
-    // Pack the temperature pair and user/system into one 45-column row.
-    if area.width >= 40 && s.die.is_none() {
+    // Align three columns on portrait terminals.
+    if area.width >= 40 {
         for field in &mut fields {
             *field = format!("{field:<11}");
         }
